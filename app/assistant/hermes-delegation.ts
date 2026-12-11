@@ -1,0 +1,247 @@
+import { HERMES_AGENT_MODEL, streamHermesChat } from "../native/hermes";
+import { postAmbientCard } from "../ui/shell/ambient-cards";
+import { summarizeAgentSurface, surfaceReply, type AgentSurfaceSpec } from "./agent-surface";
+import type { ToolSpec } from "./tool-registry";
+
+/**
+ * Hermes delegation: a fast front-desk model keeps Faceclaw's own tools and
+ * hands harder work (accounts, messaging, bookings, memory, multi-step tasks)
+ * to the user's Hermes agent through one tool, hermes.delegate. The direct
+ * backend runs it in one of two ways:
+ *
+ * - foreground: Hermes's reply streams straight to the glasses as the end of
+ *   the turn, with no second front-desk call to restate it. The user can
+ *   detach it into the background mid-run;
+ * - background: the turn ends at once and the run finishes on its own, posting
+ *   an ambient card and appending its reply to the conversation.
+ */
+
+export const HERMES_DELEGATE_TOOL_NAME = "hermes.delegate";
+
+/**
+ * Hermes runs whole multi-tool agent tasks in one request, and dropping the
+ * stream interrupts the run on the server, so its cap is only a backstop. A
+ * dead server is caught sooner: Hermes sends keepalives every 10s, and both
+ * transports fail a stream that goes quiet for 180s.
+ */
+export const MAX_TURN_MS_HERMES = 20 * 60 * 1000;
+
+/** The overlay's status while a turn waits on Hermes. */
+export const HERMES_ACTIVITY_LABEL = "Hermes";
+
+/** The spoken-turn replies that end a turn whose Hermes run continues on its own. */
+export const HERMES_BACKGROUND_REPLY = "Sent to Hermes. I'll notify you when it's done.";
+export const HERMES_DETACHED_REPLY = "Continuing in background. I'll notify you when Hermes finishes.";
+/** What the front-desk model sees as the tool result for those runs. */
+export const HERMES_BACKGROUND_TOOL_RESULT = "Hermes is working on this in the background; its reply will be added to the conversation when it finishes.";
+
+const HERMES_TIMEOUT_MESSAGE = "Hermes: the task took too long";
+export const HERMES_SESSION_BUSY_MESSAGE = "Hermes is still working on that session. Try again in a moment.";
+
+/** Ambient card shown when a background run finishes. */
+const HERMES_CARD_TTL_MS = 30_000;
+const HERMES_CARD_TITLE = "Hermes";
+const HERMES_CARD_FAILED_TITLE = "Hermes failed";
+/** The chrome paints at most this many detail lines per card (AMBIENT_MAX_LINES_PER_CARD). */
+const HERMES_CARD_MAX_LINES = 3;
+/** Roughly what fits on one card line; the chrome truncates any overflow to the pixel. */
+const HERMES_CARD_LINE_CHARS = 34;
+const ELLIPSIS = "…";
+
+/**
+ * Hermes rejects a second concurrent run on one server-side session
+ * (admission_conflict). A run that starts while the conversation's session is
+ * busy gets its own session: the base ID plus this suffix and a sequence number.
+ */
+const CONCURRENT_SESSION_SUFFIX = "-bg-";
+
+/** A tool the backend offers alongside the registry's, named and described the same way. */
+export type DelegateToolSpec = Pick<ToolSpec, "name" | "description" | "inputSchema">;
+
+export const HERMES_DELEGATE_TOOL_SPEC: DelegateToolSpec = {
+  name: HERMES_DELEGATE_TOOL_NAME,
+  description:
+    "Hand a task to the user's Hermes agent, which has their accounts, messaging, bookings, memory and multi-step tools. " +
+    "Hermes's reply is shown to the user directly.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      task: {
+        type: "string",
+        description: "A self-contained instruction for Hermes, with pronouns and references from the conversation resolved.",
+      },
+      background: {
+        type: "boolean",
+        description: "True for slow or multi-step tasks (sending messages, booking tickets, research): Hermes works on it asynchronously and the user is notified when it finishes.",
+      },
+    },
+    required: ["task"],
+  },
+};
+
+/** What a delegated run needs, supplied by the session for each turn. */
+export type HermesDelegation = {
+  baseUrl: string;
+  apiKey: string;
+  /** The conversation's server-side Hermes session. */
+  sessionId: string;
+  /** HERMES_SYSTEM_PROMPT plus the device context. */
+  system: string;
+  /**
+   * A background (or detached) run finished: `text` is its reply (a surface
+   * in it summarized), or the error; `surface` is the surface it drew, if any,
+   * along with the Hermes `sessionId` that drew it.
+   */
+  onBackgroundComplete: (task: string, text: string, surface?: AgentSurfaceSpec | null, sessionId?: string) => void;
+};
+
+export type HermesDelegateRequest = { task: string; background: boolean };
+
+/** The tool call's arguments, or null without a task. */
+export function parseHermesDelegateInput(input: unknown): HermesDelegateRequest | null {
+  const args = (input ?? {}) as { task?: unknown; background?: unknown };
+  const task = typeof args.task === "string" ? args.task.trim() : "";
+  return task ? { task, background: args.background === true } : null;
+}
+
+export type HermesTaskSink = {
+  onTextDelta: (delta: string, textSoFar: string) => void;
+  onDone: (reply: string) => void;
+  onError: (message: string) => void;
+};
+
+export type HermesTaskHandle = {
+  /** The Hermes server-side session ID assigned to this run. */
+  readonly sessionId: string;
+  /** Stop the run (aborting the Hermes request). */
+  cancel(): void;
+  /** Keep the run going without its foreground listener; it reports like a background run. */
+  detach(): void;
+};
+
+export type StartHermesTaskOptions = {
+  /**
+   * Require this exact sessionId (e.g. a UI tap-back to the session that drew
+   * the surface). If busy, fails immediately with HERMES_SESSION_BUSY_MESSAGE
+   * instead of forking onto a fresh session that hasn't seen the surface.
+   */
+  requireSession?: boolean;
+};
+
+const busySessions = new Set<string>();
+let taskSequence = 0;
+
+/** Run a task on Hermes, reporting to `sink` until detached. */
+export function startHermesTask(
+  delegation: HermesDelegation,
+  task: string,
+  sink: HermesTaskSink,
+  options: StartHermesTaskOptions = {},
+): HermesTaskHandle {
+  const sequence = ++taskSequence;
+  if (options.requireSession && busySessions.has(delegation.sessionId)) {
+    const busySessionId = delegation.sessionId;
+    setTimeout(() => sink.onError(HERMES_SESSION_BUSY_MESSAGE), 0);
+    return { sessionId: busySessionId, cancel: () => {}, detach: () => {} };
+  }
+  const sessionId = busySessions.has(delegation.sessionId)
+    ? `${delegation.sessionId}${CONCURRENT_SESSION_SUFFIX}${sequence}`
+    : delegation.sessionId;
+  busySessions.add(sessionId);
+  const startedAtMs = Date.now();
+  let listener = sink;
+  let finished = false;
+  let deadline: ReturnType<typeof setTimeout> | null = null;
+  const finish = (): boolean => {
+    if (finished) return false;
+    finished = true;
+    busySessions.delete(sessionId);
+    if (deadline !== null) clearTimeout(deadline);
+    deadline = null;
+    return true;
+  };
+
+  const stream = streamHermesChat({
+    baseUrl: delegation.baseUrl,
+    apiKey: delegation.apiKey,
+    sessionId,
+    model: HERMES_AGENT_MODEL,
+    system: delegation.system,
+    messages: [{ role: "user", content: task }],
+    onTextDelta: (delta, textSoFar) => {
+      if (!finished) listener.onTextDelta(delta, textSoFar);
+    },
+    onDone: (result) => {
+      if (finish()) listener.onDone(result.text);
+    },
+    onError: (message) => {
+      if (finish()) listener.onError(message);
+    },
+  });
+
+  return {
+    sessionId,
+    cancel: () => {
+      if (finish()) stream.cancel();
+    },
+    detach: () => {
+      if (finished) return;
+      listener = backgroundSink(delegation, task, sequence, sessionId);
+      // Carry over the remaining budget from when the task actually started.
+      const remainingMs = Math.max(0, MAX_TURN_MS_HERMES - (Date.now() - startedAtMs));
+      deadline = setTimeout(() => {
+        if (!finish()) return;
+        stream.cancel();
+        listener.onError(HERMES_TIMEOUT_MESSAGE);
+      }, remainingMs);
+    },
+  };
+}
+
+/** Start a task that reports only through an ambient card and the conversation. */
+export function startHermesBackgroundTask(delegation: HermesDelegation, task: string): HermesTaskHandle {
+  const handle = startHermesTask(delegation, task, { onTextDelta: () => {}, onDone: () => {}, onError: () => {} });
+  handle.detach();
+  return handle;
+}
+
+function backgroundSink(delegation: HermesDelegation, task: string, sequence: number, sessionId: string): HermesTaskSink {
+  const report = (title: string, text: string, cardText = text, surface: AgentSurfaceSpec | null = null) => {
+    postAmbientCard({
+      id: `hermes-${sequence}`,
+      title,
+      lines: wrapCardLines(cardText),
+      expiresAtMs: Date.now() + HERMES_CARD_TTL_MS,
+    });
+    delegation.onBackgroundComplete(task, text, surface, sessionId);
+  };
+  return {
+    onTextDelta: () => {},
+    onDone: (text) => {
+      const reply = surfaceReply(text);
+      report(HERMES_CARD_TITLE, reply.recordText, reply.surface ? summarizeAgentSurface(reply.surface) : reply.recordText, reply.surface);
+    },
+    onError: (message) => report(HERMES_CARD_FAILED_TITLE, message),
+  };
+}
+
+/** Word-wrap `text` into the card's few lines, ending in an ellipsis when cut. */
+export function wrapCardLines(text: string): string[] {
+  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    if (line && line.length + 1 + word.length > HERMES_CARD_LINE_CHARS) {
+      lines.push(line);
+      line = "";
+      if (lines.length === HERMES_CARD_MAX_LINES) break;
+    }
+    line = line ? `${line} ${word}` : word;
+  }
+  if (line && lines.length < HERMES_CARD_MAX_LINES) {
+    lines.push(line);
+  } else if (lines.length === HERMES_CARD_MAX_LINES) {
+    lines[lines.length - 1] += ELLIPSIS;
+  }
+  return lines;
+}

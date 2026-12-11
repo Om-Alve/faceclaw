@@ -1,10 +1,24 @@
 import {
   ASSISTANT_SYSTEM_PROMPT_BASE,
+  assistantSystemPromptBase,
   buildAssistantSystemPrompt,
+  buildHermesBackgroundNote,
+  buildHermesDelegationSystemPrompt,
   describeAssistantContext,
+  HERMES_SYSTEM_PROMPT,
 } from "../prompts";
 import { assistantBridge } from "./bridge-client";
+import { SurfaceStreamFilter, surfaceTranscriptText, type AgentSurfaceSpec } from "./agent-surface";
 import { DirectAssistantBackend } from "./direct-backend";
+import {
+  HERMES_ACTIVITY_LABEL,
+  HERMES_DETACHED_REPLY,
+  MAX_TURN_MS_HERMES,
+  startHermesTask,
+  type DelegateToolSpec,
+  type HermesDelegation,
+  type HermesTaskHandle,
+} from "./hermes-delegation";
 import type { LlmMessage, LlmToolDefinition } from "./llm-protocol";
 import type { ResolvedAssistantModel } from "./models";
 import { toolRegistry, type ToolRegistry } from "./tool-registry";
@@ -28,8 +42,27 @@ export type AssistantSessionHistory = {
 
 /** Which engine answers utterances, plus what it needs to do so. */
 export type AssistantBackendConfig =
-  | { kind: "direct"; llm: ResolvedAssistantModel }
+  | {
+      kind: "direct";
+      llm: ResolvedAssistantModel;
+      /** Offer hermes.delegate to this (non-Hermes) model, reaching this Hermes API server. */
+      hermesDelegation?: { baseUrl: string; apiKey: string };
+    }
   | { kind: "external"; bridge: AssistantBridgeConfig };
+
+/** What the owner of a session hears about outside any turn. */
+export type AssistantSessionHooks = {
+  /** A background Hermes run finished with a surface (its card is already posted). */
+  onBackgroundSurface?: (surface: AgentSurfaceSpec, sessionId?: string) => void;
+};
+
+/** Tool name prefix skipped for the on-phone local model to preserve its small KV-cache budget. */
+const UI_TOOL_PREFIX = "ui.";
+
+/** Placeholder assistant reply inserted before a background note if the previous user message had no reply. */
+const CANCELLED_TURN_PLACEHOLDER = "(no reply)";
+
+const TURN_TIMEOUT_MESSAGE = "Assistant stopped: turn took too long";
 
 /** Trim history from the head once it grows past this many messages. */
 const MAX_HISTORY_MESSAGES = 40;
@@ -38,11 +71,6 @@ const MAX_HISTORY_MESSAGES = 40;
 const MAX_API_TOOL_NAME_LENGTH = 64;
 /** Characters of the sanitized name kept at the start when shortening it. */
 const SHORTENED_TOOL_NAME_HEAD = 16;
-
-
-/** Hermes brings its own persona and tools; it only needs to know where the reply is shown. */
-const HERMES_SYSTEM_PROMPT =
-  "The user is talking to you through smart glasses with a small text display. Reply briefly in plain text, without Markdown.";
 
 export class AssistantSession {
   private readonly directBackend = new DirectAssistantBackend();
@@ -58,11 +86,21 @@ export class AssistantSession {
   // Saved with the history: Faceclaw only sends Hermes the latest message, so a
   // restored conversation must keep addressing the same server-side session.
   private readonly hermesSessionId: string;
+  // Background Hermes replies that arrived mid-turn: the turn replaces the
+  // message history when it ends, so they are appended after it (and any
+  // surface they drew is deferred until then too).
+  private readonly pendingBackgroundReplies: Array<{
+    task: string;
+    reply: string;
+    surface: AgentSurfaceSpec | null;
+    sessionId?: string;
+  }> = [];
 
   constructor(
     private config: AssistantBackendConfig,
     private readonly registry: ToolRegistry = toolRegistry,
     history?: AssistantSessionHistory,
+    private readonly hooks: AssistantSessionHooks = {},
   ) {
     this.hermesSessionId = typeof history?.hermesSessionId === "string" && history.hermesSessionId
       ? history.hermesSessionId
@@ -96,7 +134,8 @@ export class AssistantSession {
     if (this.config.kind !== config.kind ||
         (this.config.kind === "direct" && config.kind === "direct" &&
          (this.config.llm.model !== config.llm.model || this.config.llm.provider !== config.llm.provider ||
-          (this.config.llm.baseUrl ?? "") !== (config.llm.baseUrl ?? "")))) {
+          (this.config.llm.baseUrl ?? "") !== (config.llm.baseUrl ?? "") ||
+          Boolean(this.config.hermesDelegation?.baseUrl) !== Boolean(config.hermesDelegation?.baseUrl)))) {
       this.rebuildTextHistory();
     }
     this.config = config;
@@ -121,14 +160,22 @@ export class AssistantSession {
     return this.turnHandle !== null;
   }
 
-  /** Begin a turn from a spoken utterance. Only one turn runs at a time. */
-  sendUtterance(text: string, ctx: AssistantContext, callbacks: AssistantTurnCallbacks): void {
+  /**
+   * Record the user's text and start a turn: the generation that identifies
+   * it, the transcript entry its reply streams into, and the callbacks that
+   * keep the session's state as it runs. Null when another turn is running
+   * (reported through onError) or there is no text.
+   */
+  private beginTurn(text: string, callbacks: AssistantTurnCallbacks): {
+    generation: number;
+    reply: AssistantTranscriptEntry;
+    wrappedCallbacks: AssistantTurnCallbacks;
+  } | null {
     if (this.turnHandle) {
       callbacks.onError("The assistant is still working on the previous request");
-      return;
+      return null;
     }
-    text = text.trim();
-    if (!text) return;
+    if (!text) return null;
     const generation = ++this.turnGeneration;
     const reply: AssistantTranscriptEntry = { role: "assistant", text: "" };
     this.transcript.push({ role: "user", text }, reply);
@@ -140,6 +187,7 @@ export class AssistantSession {
     const finish = () => {
       ++this.turnGeneration;
       this.turnHandle = null;
+      this.flushBackgroundReplies();
       this.changed();
     };
     const wrappedCallbacks: AssistantTurnCallbacks = {
@@ -168,7 +216,27 @@ export class AssistantSession {
         finish();
         callbacks.onError(message);
       },
+      onBackgroundAvailable: () => {
+        if (generation !== this.turnGeneration) return;
+        callbacks.onBackgroundAvailable?.();
+      },
+      onSurface: (surface) => {
+        if (generation !== this.turnGeneration) return;
+        // The transcript gets the surface's summary, never its JSON.
+        reply.text = surfaceTranscriptText(reply.text, surface);
+        this.changed();
+        callbacks.onSurface?.(surface);
+      },
     };
+    return { generation, reply, wrappedCallbacks };
+  }
+
+  /** Begin a turn from a spoken utterance. Only one turn runs at a time. */
+  sendUtterance(text: string, ctx: AssistantContext, callbacks: AssistantTurnCallbacks): void {
+    text = text.trim();
+    const turn = this.beginTurn(text, callbacks);
+    if (!turn) return;
+    const { generation, reply, wrappedCallbacks } = turn;
 
     if (this.config.kind === "external") {
       // History and the agent loop live on the agent's machine; the phone just
@@ -184,6 +252,7 @@ export class AssistantSession {
     // model's KV prefix cache survives across turns; the volatile context
     // (time, foreground app, battery) rides along with the utterance instead.
     const isLocal = llm.provider === "local";
+    const hermesDelegation = this.hermesDelegation(ctx);
     this.messages.push({
       role: "user",
       content: isLocal ? `${text}\n\n(${describeAssistantContext(ctx)})` : text,
@@ -201,9 +270,11 @@ export class AssistantSession {
       webSearch: llm.webSearch,
       sessionId: this.hermesSessionId,
       system: llm.provider === "hermes" ? HERMES_SYSTEM_PROMPT
-        : isLocal ? ASSISTANT_SYSTEM_PROMPT_BASE : buildAssistantSystemPrompt(ctx),
+        : isLocal ? (hermesDelegation ? assistantSystemPromptBase(true) : ASSISTANT_SYSTEM_PROMPT_BASE)
+        : buildAssistantSystemPrompt(ctx, !!hermesDelegation),
       messages: turnMessages,
-      buildTools: () => this.buildToolDefinitions(),
+      hermesDelegation,
+      buildTools: (extraTools) => this.buildToolDefinitions(extraTools),
       registry: this.registry,
       resolveToolName: (apiName) => this.toolNameMap.get(apiName) ?? apiName,
       callbacks: {
@@ -224,6 +295,85 @@ export class AssistantSession {
     if (generation === this.turnGeneration && this.turnHandle) this.turnHandle = handle;
   }
 
+  /**
+   * Begin a turn that goes straight to Hermes, without the front-desk model:
+   * the user acting on a surface Hermes drew, so its answer (often the next
+   * surface) arrives without an extra model hop. Hermes itself as the model,
+   * or no Hermes delegation, runs an ordinary turn.
+   */
+  sendHermesInteraction(
+    text: string,
+    ctx: AssistantContext,
+    callbacks: AssistantTurnCallbacks,
+    targetSessionId?: string,
+  ): void {
+    const delegation = this.hermesDelegation(ctx, targetSessionId);
+    if (!delegation) {
+      this.sendUtterance(text, ctx, callbacks);
+      return;
+    }
+    text = text.trim();
+    const turn = this.beginTurn(text, callbacks);
+    if (!turn) return;
+    const { generation, reply, wrappedCallbacks } = turn;
+    this.messages.push({ role: "user", content: text });
+    this.trimHistory();
+    let finished = false;
+    let deadline: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => {
+      finished = true;
+      if (deadline !== null) clearTimeout(deadline);
+      deadline = null;
+    };
+    const end = (): boolean => {
+      if (finished || generation !== this.turnGeneration) return false;
+      stop();
+      return true;
+    };
+    const fail = (message: string) => {
+      if (!end()) return;
+      if (reply.text) this.messages.push({ role: "assistant", content: reply.text });
+      wrappedCallbacks.onError(message);
+    };
+    const filter = new SurfaceStreamFilter();
+    wrappedCallbacks.onToolActivity(HERMES_ACTIVITY_LABEL);
+    let task: HermesTaskHandle | null = null;
+    deadline = setTimeout(() => {
+      task?.cancel();
+      fail(TURN_TIMEOUT_MESSAGE);
+    }, MAX_TURN_MS_HERMES);
+    task = startHermesTask(delegation, text, {
+      onTextDelta: (_delta, textSoFar) => {
+        if (!finished) filter.relay(textSoFar, wrappedCallbacks);
+      },
+      onDone: (raw) => {
+        if (!end()) return;
+        const result = filter.finish(raw);
+        this.messages.push({ role: "assistant", content: result.recordText });
+        wrappedCallbacks.onTextDelta("", result.displayText);
+        if (result.surface) wrappedCallbacks.onSurface(result.surface, task?.sessionId);
+        wrappedCallbacks.onTurnDone({ stopReason: "end_turn" });
+      },
+      onError: fail,
+    }, { requireSession: true });
+    if (generation !== this.turnGeneration || !this.turnHandle) return;
+    this.turnHandle = {
+      cancel: () => {
+        stop();
+        task.cancel();
+      },
+      detachToBackground: () => {
+        if (!end()) return false;
+        task.detach();
+        this.messages.push({ role: "assistant", content: HERMES_DETACHED_REPLY });
+        wrappedCallbacks.onTextDelta("", HERMES_DETACHED_REPLY);
+        wrappedCallbacks.onTurnDone({ stopReason: "end_turn" });
+        return true;
+      },
+    };
+    wrappedCallbacks.onBackgroundAvailable();
+  }
+
   cancel(): void {
     if (!this.turnHandle) return;
     ++this.turnGeneration;
@@ -234,12 +384,78 @@ export class AssistantSession {
       this.messages.push({ role: "assistant", content: reply.text });
     }
     this.status = "Cancelled";
+    this.flushBackgroundReplies();
     this.changed();
   }
 
-  private buildToolDefinitions(): LlmToolDefinition[] {
+  /**
+   * End the in-flight turn now, letting its Hermes delegation finish in the
+   * background. False when the turn isn't waiting on Hermes.
+   */
+  detachToBackground(): boolean {
+    return this.turnHandle?.detachToBackground?.() ?? false;
+  }
+
+  /**
+   * Record a background Hermes run's reply (or error) in the conversation:
+   * a note naming the task, then the reply as the assistant's. Held until any
+   * in-flight turn ends, so it never lands inside that turn's tool exchange.
+   */
+  appendBackgroundReply(
+    task: string,
+    reply: string,
+    surface: AgentSurfaceSpec | null = null,
+    sessionId?: string,
+  ): void {
+    this.pendingBackgroundReplies.push({ task, reply, surface, sessionId });
+    if (this.turnHandle) return;
+    this.flushBackgroundReplies();
+    this.changed();
+  }
+
+  private flushBackgroundReplies(): void {
+    if (!this.pendingBackgroundReplies.length) return;
+    const surfaces: Array<{ surface: AgentSurfaceSpec; sessionId?: string }> = [];
+    for (const { task, reply, surface, sessionId } of this.pendingBackgroundReplies.splice(0)) {
+      this.transcript.push({ role: "assistant", text: reply });
+      // Avoid two adjacent user messages after a cancelled/errored turn with no partial text.
+      if (this.messages.length && this.messages[this.messages.length - 1]!.role === "user") {
+        this.messages.push({ role: "assistant", content: CANCELLED_TURN_PLACEHOLDER });
+      }
+      this.messages.push(
+        { role: "user", content: buildHermesBackgroundNote(task) },
+        { role: "assistant", content: reply },
+      );
+      if (surface) surfaces.push({ surface, sessionId });
+    }
+    this.trimHistory();
+    for (const { surface, sessionId } of surfaces) {
+      this.hooks.onBackgroundSurface?.(surface, sessionId);
+    }
+  }
+
+  /** The delegation for this turn, when configured and the model isn't Hermes itself. */
+  private hermesDelegation(ctx: AssistantContext, sessionIdOverride?: string): HermesDelegation | undefined {
+    if (this.config.kind !== "direct" || this.config.llm.provider === "hermes") return undefined;
+    const target = this.config.hermesDelegation;
+    if (!target?.baseUrl) return undefined;
+    return {
+      baseUrl: target.baseUrl,
+      apiKey: target.apiKey,
+      sessionId: sessionIdOverride || this.hermesSessionId,
+      system: buildHermesDelegationSystemPrompt(ctx),
+      onBackgroundComplete: (task, reply, surface, sessionId) =>
+        this.appendBackgroundReply(task, reply, surface, sessionId),
+    };
+  }
+
+  private buildToolDefinitions(extraTools: readonly DelegateToolSpec[] = []): LlmToolDefinition[] {
     this.toolNameMap.clear();
-    return this.registry.listTools().map((spec) => {
+    const isLocal = this.config.kind === "direct" && this.config.llm.provider === "local";
+    const registryTools: DelegateToolSpec[] = isLocal
+      ? this.registry.listTools().filter((spec) => !spec.name.startsWith(UI_TOOL_PREFIX))
+      : this.registry.listTools();
+    return registryTools.concat(extraTools).map((spec) => {
       const apiName = this.toApiToolName(spec.name);
       this.toolNameMap.set(apiName, spec.name);
       return { name: apiName, description: spec.description, input_schema: spec.inputSchema };

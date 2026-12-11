@@ -1,4 +1,9 @@
-import { AssistantSession, type AssistantBackendConfig, type AssistantSessionHistory } from "./session";
+import {
+  AssistantSession,
+  type AssistantBackendConfig,
+  type AssistantSessionHistory,
+  type AssistantSessionHooks,
+} from "./session";
 import { ASSISTANT_MODEL_VALUES, supportedAssistantModel, type AssistantModel } from "./models";
 
 export type ReasoningLevel = "default" | "low" | "medium" | "high";
@@ -23,6 +28,7 @@ export class AssistantConversations {
     private readonly defaultModel: () => AssistantModel,
     private readonly persist: (value: string) => void,
     saved = "",
+    private readonly sessionHooks: AssistantSessionHooks = {},
   ) {
     try {
       const data: SavedConversations = JSON.parse(saved);
@@ -87,7 +93,7 @@ export class AssistantConversations {
     const config = this.resolve(record.model, record.reasoning);
     if (!config) return null;
     if (!record.session) {
-      record.session = new AssistantSession(config, undefined, record.history);
+      record.session = new AssistantSession(config, undefined, record.history, this.sessionHooks);
       record.session.onChanged(() => this.changed(!record.session!.isTurnActive()));
     } else record.session.configure(config);
     return record.session;

@@ -1,3 +1,5 @@
+import type { AgentSurfaceSpec } from "./agent-surface";
+
 /**
  * Shared assistant types. Kept backend-agnostic so the UI (AssistantLayer)
  * talks to the same session surface whether the turn runs on the phone
@@ -24,11 +26,24 @@ export type AssistantTurnCallbacks = {
   onToolActivity: (label: string) => void;
   onTurnDone: (result: { stopReason: string | null }) => void;
   onError: (message: string) => void;
+  /** The turn is waiting on a Hermes delegation that detachToBackground can move off the glasses. */
+  onBackgroundAvailable?: () => void;
+  /**
+   * Hermes drew a surface (a ```faceclaw-ui block, hidden from the streamed
+   * text). Called once, just before onTurnDone. `sessionId` is the server-side
+   * Hermes session that drew it, so taps route back to the same session.
+   */
+  onSurface?: (surface: AgentSurfaceSpec, sessionId?: string) => void;
 };
 
 /** A handle to an in-flight turn. */
 export type AssistantTurnHandle = {
   cancel(): void;
+  /**
+   * Finish the turn now and let its Hermes delegation run on in the
+   * background. False when there is no delegation to detach.
+   */
+  detachToBackground?(): boolean;
 };
 
 /** Connection settings for the external agent bridge (assistant.bridge* settings). */

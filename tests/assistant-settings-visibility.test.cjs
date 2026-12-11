@@ -9,6 +9,7 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
   let voiceProvider = 'onboard';
   let wakeVoice = false;
   let longPress = 'voice-input';
+  let hermesDelegation = false;
   const dummySetting = {
     id: 'setting', label: 'Setting', get: () => '', set() {}, displayValue: () => '',
   };
@@ -33,6 +34,9 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
     assistantOpenAiCompatibleModelSetting: { ...dummySetting, id: 'compatible-model', label: 'Compatible model ID' },
     assistantHermesUrlSetting: { ...dummySetting, id: 'assistant-hermes-url', label: 'Hermes URL' },
     assistantHermesKeySetting: { ...dummySetting, id: 'assistant-hermes-key', label: 'Hermes key' },
+    assistantHermesDelegationSetting: {
+      ...dummySetting, id: 'assistant-hermes-delegation', label: 'Delegate to Hermes', get: () => hermesDelegation,
+    },
     veniceWebSearchSetting: searchSetting,
     assistantBackendSetting: { ...dummySetting, id: 'assistant-backend', label: 'Assistant backend' },
     assistantBridgeHostSetting: { ...dummySetting, id: 'assistant-bridge-host', label: 'Bridge host' },
@@ -123,6 +127,7 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
     setLongPress: value => { longPress = value; },
     setUrl: value => { url = value; },
     setModel: value => { model = value; },
+    setHermesDelegation: value => { hermesDelegation = value; },
     searchSetting,
   };
 }
@@ -176,6 +181,29 @@ test('Hermes URL and key rows appear only while Hermes agent is the selected mod
   assert.equal(hermesRows(), JSON.stringify(['Hermes URL', 'Hermes key']));
   const labels = env.labels();
   assert.equal(labels.indexOf('Hermes URL'), labels.indexOf('Assistant model') + 1, 'Hermes rows follow the model row');
+});
+
+test('any other model offers Delegate to Hermes, with the Hermes rows right below it while it is on', () => {
+  const env = settingsEnv('', 'sonnet');
+  const hermesRows = () => JSON.stringify(env.labels().filter(label => label.startsWith('Hermes')));
+  assert.equal(env.labels().includes('Delegate to Hermes'), true);
+  assert.equal(hermesRows(), '[]');
+  env.setHermesDelegation(true);
+  assert.equal(hermesRows(), JSON.stringify(['Hermes URL', 'Hermes key']));
+  const labels = env.labels();
+  assert.equal(labels.indexOf('Hermes URL'), labels.indexOf('Delegate to Hermes') + 1);
+  env.setModel('openai-compatible');
+  const compatible = env.labels();
+  assert.equal(compatible.indexOf('Compatible API URL'), compatible.indexOf('Assistant model') + 1);
+  assert.equal(compatible.indexOf('Hermes URL'), compatible.indexOf('Delegate to Hermes') + 1);
+  // Hermes as the model: no toggle, and its rows stay right after the model row.
+  env.setModel('hermes');
+  const hermes = env.labels();
+  assert.equal(hermes.includes('Delegate to Hermes'), false);
+  assert.equal(hermesRows(), JSON.stringify(['Hermes URL', 'Hermes key']));
+  assert.equal(hermes.indexOf('Hermes URL'), hermes.indexOf('Assistant model') + 1);
+  env.setHermesDelegation(false);
+  assert.equal(hermesRows(), JSON.stringify(['Hermes URL', 'Hermes key']));
 });
 
 test('OpenAI-compatible rows appear only while OpenAI-compatible is the selected model', () => {

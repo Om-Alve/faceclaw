@@ -1,5 +1,5 @@
 import { type GrayImage } from "../../graphics/image";
-import { GESTURE_DOUBLE_CLICK, type InputEvent } from "../gestures";
+import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, gestureHints, type InputEvent } from "../gestures";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
 import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
 
@@ -17,6 +17,8 @@ export type AssistantLayerCallbacks = {
   onFollowUp: () => void;
   /** Abort the in-flight turn (double-click while thinking). */
   onCancel: () => void;
+  /** Move a waiting Hermes delegation to the background (click while it runs). */
+  onBackground?: () => void;
   /** The user closed the overlay (Done). */
   onClose: () => void;
   /** The layer left the stack by any path (Done, or the screen sleeping). */
@@ -33,6 +35,8 @@ export class AssistantLayer implements Layer {
   private phase: AssistantPhase = "thinking";
   private replyText = "";
   private status = "Thinking...";
+  /** The turn is waiting on a Hermes delegation that can move to the background. */
+  private canBackground = false;
   private readonly menu = createInputDialogMenu(MENU_ROWS);
 
   constructor(
@@ -43,6 +47,7 @@ export class AssistantLayer implements Layer {
   /** Shell: a new turn (initial utterance or follow-up) is starting. */
   startTurn(): void {
     this.phase = "thinking";
+    this.canBackground = false;
     this.replyText = "";
     this.status = "Thinking...";
     this.menu.select(0);
@@ -60,8 +65,15 @@ export class AssistantLayer implements Layer {
     this.actions.requestRender();
   }
 
+  /** Shell: the turn is now waiting on a Hermes delegation that can be backgrounded. */
+  setCanBackground(canBackground: boolean): void {
+    this.canBackground = canBackground;
+    this.actions.requestRender();
+  }
+
   onTurnDone(): void {
     this.phase = "done";
+    this.canBackground = false;
     this.status = this.replyText.trim() ? "" : "(no reply)";
     this.menu.select(0);
     this.actions.requestRender();
@@ -69,6 +81,7 @@ export class AssistantLayer implements Layer {
 
   onError(message: string): void {
     this.phase = "error";
+    this.canBackground = false;
     this.status = message;
     this.menu.select(0);
     this.actions.requestRender();
@@ -83,13 +96,20 @@ export class AssistantLayer implements Layer {
       statusValue: this.phase === "error" ? 200 : 130,
       text: this.replyText,
       menu: inMenu ? this.menu : null,
-      hint: inMenu ? undefined : `${GESTURE_DOUBLE_CLICK} cancel`,
+      hint: inMenu ? undefined : this.backgroundable()
+        ? gestureHints([[GESTURE_CLICK, "background"], [GESTURE_DOUBLE_CLICK, "cancel"]])
+        : `${GESTURE_DOUBLE_CLICK} cancel`,
     });
     return image;
   }
 
   handleInput(event: InputEvent, _ctx: LayerContext): void {
     if (this.phase === "thinking") {
+      if (event.type === "click" && this.backgroundable()) {
+        this.canBackground = false;
+        this.callbacks.onBackground?.();
+        return;
+      }
       if (event.type === "double-click") {
         this.callbacks.onCancel();
         this.phase = "done";
@@ -119,6 +139,10 @@ export class AssistantLayer implements Layer {
       default:
         return;
     }
+  }
+
+  private backgroundable(): boolean {
+    return this.canBackground && !!this.callbacks.onBackground;
   }
 
   onRemoved(): void {

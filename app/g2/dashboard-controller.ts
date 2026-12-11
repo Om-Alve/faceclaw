@@ -76,6 +76,8 @@ import { rawInputEventToInputEvent, shell, type ShellInputOutcome } from "../ui/
 import { NotificationPopupDelay, notificationPopupDelayMs } from "../ui/shell/notification-popup-delay";
 import { type InputEvent } from "../ui/gestures";
 import { registerSystemTools } from "../assistant/system-tools";
+import { toolRegistry } from "../assistant/tool-registry";
+import { registerUiTools } from "../assistant/ui-tools";
 import { updateGlassesPresence } from "./glasses-presence";
 import { timerEngine } from "../apps/timer/timer-engine";
 import { registerNavigateTools } from "../assistant/navigate-tools";
@@ -440,6 +442,8 @@ class DashboardController {
     // The always-available assistant tools (calendar, media, notifications,
     // glasses state) register once at startup, independent of any connection.
     registerSystemTools();
+    // ui.* tools draw agent surfaces through the shell.
+    registerUiTools(toolRegistry, shell);
     // nav.* tools launch the Navigate app on demand, so they need launchApp.
     registerNavigateTools((appId) => this.launchApp(appId));
     // roam.* tools launch the Roam app on demand likewise.

@@ -1,0 +1,591 @@
+import type { GrayImage, UiFont } from "../../graphics/image";
+import { truncateText, wrapText } from "../../graphics/textwrap";
+import { getDefaultSmallFont } from "../../graphics/ui-fonts";
+import {
+  DEFAULT_CHECKLIST_SUBMIT_LABEL,
+  DEFAULT_SURFACE_ID,
+  type AgentSurfaceInteraction,
+  type AgentSurfaceSource,
+  type AgentSurfaceSpec,
+  type AgentSurfaceState,
+  type SurfaceAction,
+} from "../../assistant/agent-surface";
+import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_SCROLL, gestureHints, type InputEvent } from "../gestures";
+import type { Layer, LayerActions, LayerContext } from "../layers";
+import { Menu, type MenuDrawArgs } from "../menu-core";
+import { LIST_ROW_TEXT_INSET, lineStep, listRowHeight } from "../metrics";
+import { minWindowHeight, minWindowTop, screenWidth, SHELL_OPAQUE_BLACK } from "./geometry";
+
+/**
+ * The agent surface overlay: draws the structured surfaces an agent sends
+ * (agent-surface.ts) in a solid box inside the shell's window band, and
+ * reports what the user does on them. Surfaces stack: "push" opens one over
+ * another and double-click steps back to it; "patch" updates one in place,
+ * keeping the user's selection, ticks and page.
+ */
+
+const BOX_MARGIN_X = 24;
+const BOX_MARGIN_Y = 8;
+const PAD_X = 14;
+const PAD_Y = 8;
+const HEADER_GAP = 6;
+const SECTION_GAP = 6;
+const ROW_GAP = 2;
+const HIGHLIGHT_RADIUS = 6;
+/** The list's share of the box width when it has a detail pane. */
+const SPLIT_LIST_FRACTION = 0.48;
+const SPLIT_GAP = 8;
+const SPARKLINE_HEIGHT = 32;
+const TILE_GAP = 6;
+const TILE_PAD = 6;
+const TILE_COLUMNS = 2;
+const MARKER_SIZE = 3;
+/** Card body: at most this share of the space under the header goes to the action menu. */
+const ACTION_MENU_MAX_SHARE = 0.5;
+const CHECKED_PREFIX = "[x] ";
+const UNCHECKED_PREFIX = "[ ] ";
+
+const BORDER_VALUE = 90;
+const TITLE_VALUE = 220;
+const TEXT_VALUE = 235;
+const DIM_VALUE = 130;
+const HINT_VALUE = 100;
+const DIVIDER_VALUE = 60;
+const TILE_BORDER_VALUE = 50;
+const METRIC_VALUE = 255;
+const SPARK_VALUE = 200;
+const AXIS_VALUE = 40;
+const ROW_VALUE = 200;
+const ROW_SELECTED_VALUE = 255;
+const ROW_SUBMIT_VALUE = 220;
+
+type SurfaceRow = { kind: "item" | "action" | "submit"; id: string; label: string };
+
+type SurfaceStackEntry = {
+  spec: AgentSurfaceSpec;
+  source: AgentSurfaceSource;
+  /** Items, actions, or checklist rows; null where the surface has none (a briefing, a card without actions). */
+  menu: Menu<SurfaceRow> | null;
+  /** Checklist ticks by item id, as the user has left them. */
+  checked: Map<string, boolean>;
+  pageIndex: number;
+};
+
+export type AgentSurfaceLayerCallbacks = {
+  /** The user acted on a surface; `source` is who drew it. */
+  onInteract: (event: AgentSurfaceInteraction, source: AgentSurfaceSource) => void;
+  /** The last surface closed; the owner removes the layer. */
+  onClose: () => void;
+  /** The layer left the stack by any path. */
+  onRemoved?: () => void;
+};
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+function surfaceId(spec: AgentSurfaceSpec): string {
+  return spec.id ?? DEFAULT_SURFACE_ID;
+}
+
+function rowsFor(spec: AgentSurfaceSpec): SurfaceRow[] {
+  const actionRows = (actions: readonly SurfaceAction[] | undefined): SurfaceRow[] =>
+    (actions ?? []).map((action) => ({ kind: "action", id: action.id, label: action.label }));
+  switch (spec.kind) {
+    case "card":
+    case "metrics":
+      return actionRows(spec.actions);
+    case "list":
+      return spec.items.map((item) => ({ kind: "item", id: item.id, label: item.label }));
+    case "checklist":
+      return [
+        ...spec.items.map((item): SurfaceRow => ({ kind: "item", id: item.id, label: item.label })),
+        { kind: "submit", id: "", label: spec.submitLabel ?? DEFAULT_CHECKLIST_SUBMIT_LABEL },
+      ];
+    case "briefing":
+      return [];
+  }
+}
+
+export class AgentSurfaceLayer implements Layer {
+  readonly acceptsDirectional = true;
+  private readonly entries: SurfaceStackEntry[] = [];
+
+  constructor(
+    private readonly actions: Pick<LayerActions, "requestRender">,
+    private readonly callbacks: AgentSurfaceLayerCallbacks,
+  ) {}
+
+  /**
+   * Show a validated surface according to its op.
+   * For `patch`, returns false if no open surface matches `spec.id` (callers
+   * such as `ui.show_surface` can report that error; inline callers can fall
+   * back to pushing without clobbering an unrelated surface).
+   */
+  apply(spec: AgentSurfaceSpec, source: AgentSurfaceSource = "assistant", options: { strictPatch?: boolean } = {}): boolean {
+    const op = spec.op ?? "replace";
+    const patched = op === "patch" ? this.findEntry(surfaceId(spec)) : null;
+    if (op === "patch") {
+      if (patched) {
+        this.patchEntry(patched, spec, source);
+      } else if (options.strictPatch) {
+        return false;
+      } else {
+        this.entries.push(this.makeEntry(spec, source));
+      }
+    } else if (op === "push") {
+      this.entries.push(this.makeEntry(spec, source));
+    } else if (this.entries.length) {
+      this.entries[this.entries.length - 1] = this.makeEntry(spec, source);
+    } else {
+      this.entries.push(this.makeEntry(spec, source));
+    }
+    this.actions.requestRender();
+    return true;
+  }
+
+  hasSurface(id: string): boolean {
+    return this.findEntry(id) !== null;
+  }
+
+  /**
+   * Close the surfaces with this id (every surface when omitted), closing the
+   * layer once none are left. False when nothing matched.
+   */
+  dismiss(id?: string): boolean {
+    const before = this.entries.length;
+    if (id === undefined || id === null || id === "") {
+      this.entries.length = 0;
+    } else {
+      for (let index = this.entries.length - 1; index >= 0; index--) {
+        if (surfaceId(this.entries[index]!.spec) === id) this.entries.splice(index, 1);
+      }
+    }
+    if (this.entries.length === before) return false;
+    if (!this.entries.length) this.callbacks.onClose();
+    else this.actions.requestRender();
+    return true;
+  }
+
+  state(): AgentSurfaceState {
+    const top = this.top();
+    return {
+      count: this.entries.length,
+      top: top ? { id: surfaceId(top.spec), kind: top.spec.kind, title: top.spec.title } : null,
+    };
+  }
+
+  private top(): SurfaceStackEntry | null {
+    return this.entries.length ? this.entries[this.entries.length - 1]! : null;
+  }
+
+  private findEntry(id: string): SurfaceStackEntry | null {
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      if (surfaceId(this.entries[index]!.spec) === id) return this.entries[index]!;
+    }
+    return null;
+  }
+
+  private makeEntry(spec: AgentSurfaceSpec, source: AgentSurfaceSource): SurfaceStackEntry {
+    const rows = rowsFor(spec);
+    const checked = new Map<string, boolean>();
+    if (spec.kind === "checklist") for (const item of spec.items) checked.set(item.id, item.checked === true);
+    return { spec, source, menu: rows.length ? this.createMenu(rows) : null, checked, pageIndex: 0 };
+  }
+
+  private patchEntry(entry: SurfaceStackEntry, spec: AgentSurfaceSpec, source: AgentSurfaceSource): void {
+    const rows = rowsFor(spec);
+    const selected = entry.menu?.selectedItem ?? null;
+    if (!rows.length) {
+      entry.menu = null;
+    } else if (!entry.menu) {
+      entry.menu = this.createMenu(rows);
+    } else {
+      // Stay on the same row when it is still there, else at the same index.
+      const same = selected ? rows.findIndex((row) => row.kind === selected.kind && row.id === selected.id) : -1;
+      entry.menu.setItems(rows, same >= 0 ? same : undefined);
+    }
+    const checked = new Map<string, boolean>();
+    if (spec.kind === "checklist") {
+      for (const item of spec.items) checked.set(item.id, entry.checked.get(item.id) ?? item.checked === true);
+    }
+    entry.checked = checked;
+    const pages = spec.kind === "briefing" ? spec.pages.length : 1;
+    entry.pageIndex = Math.max(0, Math.min(pages - 1, entry.pageIndex));
+    entry.spec = spec;
+    entry.source = source;
+  }
+
+  private createMenu(rows: SurfaceRow[]): Menu<SurfaceRow> {
+    return new Menu<SurfaceRow>({
+      items: rows,
+      wrap: true,
+      rowGap: ROW_GAP,
+      highlight: { radius: HIGHLIGHT_RADIUS },
+      getHeight: () => listRowHeight(getDefaultSmallFont()),
+      draw: (args) => this.drawRow(args),
+    });
+  }
+
+  private drawRow({ image, item, x, y, width, selected }: MenuDrawArgs<SurfaceRow>): void {
+    const font = getDefaultSmallFont();
+    const entry = this.top();
+    let label = item.label;
+    if (entry?.spec.kind === "checklist" && item.kind === "item") {
+      label = (entry.checked.get(item.id) ? CHECKED_PREFIX : UNCHECKED_PREFIX) + label;
+    }
+    const value = selected ? ROW_SELECTED_VALUE : item.kind === "submit" ? ROW_SUBMIT_VALUE : ROW_VALUE;
+    const inset = LIST_ROW_TEXT_INSET * 2;
+    image.drawText(font, x + inset, y + LIST_ROW_TEXT_INSET, truncateText(font, label, width - 2 * inset), value);
+  }
+
+  paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
+    const image = paintBelow();
+    const entry = this.top();
+    if (!entry) return image;
+    const font = getDefaultSmallFont();
+    const box: Rect = {
+      x: BOX_MARGIN_X,
+      y: minWindowTop() + BOX_MARGIN_Y,
+      width: screenWidth() - 2 * BOX_MARGIN_X,
+      height: minWindowHeight() - 2 * BOX_MARGIN_Y,
+    };
+    image.fillRect(box.x, box.y, box.width, box.height, SHELL_OPAQUE_BLACK);
+    image.drawRect(box.x, box.y, box.width, box.height, BORDER_VALUE);
+
+    const inner: Rect = { x: box.x + PAD_X, y: box.y + PAD_Y, width: box.width - 2 * PAD_X, height: box.height - 2 * PAD_Y };
+    const spec = entry.spec;
+    const totalPages = this.pageCount(entry, font, inner);
+    if (entry.pageIndex >= totalPages) entry.pageIndex = Math.max(0, totalPages - 1);
+    const indicator = totalPages > 1 ? `${entry.pageIndex + 1}/${totalPages}` : "";
+    const indicatorWidth = indicator ? Math.ceil(font.measureText(indicator)) : 0;
+    image.drawText(font, inner.x, inner.y, truncateText(font, spec.title, inner.width - indicatorWidth - SECTION_GAP), TITLE_VALUE);
+    if (indicator) image.drawText(font, inner.x + inner.width - indicatorWidth, inner.y, indicator, DIM_VALUE);
+
+    const hint = this.hint(entry, totalPages);
+    const hintHeight = hint ? font.lineHeight + SECTION_GAP : 0;
+    if (hint) image.drawText(font, inner.x, inner.y + inner.height - font.lineHeight, truncateText(font, hint, inner.width), HINT_VALUE);
+    const bodyTop = inner.y + font.lineHeight + HEADER_GAP;
+    const body: Rect = { x: inner.x, y: bodyTop, width: inner.width, height: Math.max(0, inner.y + inner.height - hintHeight - bodyTop) };
+
+    switch (spec.kind) {
+      case "card":
+        this.paintCard(image, font, entry, body);
+        break;
+      case "list":
+        this.paintList(image, font, entry, body);
+        break;
+      case "checklist":
+        entry.menu?.paint(image, body, true);
+        break;
+      case "briefing":
+        this.paintBriefing(image, font, entry, body);
+        break;
+      case "metrics":
+        this.paintMetrics(image, font, entry, body);
+        break;
+    }
+    return image;
+  }
+
+  private minMetricTileHeight(font: UiFont): number {
+    // Always reserve enough height inside each tile for both its label and value.
+    return 2 * TILE_PAD + font.lineHeight + lineStep(font);
+  }
+
+  private metricsLayout(entry: SurfaceStackEntry, font: UiFont, bodyHeight: number): { tilesPerPage: number; totalPages: number } {
+    if (entry.spec.kind !== "metrics") return { tilesPerPage: 1, totalPages: 1 };
+    const minTileH = this.minMetricTileHeight(font);
+    const menuReserved = this.actionMenuHeight(entry, bodyHeight, minTileH);
+    const gridHeight = Math.max(minTileH, bodyHeight - menuReserved);
+    const visibleRows = Math.max(1, Math.floor((gridHeight + TILE_GAP) / (minTileH + TILE_GAP)));
+    const tilesPerPage = visibleRows * TILE_COLUMNS;
+    const totalPages = Math.max(1, Math.ceil(entry.spec.tiles.length / tilesPerPage));
+    return { tilesPerPage, totalPages };
+  }
+
+  private pageCount(entry: SurfaceStackEntry, font: UiFont, inner: Rect): number {
+    if (entry.spec.kind === "briefing") return entry.spec.pages.length;
+    if (entry.spec.kind === "metrics") {
+      const hintReserve = entry.menu ? 0 : font.lineHeight + SECTION_GAP;
+      const bodyHeight = Math.max(0, inner.height - (font.lineHeight + HEADER_GAP) - hintReserve);
+      return this.metricsLayout(entry, font, bodyHeight).totalPages;
+    }
+    return 1;
+  }
+
+  private currentPageCount(entry: SurfaceStackEntry): number {
+    const font = getDefaultSmallFont();
+    const inner: Rect = {
+      x: BOX_MARGIN_X + PAD_X,
+      y: minWindowTop() + BOX_MARGIN_Y + PAD_Y,
+      width: screenWidth() - 2 * (BOX_MARGIN_X + PAD_X),
+      height: minWindowHeight() - 2 * (BOX_MARGIN_Y + PAD_Y),
+    };
+    return this.pageCount(entry, font, inner);
+  }
+
+  private hint(entry: SurfaceStackEntry, totalPages: number): string {
+    const back = this.entries.length > 1 ? "back" : "close";
+    const spec = entry.spec;
+    if (spec.kind === "briefing") {
+      const action = spec.pages[entry.pageIndex]?.action;
+      return gestureHints([
+        ...(totalPages > 1 ? [[GESTURE_SCROLL, "page"] as [string, string]] : []),
+        ...(action ? [[GESTURE_CLICK, action.label] as [string, string]] : []),
+        [GESTURE_DOUBLE_CLICK, back],
+      ]);
+    }
+    if (spec.kind === "metrics" && !entry.menu && totalPages > 1) {
+      return gestureHints([[GESTURE_SCROLL, "page"], [GESTURE_DOUBLE_CLICK, back]]);
+    }
+    // A menu speaks for itself; without one, say how to leave.
+    return entry.menu ? "" : `${GESTURE_DOUBLE_CLICK} ${back}`;
+  }
+
+  /** Space taken by the action menu + section gap, leaving at least `minAbove` pixels above it when possible. */
+  private actionMenuHeight(entry: SurfaceStackEntry, areaHeight: number, minAbove = 0): number {
+    const menu = entry.menu;
+    if (!menu) return 0;
+    const rowHeight = listRowHeight(getDefaultSmallFont());
+    const maxForShare = areaHeight * ACTION_MENU_MAX_SHARE;
+    const maxBudget = minAbove > 0 ? Math.min(maxForShare, Math.max(rowHeight, areaHeight - minAbove - SECTION_GAP)) : maxForShare;
+    const fit = Math.max(1, Math.floor((maxBudget + ROW_GAP) / rowHeight));
+    const rows = Math.min(menu.items.length, fit);
+    return rows * rowHeight - ROW_GAP + SECTION_GAP;
+  }
+
+  /** Paint the action menu along the bottom of `area`; returns the space left above it. */
+  private paintActionMenu(image: GrayImage, entry: SurfaceStackEntry, area: Rect, minAbove = 0): Rect {
+    const menu = entry.menu;
+    if (!menu) return area;
+    const total = this.actionMenuHeight(entry, area.height, minAbove);
+    const height = total - SECTION_GAP;
+    menu.paint(image, { x: area.x, y: area.y + area.height - height, width: area.width, height }, true);
+    return { ...area, height: Math.max(0, area.height - total) };
+  }
+
+  private paintCard(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
+    if (entry.spec.kind !== "card") return;
+    let text = this.paintActionMenu(image, entry, body);
+    const series = entry.spec.sparkline;
+    if (series && text.height >= SPARKLINE_HEIGHT + lineStep(font)) {
+      drawSparkline(image, series, { x: text.x, y: text.y + text.height - SPARKLINE_HEIGHT, width: text.width, height: SPARKLINE_HEIGHT });
+      text = { ...text, height: text.height - SPARKLINE_HEIGHT - SECTION_GAP };
+    }
+    drawLines(image, font, entry.spec.lines.flatMap((line) => wrapText(font, line, text.width)), text, TEXT_VALUE);
+  }
+
+  private paintList(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
+    if (entry.spec.kind !== "list" || !entry.menu) return;
+    const items = entry.spec.items;
+    if (!items.some((item) => item.detail)) {
+      entry.menu.paint(image, body, true);
+      return;
+    }
+    const listWidth = Math.floor(body.width * SPLIT_LIST_FRACTION);
+    entry.menu.paint(image, { ...body, width: listWidth }, true);
+    const dividerX = body.x + listWidth + SPLIT_GAP / 2;
+    image.fillRect(dividerX, body.y, 1, body.height, DIVIDER_VALUE);
+    const detailX = dividerX + SPLIT_GAP / 2 + 1;
+    const pane: Rect = { x: detailX, y: body.y + LIST_ROW_TEXT_INSET, width: body.x + body.width - detailX, height: body.height };
+    const selected = items[entry.menu.selectedIndex ?? 0];
+    if (selected?.detail) drawLines(image, font, wrapText(font, selected.detail, pane.width), pane, TEXT_VALUE);
+  }
+
+  private paintBriefing(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
+    if (entry.spec.kind !== "briefing") return;
+    const page = entry.spec.pages[entry.pageIndex];
+    if (!page) return;
+    let area = body;
+    if (page.heading) {
+      image.drawText(font, area.x, area.y, truncateText(font, page.heading, area.width), METRIC_VALUE);
+      const used = lineStep(font) + SECTION_GAP / 2;
+      area = { ...area, y: area.y + used, height: Math.max(0, area.height - used) };
+    }
+    drawLines(image, font, page.lines.flatMap((line) => wrapText(font, line, area.width)), area, TEXT_VALUE);
+  }
+
+  private paintMetrics(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
+    if (entry.spec.kind !== "metrics") return;
+    const minTileH = this.minMetricTileHeight(font);
+    const grid = this.paintActionMenu(image, entry, body, minTileH);
+    const { tilesPerPage } = this.metricsLayout(entry, font, body.height);
+    const pageStart = entry.pageIndex * tilesPerPage;
+    const tiles = entry.spec.tiles.slice(pageStart, pageStart + tilesPerPage);
+    if (!tiles.length) return;
+    const rows = Math.ceil(tiles.length / TILE_COLUMNS);
+    const tileWidth = Math.floor((grid.width - TILE_GAP * (TILE_COLUMNS - 1)) / TILE_COLUMNS);
+    const tileHeight = Math.floor((grid.height - TILE_GAP * (rows - 1)) / rows);
+    if (tileWidth <= 2 * TILE_PAD || tileHeight <= 2 * TILE_PAD) return;
+    const step = lineStep(font);
+    tiles.forEach((tile, index) => {
+      const x = grid.x + (index % TILE_COLUMNS) * (tileWidth + TILE_GAP);
+      const y = grid.y + Math.floor(index / TILE_COLUMNS) * (tileHeight + TILE_GAP);
+      image.drawRect(x, y, tileWidth, tileHeight, TILE_BORDER_VALUE);
+      const inner: Rect = { x: x + TILE_PAD, y: y + TILE_PAD, width: tileWidth - 2 * TILE_PAD, height: tileHeight - 2 * TILE_PAD };
+      const lines: Array<[string, number]> = [[tile.label, DIM_VALUE], [tile.value, METRIC_VALUE]];
+      if (tile.sub) lines.push([tile.sub, DIM_VALUE]);
+      let lineY = inner.y;
+      for (const [text, value] of lines) {
+        if (lineY + font.lineHeight > inner.y + inner.height) break;
+        image.drawText(font, inner.x, lineY, truncateText(font, text, inner.width), value);
+        lineY += step;
+      }
+      const sparkHeight = inner.y + inner.height - lineY;
+      if (tile.sparkline && sparkHeight >= MARKER_SIZE * 2) {
+        drawSparkline(image, tile.sparkline, { x: inner.x, y: lineY, width: inner.width, height: Math.min(SPARKLINE_HEIGHT, sparkHeight) });
+      }
+    });
+  }
+
+  handleInput(event: InputEvent, _ctx: LayerContext): void {
+    const entry = this.top();
+    if (!entry) return;
+    if (event.type === "double-click") {
+      this.back();
+      return;
+    }
+    if (entry.spec.kind === "briefing") {
+      this.handleBriefingInput(entry, event);
+      return;
+    }
+    if (entry.spec.kind === "metrics" && !entry.menu) {
+      const totalPages = this.currentPageCount(entry);
+      if (event.type === "scroll-down" || event.type === "swipe-down") {
+        entry.pageIndex = Math.min(totalPages - 1, entry.pageIndex + 1);
+        this.actions.requestRender();
+        return;
+      }
+      if (event.type === "scroll-up" || event.type === "swipe-up") {
+        entry.pageIndex = Math.max(0, entry.pageIndex - 1);
+        this.actions.requestRender();
+        return;
+      }
+    }
+    switch (event.type) {
+      case "scroll-up":
+      case "swipe-up":
+        entry.menu?.moveSelection(-1);
+        break;
+      case "scroll-down":
+      case "swipe-down":
+        entry.menu?.moveSelection(1);
+        break;
+      case "click":
+      case "swipe-right":
+        this.activate(entry);
+        break;
+      case "swipe-left":
+        this.back();
+        return;
+      default:
+        return;
+    }
+    this.actions.requestRender();
+  }
+
+  private handleBriefingInput(entry: SurfaceStackEntry, event: InputEvent): void {
+    if (entry.spec.kind !== "briefing") return;
+    const pages = entry.spec.pages;
+    switch (event.type) {
+      case "scroll-down":
+      case "swipe-down":
+      case "swipe-left":
+        entry.pageIndex = Math.min(pages.length - 1, entry.pageIndex + 1);
+        break;
+      case "scroll-up":
+      case "swipe-up":
+      case "swipe-right":
+        entry.pageIndex = Math.max(0, entry.pageIndex - 1);
+        break;
+      case "click": {
+        const action = pages[entry.pageIndex]?.action;
+        if (action) {
+          this.emit(entry, { kind: "action", surfaceId: surfaceId(entry.spec), title: entry.spec.title, actionId: action.id, label: action.label });
+          return;
+        }
+        if (pages.length <= 1) {
+          this.back();
+          return;
+        }
+        entry.pageIndex = Math.min(pages.length - 1, entry.pageIndex + 1);
+        break;
+      }
+      default:
+        return;
+    }
+    this.actions.requestRender();
+  }
+
+  private activate(entry: SurfaceStackEntry): void {
+    const row = entry.menu?.selectedItem;
+    if (!row) return;
+    const spec = entry.spec;
+    const common = { surfaceId: surfaceId(spec), title: spec.title };
+    if (row.kind === "action") {
+      this.emit(entry, { kind: "action", ...common, actionId: row.id, label: row.label });
+    } else if (spec.kind === "list") {
+      this.emit(entry, { kind: "select", ...common, itemId: row.id, label: row.label, index: entry.menu.selectedIndex ?? 0 });
+    } else if (spec.kind === "checklist") {
+      if (row.kind === "item") {
+        entry.checked.set(row.id, !entry.checked.get(row.id));
+        return;
+      }
+      const checked: Array<{ id: string; label: string }> = [];
+      const unchecked: Array<{ id: string; label: string }> = [];
+      for (const item of spec.items) {
+        (entry.checked.get(item.id) ? checked : unchecked).push({ id: item.id, label: item.label });
+      }
+      this.emit(entry, { kind: "checklist", ...common, checked, unchecked });
+    }
+  }
+
+  private emit(entry: SurfaceStackEntry, event: AgentSurfaceInteraction): void {
+    this.callbacks.onInteract(event, entry.source);
+  }
+
+  /** Step back to the surface underneath, closing the layer after the last. */
+  private back(): void {
+    this.entries.pop();
+    if (!this.entries.length) this.callbacks.onClose();
+    else this.actions.requestRender();
+  }
+
+  onRemoved(): void {
+    this.callbacks.onRemoved?.();
+  }
+}
+
+/** Draw as many whole lines as fit in `area`, ending the last with an ellipsis when some are cut. */
+function drawLines(image: GrayImage, font: UiFont, lines: readonly string[], area: Rect, value: number): void {
+  const step = lineStep(font);
+  const fit = Math.max(0, Math.floor((area.height - font.lineHeight) / step) + 1);
+  const shown = lines.slice(0, fit);
+  if (lines.length > fit && shown.length) {
+    shown[shown.length - 1] = truncateText(font, `${shown[shown.length - 1]!} …`, area.width);
+  }
+  shown.forEach((line, index) => image.drawText(font, area.x, area.y + index * step, line, value));
+}
+
+/** A one-pixel line chart of `points` scaled to fill `area`, over a faint baseline, its latest point marked. */
+function drawSparkline(image: GrayImage, points: readonly number[], area: Rect): void {
+  if (points.length < 2 || area.width < 2 || area.height < 2) return;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const point of points) {
+    min = Math.min(min, point);
+    max = Math.max(max, point);
+  }
+  const span = max - min;
+  const bottom = area.y + area.height - 1;
+  const xAt = (index: number) => area.x + Math.round((index * (area.width - 1)) / (points.length - 1));
+  const yAt = (point: number) => span === 0
+    ? area.y + Math.floor(area.height / 2)
+    : bottom - Math.round(((point - min) / span) * (area.height - 1));
+  image.fillRect(area.x, bottom, area.width, 1, AXIS_VALUE);
+  for (let index = 1; index < points.length; index++) {
+    image.drawLine(xAt(index - 1), yAt(points[index - 1]!), xAt(index), yAt(points[index]!), SPARK_VALUE);
+  }
+  const last = points.length - 1;
+  const half = Math.floor(MARKER_SIZE / 2);
+  image.fillRect(xAt(last) - half, yAt(points[last]!) - half, MARKER_SIZE, MARKER_SIZE, METRIC_VALUE);
+}

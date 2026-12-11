@@ -35,6 +35,7 @@ import {
   uiDepthSetting,
   assistantAllowProactiveSetting,
   assistantBackendSetting,
+  assistantHermesDelegationSetting,
   assistantHermesKeySetting,
   assistantHermesUrlSetting,
   assistantBridgeHostSetting,
@@ -191,13 +192,14 @@ function settingsSections(): SettingsSection[] {
       // model (and, for Venice, the compatible URL).
       get items() {
         const selectedModel = assistantModelSetting.get();
+        const hermesServerRows = [
+          textSettingMenuItem(assistantHermesUrlSetting),
+          textSettingMenuItem(assistantHermesKeySetting),
+        ];
         return [
           enumSettingMenuItem(assistantBackendSetting),
           enumSettingMenuItem(assistantModelSetting),
-          ...(selectedModel === "hermes" ? [
-            textSettingMenuItem(assistantHermesUrlSetting),
-            textSettingMenuItem(assistantHermesKeySetting),
-          ] : []),
+          ...(selectedModel === "hermes" ? hermesServerRows : []),
           ...(selectedModel === "openai-compatible" ? [
             textSettingMenuItem(assistantOpenAiCompatibleUrlSetting),
             textSettingMenuItem(assistantOpenAiCompatibleKeySetting),
@@ -211,6 +213,11 @@ function settingsSections(): SettingsSection[] {
             ...(isVeniceApiBaseUrl(assistantOpenAiCompatibleUrlSetting.get())
               ? [toggleSettingMenuItem(veniceWebSearchSetting)] : []),
           ] : []),
+          // Any other on-phone model can hand complex tasks to Hermes, through the same server.
+          ...(selectedModel === "hermes" || assistantBackendSetting.get() === "external" ? [] : [
+            toggleSettingMenuItem(assistantHermesDelegationSetting),
+            ...(assistantHermesDelegationSetting.get() ? hermesServerRows : []),
+          ]),
           // iOS's on-phone model is Apple Intelligence; Android downloads one.
           global.isIOS ? systemModelMenuItem() : localModelMenuItem(),
           toggleSettingMenuItem(assistantSkipConfirmationSetting),

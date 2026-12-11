@@ -24,13 +24,22 @@ import { KeyboardInputLayer, type KeyboardInputSession, type KeyboardInputVisibi
 import { voiceActivity } from "./voice-activity";
 import { AssistantLayer } from "./assistant";
 import { AssistantSession, type AssistantBackendConfig } from "../../assistant/session";
-import { resolveAssistantModel, type AssistantModel } from "../../assistant/models";
+import { resolveAssistantModel, resolveHermesDelegation, type AssistantModel } from "../../assistant/models";
 import { AssistantConversations, type ReasoningLevel } from "../../assistant/conversations";
 import { getStringSetting, setStringSetting } from "../../native/settings-store";
-import type { AssistantContext } from "../../assistant/types";
+import type { AssistantContext, AssistantTurnCallbacks } from "../../assistant/types";
+import {
+  formatSurfaceInteraction,
+  type AgentSurfaceInteraction,
+  type AgentSurfaceSource,
+  type AgentSurfaceSpec,
+  type AgentSurfaceState,
+} from "../../assistant/agent-surface";
+import { AgentSurfaceLayer } from "./agent-surface-layer";
 import { SingleNotificationLayer } from "../notifications";
 import {
   anthropicApiKeySetting,
+  assistantHermesDelegationSetting,
   assistantHermesKeySetting,
   assistantHermesUrlSetting,
   assistantBackendSetting,
@@ -337,6 +346,9 @@ export type ShellInputOutcome = { shell: boolean; window: boolean };
  * reply; "error" the message; "closed" fires when the overlay leaves the
  * stack by any path.
  */
+/** Who answers a turn: the configured assistant, or Hermes directly (a tap on a surface Hermes drew). */
+type AssistantRoute = "assistant" | "hermes" | { kind: "hermes"; sessionId: string };
+
 export type AssistantActivityEvent = {
   phase: "thinking" | "streaming" | "done" | "error" | "closed";
   text: string;
@@ -549,6 +561,7 @@ class Shell {
         () => assistantModelSetting.get(),
         (value) => setStringSetting("assistant.conversations", value),
         getStringSetting("assistant.conversations", ""),
+        { onBackgroundSurface: (surface, sessionId) => this.presentBackgroundSurface(surface, sessionId) },
       );
     }
     return this.conversations;
@@ -561,6 +574,15 @@ class Shell {
       this.stack.isAtBase() && this.isWindowFocused("ai-chat");
   }
   private assistantLayer: AssistantLayer | null = null;
+  /** The assistant layer is being lifted to the top, not closed. */
+  private movingAssistantLayer = false;
+  private agentSurfaceLayer: AgentSurfaceLayer | null = null;
+  /** The surface layer is being restacked, not closed (see showAgentSurface). */
+  private movingAgentSurfaceLayer = false;
+  /** Incremented whenever showAgentSurface applies a surface, so onTurnDone knows a tool drew UI. */
+  private surfaceApplySeq = 0;
+  /** A surface held back while voice/keyboard input is open. */
+  private pendingAgentSurface: { surface: AgentSurfaceSpec; source: AgentSurfaceSource } | null = null;
   private readonly assistantActivityListeners = new Set<(event: AssistantActivityEvent) => void>();
   private readonly alertListeners = new Set<(text: string) => void>();
   /** Running while a window has yet to answer the context-menu gesture (see CONTEXT_MENU_FALLBACK_MS). */
@@ -1683,6 +1705,7 @@ class Shell {
           voiceActivity.setActive(false);
           // The idle countdown restarts in full once voice input ends.
           this.noteUserActivity();
+          this.flushPendingAgentSurface();
         }
       },
       dismiss: () => {
@@ -1866,6 +1889,7 @@ class Shell {
           this.config.onKeyboardInputChanged?.(null);
           // The idle countdown restarts in full once keyboard input ends.
           this.noteUserActivity();
+          this.flushPendingAgentSurface();
         }
       },
       dismiss: () => {
@@ -1987,8 +2011,15 @@ class Shell {
       openAiCompatibleModel: assistantOpenAiCompatibleModelSetting.get(),
       veniceWebSearch: veniceWebSearchSetting.get(),
     });
-    if (llm && reasoning !== "default" && llm.effort) llm.effort = reasoning;
-    return llm ? { kind: "direct", llm } : null;
+    if (!llm) return null;
+    if (reasoning !== "default" && llm.effort) llm.effort = reasoning;
+    const hermesDelegation = resolveHermesDelegation(
+      llm,
+      assistantHermesDelegationSetting.get(),
+      assistantHermesUrlSetting.get(),
+      assistantHermesKeySetting.get(),
+    );
+    return hermesDelegation ? { kind: "direct", llm, hermesDelegation } : { kind: "direct", llm };
   }
 
   private buildAssistantContext(): AssistantContext {
@@ -2007,7 +2038,7 @@ class Shell {
    * Opens the assistant overlay if it isn't already up; a follow-up reuses the
    * existing session and overlay.
    */
-  sendToAssistant(text: string, showOverlay = true): void {
+  sendToAssistant(text: string, showOverlay = true, route: AssistantRoute = "assistant"): void {
     text = text.trim();
     if (!text) return;
     const session = this.ensureAssistantSession();
@@ -2021,16 +2052,29 @@ class Shell {
     }
     if (!this.screenOn) this.wake("sidebar");
     if (!showOverlay || this.foregroundWindow()?.appId === "ai-chat") {
-      this.runAssistantTurn(session, null, text);
+      this.runAssistantTurn(session, null, text, route);
       return;
     }
     let layer = this.assistantLayer;
+    if (layer && !this.stack.topMatches((top) => top === layer)) {
+      // Lift an existing overlay above any surface so Thinking/cancel stays visible.
+      this.movingAssistantLayer = true;
+      this.stack.remove(layer);
+      this.movingAssistantLayer = false;
+      this.stack.push(layer);
+    }
     if (!layer) {
       const created = new AssistantLayer(this.config.actions, {
         onFollowUp: () => this.startAssistantFollowUp(),
         onCancel: () => this.assistantSession?.cancel(),
+        // The Hermes run carries on (and reports through an ambient card), so
+        // the overlay has nothing more to show.
+        onBackground: () => {
+          if (this.assistantSession?.detachToBackground()) this.closeAssistantLayer();
+        },
         onClose: () => this.closeAssistantLayer(),
         onRemoved: () => {
+          if (this.movingAssistantLayer) return;
           // Removed by any path (Done, or the screen sleeping mid-conversation):
           // stop the turn and drop the overlay reference; keep shared history.
           this.assistantSession?.cancel();
@@ -2042,31 +2086,150 @@ class Shell {
       this.assistantLayer = created;
       this.stack.push(created);
     }
-    this.runAssistantTurn(session, layer, text);
+    this.runAssistantTurn(session, layer, text, route);
     this.config.requestShellRender();
   }
 
-  private runAssistantTurn(session: AssistantSession, layer: AssistantLayer | null, text: string): void {
+  /**
+   * Run one turn of `session`, streaming into `layer` when the overlay is up.
+   * The "hermes" route sends the text straight to Hermes (a tap on a surface
+   * Hermes drew). When a turn draws a surface, the assistant overlay removes
+   * itself cleanly without disturbing the surface stack.
+   */
+  private runAssistantTurn(session: AssistantSession, layer: AssistantLayer | null, text: string,
+      route: AssistantRoute = "assistant"): void {
     if (session.isTurnActive()) return;
     layer?.startTurn();
     let replySoFar = "";
+    const surfaceSeqBefore = this.surfaceApplySeq;
+    let surface: { spec: AgentSurfaceSpec; sessionId?: string } | null = null;
     this.emitAssistantActivity({ phase: "thinking", text: "" });
-    session.sendUtterance(text, this.buildAssistantContext(), {
+    const callbacks: AssistantTurnCallbacks = {
       onTextDelta: (delta, textSoFar) => {
         replySoFar = textSoFar;
         layer?.onTextDelta(delta, textSoFar);
         this.emitAssistantActivity({ phase: "streaming", text: textSoFar });
       },
       onToolActivity: (label) => layer?.onToolActivity(label),
+      onBackgroundAvailable: () => layer?.setCanBackground(true),
+      onSurface: (drawn, sessionId) => { surface = { spec: drawn, sessionId }; },
       onTurnDone: () => {
         layer?.onTurnDone();
         this.emitAssistantActivity({ phase: "done", text: replySoFar });
+        const toolDrewSurface = this.surfaceApplySeq !== surfaceSeqBefore;
+        if (!surface && !toolDrewSurface) return;
+        // Always remove the assistant overlay (never popThrough, which would
+        // destroy an open AgentSurfaceLayer sitting above it).
+        if (layer && layer === this.assistantLayer) this.removeAssistantLayerOnly();
+        if (surface) {
+          const source: AgentSurfaceSource = surface.sessionId
+            ? { kind: "hermes", sessionId: surface.sessionId }
+            : "hermes";
+          this.showAgentSurface(surface.spec, source);
+        }
       },
       onError: (message) => {
         layer?.onError(message);
         this.emitAssistantActivity({ phase: "error", text: message });
       },
-    });
+    };
+    if (route === "hermes") {
+      session.sendHermesInteraction(text, this.buildAssistantContext(), callbacks);
+    } else if (typeof route === "object" && route.kind === "hermes") {
+      session.sendHermesInteraction(text, this.buildAssistantContext(), callbacks, route.sessionId);
+    } else {
+      session.sendUtterance(text, this.buildAssistantContext(), callbacks);
+    }
+  }
+
+  /**
+   * Show an agent surface (ui.show_surface, or a Hermes reply's block),
+   * applying its op to whatever surfaces are open. `source` says who drew
+   * it, and so where the user's taps on it go.
+   */
+  showAgentSurface(
+    surface: AgentSurfaceSpec,
+    source: AgentSurfaceSource = "assistant",
+  ): { ok: boolean; error?: string } {
+    // Validate strict patch before waking or touching the layer stack.
+    if (surface.op === "patch" && source === "assistant") {
+      const targetId = surface.id ?? "default";
+      if (!this.agentSurfaceLayer?.hasSurface(targetId)) {
+        return { ok: false, error: `No open surface with id "${targetId}" to patch.` };
+      }
+    }
+    // Never lift a surface over an active voice or keyboard capture dialog.
+    if (this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending) {
+      this.pendingAgentSurface = { surface, source };
+      return { ok: true };
+    }
+    if (!this.screenOn) this.wake("sidebar");
+    // If an assistant overlay is sitting underneath/open when ui.show_surface
+    // draws a surface, remove only the overlay once done (or keep surface on top).
+    let layer = this.agentSurfaceLayer;
+    if (layer && !this.stack.topMatches((top) => top === layer)) {
+      // Bring the open surfaces over whatever opened above them, keeping their state.
+      this.movingAgentSurfaceLayer = true;
+      this.stack.remove(layer);
+      this.movingAgentSurfaceLayer = false;
+      this.stack.push(layer);
+    }
+    if (!layer) {
+      const created = new AgentSurfaceLayer(this.config.actions, {
+        onInteract: (event, from) => this.onAgentSurfaceInteraction(event, from),
+        onClose: () => {
+          this.stack.remove(created);
+          this.noteUserActivity();
+          this.config.requestShellRender();
+        },
+        onRemoved: () => {
+          if (!this.movingAgentSurfaceLayer && this.agentSurfaceLayer === created) this.agentSurfaceLayer = null;
+        },
+      });
+      layer = created;
+      this.agentSurfaceLayer = created;
+      this.stack.push(created);
+    }
+    layer.apply(surface, source);
+    ++this.surfaceApplySeq;
+    this.config.requestShellRender();
+    return { ok: true };
+  }
+
+  private flushPendingAgentSurface(): void {
+    const pending = this.pendingAgentSurface;
+    if (!pending || this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending) return;
+    this.pendingAgentSurface = null;
+    this.showAgentSurface(pending.surface, pending.source);
+  }
+
+  /** Close the agent surfaces with this id, or all of them. False when none matched. */
+  dismissAgentSurface(id?: string): boolean {
+    return this.agentSurfaceLayer?.dismiss(id) ?? false;
+  }
+
+  agentSurfaceState(): AgentSurfaceState {
+    return this.agentSurfaceLayer?.state() ?? { count: 0, top: null };
+  }
+
+  /**
+   * A background Hermes run drew a surface. Its card is already posted; the
+   * surface opens too while the glasses are on and nothing is taking the
+   * user's voice or typing (if voice/keyboard is active, it queues until closed).
+   */
+  private presentBackgroundSurface(surface: AgentSurfaceSpec, sessionId?: string): void {
+    if (!this.screenOn || this.assistantSession?.isTurnActive()) return;
+    const source: AgentSurfaceSource = sessionId ? { kind: "hermes", sessionId } : "hermes";
+    this.showAgentSurface(surface, source);
+  }
+
+  /** Report a tap on a surface to the agent that drew it: Hermes directly, else the assistant. */
+  private onAgentSurfaceInteraction(event: AgentSurfaceInteraction, source: AgentSurfaceSource): void {
+    this.noteUserActivity();
+    const route: AssistantRoute = typeof source === "object"
+      ? source
+      : source === "hermes" ? "hermes" : "assistant";
+    this.sendToAssistant(formatSurfaceInteraction(event), true, route);
   }
 
   /**
@@ -2085,6 +2248,7 @@ class Shell {
           this.activeVoiceLayer = null;
           voiceActivity.setActive(false);
           this.noteUserActivity();
+          this.flushPendingAgentSurface();
         }
       },
       dismiss: () => {
@@ -2104,13 +2268,26 @@ class Shell {
     this.config.requestShellRender();
   }
 
+  /** Remove only the assistant overlay, leaving any AgentSurfaceLayer above it intact. */
+  private removeAssistantLayerOnly(): boolean {
+    const layer = this.assistantLayer;
+    const removed = layer ? this.stack.remove(layer) : false;
+    this.noteUserActivity();
+    this.config.requestShellRender();
+    return removed;
+  }
+
   private closeAssistantLayer(): boolean {
     // Popping fires the layer's onRemoved, which cancels the turn and clears
     // this.assistantLayer. popThrough also closes anything stacked above the
-    // overlay (a follow-up voice dialog, an alert), so a close command works
-    // no matter what the conversation is showing.
+    // overlay (a follow-up voice dialog, an alert), EXCEPT an open
+    // AgentSurfaceLayer — never destroy the user's surface stack when closing
+    // the assistant overlay.
     const layer = this.assistantLayer;
-    const closed = layer ? this.stack.popThrough(layer) : false;
+    if (!layer) return false;
+    const closed = this.agentSurfaceLayer
+      ? this.stack.remove(layer)
+      : this.stack.popThrough(layer);
     this.noteUserActivity();
     this.config.requestShellRender();
     return closed;

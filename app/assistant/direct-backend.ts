@@ -10,6 +10,22 @@ import type {
   LlmStreamOptions,
   LlmToolDefinition,
 } from "./llm-protocol";
+import {
+  HERMES_ACTIVITY_LABEL,
+  HERMES_BACKGROUND_REPLY,
+  HERMES_BACKGROUND_TOOL_RESULT,
+  HERMES_DELEGATE_TOOL_NAME,
+  HERMES_DELEGATE_TOOL_SPEC,
+  HERMES_DETACHED_REPLY,
+  MAX_TURN_MS_HERMES,
+  parseHermesDelegateInput,
+  startHermesBackgroundTask,
+  startHermesTask,
+  type DelegateToolSpec,
+  type HermesDelegation,
+  type HermesTaskHandle,
+} from "./hermes-delegation";
+import { SurfaceStreamFilter, type AgentSurfaceSpec } from "./agent-surface";
 import type { AssistantProvider } from "./models";
 import type { ToolRegistry } from "./tool-registry";
 import type { AssistantTurnCallbacks, AssistantTurnHandle } from "./types";
@@ -26,13 +42,6 @@ const MAX_ITERATIONS = 8;
 /** The on-phone model is slower per step and unreliable on long tool chains. */
 const MAX_ITERATIONS_LOCAL = 4;
 const MAX_TURN_MS = 2 * 60 * 1000;
-/**
- * Hermes runs whole multi-tool agent tasks in one request, and dropping the
- * stream interrupts the run on the server, so its cap is only a backstop. A
- * dead server is caught sooner: Hermes sends keepalives every 10s, and both
- * transports fail a stream that goes quiet for 180s.
- */
-const MAX_TURN_MS_HERMES = 20 * 60 * 1000;
 
 export type DirectTurnOptions = {
   provider: AssistantProvider;
@@ -51,12 +60,15 @@ export type DirectTurnOptions = {
    * Build the tool list for the next request. Called once per loop iteration so
    * the set reflects apps opening/closing and foreground changes mid-turn; it
    * also refreshes the session's api-name map that resolveToolName reads.
+   * extraTools are the backend's own (hermes.delegate), named like registry tools.
    */
-  buildTools: () => LlmToolDefinition[];
+  buildTools: (extraTools?: readonly DelegateToolSpec[]) => LlmToolDefinition[];
   registry: ToolRegistry;
   /** Map an API tool name (as the model calls it) back to its registry name. */
   resolveToolName: (apiName: string) => string;
   callbacks: AssistantTurnCallbacks;
+  /** Set when the model may hand tasks to Hermes (see hermes-delegation.ts). */
+  hermesDelegation?: HermesDelegation;
 };
 
 export class DirectAssistantBackend {
@@ -67,12 +79,71 @@ export class DirectAssistantBackend {
     let priorText = "";
     let deadline: ReturnType<typeof setTimeout> | null = null;
     const clearDeadline = () => { if (deadline !== null) clearTimeout(deadline); deadline = null; };
+    // A foreground Hermes delegation in flight, and how to end the turn on its reply.
+    let hermesTask: HermesTaskHandle | null = null;
+    let finishHandoff: ((toolResult: string, reply: string) => void) | null = null;
 
     const finishError = (message: string) => {
       if (cancelled) return;
       cancelled = true;
       clearDeadline(); streamHandle?.cancel(); streamHandle = null;
+      hermesTask?.cancel(); hermesTask = null;
       options.callbacks.onError(message);
+    };
+
+    /**
+     * End the turn with a hermes.delegate call: record its result and the
+     * reply as the model's own answer, so the history stays valid for every
+     * provider and the next turn sees what Hermes said.
+     */
+    const handOff = (
+      toolResults: LlmContentBlock[],
+      delegateCall: Extract<LlmContentBlock, { type: "tool_use" }>,
+      request: { task: string; background: boolean },
+      delegation: HermesDelegation,
+    ) => {
+      // reply is recorded; display (default reply) is what the glasses show.
+      const end = (
+        toolResult: string,
+        reply: string,
+        display = reply,
+        surface: AgentSurfaceSpec | null = null,
+        hermesSessionId?: string,
+      ) => {
+        hermesTask = null; finishHandoff = null;
+        toolResults.push({ type: "tool_result", tool_use_id: delegateCall.id, content: toolResult });
+        options.messages.push({ role: "user", content: toolResults });
+        options.messages.push({ role: "assistant", content: [{ type: "text", text: reply }] });
+        clearDeadline();
+        options.callbacks.onTextDelta("", priorText + display);
+        if (surface) options.callbacks.onSurface?.(surface, hermesSessionId);
+        options.callbacks.onTurnDone({ stopReason: "end_turn" });
+      };
+      if (request.background) {
+        startHermesBackgroundTask(delegation, request.task);
+        end(HERMES_BACKGROUND_TOOL_RESULT, HERMES_BACKGROUND_REPLY);
+        return;
+      }
+      options.callbacks.onToolActivity(HERMES_ACTIVITY_LABEL);
+      clearDeadline();
+      deadline = setTimeout(() => finishError("Assistant stopped: turn took too long"), MAX_TURN_MS_HERMES);
+      finishHandoff = end;
+      const filter = new SurfaceStreamFilter();
+      hermesTask = startHermesTask(delegation, request.task, {
+        onTextDelta: (_delta, textSoFar) => {
+          if (!cancelled) filter.relay(textSoFar, options.callbacks, priorText);
+        },
+        onDone: (text) => {
+          if (cancelled) return;
+          const reply = filter.finish(text);
+          end(reply.recordText, reply.recordText, reply.displayText, reply.surface, hermesTask?.sessionId);
+        },
+        onError: (message) => {
+          hermesTask = null;
+          finishError(message);
+        },
+      });
+      options.callbacks.onBackgroundAvailable?.();
     };
 
     const maxIterations = options.provider === "local" ? MAX_ITERATIONS_LOCAL : MAX_ITERATIONS;
@@ -88,6 +159,9 @@ export class DirectAssistantBackend {
         return;
       }
 
+      // Hermes may answer with a faceclaw-ui block, kept off the streamed text.
+      const surfaceFilter = options.provider === "hermes" ? new SurfaceStreamFilter() : null;
+      let surface: AgentSurfaceSpec | null = null;
       const streamOptions: LlmStreamOptions & { webSearch?: boolean } = {
         apiKey: options.apiKey,
         model: options.model,
@@ -96,10 +170,12 @@ export class DirectAssistantBackend {
         webSearch: options.webSearch,
         messages: options.messages,
         // Hermes runs its own tools; Faceclaw's are not offered to it.
-        tools: options.provider === "hermes" ? [] : options.buildTools(),
+        tools: options.provider === "hermes" ? []
+          : options.hermesDelegation ? options.buildTools([HERMES_DELEGATE_TOOL_SPEC]) : options.buildTools(),
         onTextDelta: (delta, textSoFar) => {
           if (cancelled) return;
-          options.callbacks.onTextDelta(delta, priorText + textSoFar);
+          if (surfaceFilter) surfaceFilter.relay(textSoFar, options.callbacks, priorText);
+          else options.callbacks.onTextDelta(delta, priorText + textSoFar);
         },
         onDone: (result) => {
           streamHandle = null;
@@ -108,11 +184,15 @@ export class DirectAssistantBackend {
             finishError("The assistant declined this request");
             return;
           }
-          const fullText = priorText + result.text;
+          const reply = surfaceFilter?.finish(result.text);
+          surface = reply?.surface ?? null;
+          const fullText = priorText + (reply ? reply.displayText : result.text);
           options.callbacks.onTextDelta("", fullText);
           priorText = fullText ? `${fullText}\n\n` : "";
-          // Record what the model produced this iteration.
-          const assistantContent: LlmContentBlock[] = result.content.length
+          // Record what the model produced this iteration (a surface as its summary).
+          const assistantContent: LlmContentBlock[] = reply && reply.recordText !== result.text
+            ? [{ type: "text", text: reply.recordText }]
+            : result.content.length
             ? result.content
             : [{ type: "text", text: result.text }];
           options.messages.push({ role: "assistant", content: assistantContent });
@@ -123,11 +203,43 @@ export class DirectAssistantBackend {
           );
           if (result.stopReason !== "tool_use" || toolUses.length === 0) {
             clearDeadline();
+            if (surface) options.callbacks.onSurface?.(surface, options.provider === "hermes" ? options.sessionId : undefined);
             options.callbacks.onTurnDone({ stopReason: result.stopReason });
             return;
           }
-          void this.runToolCalls(toolUses, options, () => cancelled)
+          // Native tools run first; a hermes.delegate call then ends the turn.
+          const delegation = options.hermesDelegation;
+          const delegateCalls = delegation
+            ? toolUses.filter((toolUse) => options.resolveToolName(toolUse.name) === HERMES_DELEGATE_TOOL_NAME)
+            : [];
+          const delegateCall = delegateCalls[0];
+          const extraDelegateCalls = delegateCalls.slice(1);
+          const nativeCalls = delegateCalls.length
+            ? toolUses.filter((toolUse) => !delegateCalls.includes(toolUse))
+            : toolUses;
+          void this.runToolCalls(nativeCalls, options, () => cancelled)
             .then((toolResults) => {
+              for (const extra of extraDelegateCalls) {
+                toolResults.push({
+                  type: "tool_result",
+                  tool_use_id: extra.id,
+                  content: "Only one hermes.delegate call is supported per step.",
+                  is_error: true,
+                });
+              }
+              if (delegateCall) {
+                const request = parseHermesDelegateInput(delegateCall.input);
+                if (request && !cancelled) {
+                  handOff(toolResults, delegateCall, request, delegation);
+                  return;
+                }
+                toolResults.push({
+                  type: "tool_result",
+                  tool_use_id: delegateCall.id,
+                  content: cancelled ? "Cancelled" : "A task is required",
+                  is_error: true,
+                });
+              }
               // Always record the results, even if cancelled mid-flight: an
               // assistant tool_use with no matching tool_result would make the
               // next turn's request invalid. Only the loop continuation is gated.
@@ -165,6 +277,14 @@ export class DirectAssistantBackend {
         clearDeadline();
         streamHandle?.cancel();
         streamHandle = null;
+        hermesTask?.cancel();
+        hermesTask = null;
+      },
+      detachToBackground: () => {
+        if (cancelled || !hermesTask || !finishHandoff) return false;
+        hermesTask.detach();
+        finishHandoff(HERMES_BACKGROUND_TOOL_RESULT, HERMES_DETACHED_REPLY);
+        return true;
       },
     };
   }

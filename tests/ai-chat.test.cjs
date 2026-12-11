@@ -27,6 +27,7 @@ function sessions() {
   const { AssistantSession } = load('app/assistant/session.ts', {
     '../prompts': { ASSISTANT_SYSTEM_PROMPT_BASE: '', buildAssistantSystemPrompt: () => '', describeAssistantContext: () => '' },
     './bridge-client': { assistantBridge: {} },
+    './agent-surface': load('app/assistant/agent-surface.ts', {}), './hermes-delegation': {},
     './direct-backend': { DirectAssistantBackend: class { runTurn(options) {
       const turn = { ...options, cancelled: false };
       turns.push(turn);
@@ -315,6 +316,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = false, wake =
       onRemoved() { this.options.onClosed(); }
     } }, './keyboard-input': {}, './voice-activity': { voiceActivity: { setActive() {} } }, './assistant': {},
     '../../assistant/conversations': {}, '../../assistant/models': {}, '../../native/settings-store': {},
+    '../../assistant/agent-surface': {}, './agent-surface-layer': {},
     '../notifications': {}, '../dashboard-settings': settings, './ambient-cards': {},
     '../../g2/wake-gestures': require('../.test-build/app/g2/wake-gestures.js'),
     '../wake-gesture-settings': { wakeGestures: () => wake, wakeGestureDestination: (gesture) => wake[gesture],

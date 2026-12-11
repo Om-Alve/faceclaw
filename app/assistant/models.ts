@@ -1,4 +1,5 @@
 import { isLocalModelReady, isLocalModelSupported, LOCAL_MODEL } from "../native/local-llm";
+import { HERMES_AGENT_MODEL, normalizeHermesUrl } from "../native/hermes";
 import { isVeniceApiBaseUrl } from "../native/openai-chat";
 
 export const ASSISTANT_MODEL_VALUES = [
@@ -85,7 +86,7 @@ const MODEL_DEFINITIONS: Record<Exclude<AssistantModel, "auto">, ModelDefinition
   // haven't set any key.
   qwen: { label: `${LOCAL_MODEL.label} (on-phone)`, provider: "local", model: LOCAL_MODEL.id },
   // Your own Hermes Agent (its API server), with its own tools and memory.
-  hermes: { label: "Hermes agent", provider: "hermes", model: "hermes-agent" },
+  hermes: { label: "Hermes agent", provider: "hermes", model: HERMES_AGENT_MODEL },
   "openai-compatible": { label: "OpenAI-compatible", provider: "openai-compatible", model: "custom" },
 };
 
@@ -162,4 +163,18 @@ export function resolveAssistantModel(
     apiKey,
     effort: definition.effort,
   };
+}
+
+/**
+ * The Hermes server a resolved model may delegate tasks to: null when
+ * delegation is off, the URL is unusable, or the model is Hermes itself.
+ */
+export function resolveHermesDelegation(
+  llm: ResolvedAssistantModel,
+  enabled: boolean,
+  hermesUrl: string,
+  hermesKey: string,
+): { baseUrl: string; apiKey: string } | null {
+  if (!enabled || llm.provider === "hermes" || !normalizeHermesUrl(hermesUrl)) return null;
+  return { baseUrl: hermesUrl.trim(), apiKey: hermesKey.trim() };
 }

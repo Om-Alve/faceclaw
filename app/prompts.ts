@@ -13,9 +13,58 @@ export const ASSISTANT_SYSTEM_PROMPT_BASE = [
   "If a tool fails or a capability is missing, say so briefly rather than inventing a result.",
 ].join(" ");
 
+/**
+ * Appended to the base prompt only while Hermes delegation is on, so the
+ * prompt stays byte-stable (and the local KV prefix cache valid) either way.
+ */
+export const HERMES_DELEGATION_PROMPT_ADDENDUM = [
+  "Handle navigation, timers, device and app controls, and quick general answers yourself with your tools.",
+  "Call hermes_delegate for personal accounts, messaging, bookings, memory, or multi-step external work, with background set to true when the task will take more than a few seconds or several steps.",
+].join(" ");
+
+/** The base prompt, plus the delegation addendum while Hermes delegation is on. */
+export function assistantSystemPromptBase(hermesDelegation: boolean): string {
+  return hermesDelegation
+    ? `${ASSISTANT_SYSTEM_PROMPT_BASE} ${HERMES_DELEGATION_PROMPT_ADDENDUM}`
+    : ASSISTANT_SYSTEM_PROMPT_BASE;
+}
+
 /** Full assistant system prompt: the base plus the current device context. */
-export function buildAssistantSystemPrompt(ctx: AssistantContext): string {
-  return `${ASSISTANT_SYSTEM_PROMPT_BASE}\n\n${describeAssistantContext(ctx)}`;
+export function buildAssistantSystemPrompt(ctx: AssistantContext, hermesDelegation = false): string {
+  return `${assistantSystemPromptBase(hermesDelegation)}\n\n${describeAssistantContext(ctx)}`;
+}
+
+/**
+ * How Hermes may draw a structured surface (app/assistant/agent-surface.ts):
+ * keep the kinds, fields and bounds in sync with validateAgentSurface there.
+ */
+export const HERMES_SURFACE_PROMPT = [
+  "When options to pick from, a confirmation, a checklist, a multi-part briefing or metrics are clearly better shown than said, you may add one fenced block to the end of your reply: a line ```faceclaw-ui, one JSON object, then a line ```.",
+  'Common fields: "kind", "title", optional "id" (to update it later) and "op" ("replace" by default, "patch" to update the surface with that id in place, "push" to open one over it).',
+  'Kinds: card {"lines": [<=8 strings], "actions"?: [<=4 {"id","label"}], "sparkline"?: [<=48 numbers]};',
+  'list {"items": [<=20 {"id","label","detail"?}]};',
+  'checklist {"items": [<=20 {"id","label","checked"?}], "submitLabel"?};',
+  'briefing {"pages": [<=10 {"heading"?, "lines": [<=8 strings], "action"?: {"id","label"}}]};',
+  'metrics {"tiles": [<=6 {"label","value","sub"?,"sparkline"?}], "actions"?}.',
+  "Keep any text outside the block to one short sentence. The user's choice comes back as a message starting with [Glasses UI].",
+].join(" ");
+
+/** Hermes brings its own persona and tools; it only needs to know where the reply is shown. */
+export const HERMES_SYSTEM_PROMPT =
+  "The user is talking to you through smart glasses with a small text display. Reply briefly in plain text, without Markdown. " +
+  HERMES_SURFACE_PROMPT;
+
+/** What a delegated Hermes task is told: HERMES_SYSTEM_PROMPT plus the device context. */
+export function buildHermesDelegationSystemPrompt(ctx: AssistantContext): string {
+  return `${HERMES_SYSTEM_PROMPT}\n\n${describeAssistantContext(ctx)}`;
+}
+
+/**
+ * The user-role note recorded before a background Hermes reply, so a
+ * follow-up ("reply to that") knows which task the reply answers.
+ */
+export function buildHermesBackgroundNote(task: string): string {
+  return `(Background task for Hermes finished: ${task})`;
 }
 
 /**

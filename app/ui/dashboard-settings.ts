@@ -1151,7 +1151,7 @@ export const assistantHermesUrlSetting = new ConfigSettingString({
   editorTitle: "Hermes API server (e.g. http://host:8642/v1)",
   glassesEditTitle: "Edit Hermes URL",
   formatValue: (value) => value || "(not set)",
-  description: "Address of a Hermes Agent gateway's API server, used when Hermes agent is the assistant model.",
+  description: "Address of a Hermes Agent gateway's API server, used when Hermes agent is the assistant model or the assistant delegates to Hermes.",
 });
 
 export const assistantHermesKeySetting = new ConfigSettingString({
@@ -1163,6 +1163,14 @@ export const assistantHermesKeySetting = new ConfigSettingString({
   glassesEditTitle: "Edit Hermes key",
   formatValue: (value) => (value ? `${value.slice(0, 6)}...` : "(not set)"),
   description: "The API server's key (API_SERVER_KEY in Hermes's .env).",
+});
+
+export const assistantHermesDelegationSetting = new ConfigSettingBoolean({
+  id: "assistant-hermes-delegation",
+  label: "Delegate to Hermes",
+  storageKey: "assistant.hermesDelegation",
+  defaultValue: false,
+  description: "Let the assistant handle native glasses tools directly and delegate complex tasks to your Hermes agent.",
 });
 
 export const assistantBridgeHostSetting = new ConfigSettingString({

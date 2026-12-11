@@ -8,6 +8,9 @@ import { openSseRequest, type SseListener } from "./sse";
  * keeps the conversation on the server. Faceclaw's own tools are not offered.
  */
 
+/** The model name Hermes's API server answers to. */
+export const HERMES_AGENT_MODEL = "hermes-agent";
+
 export type HermesStreamOptions = LlmStreamOptions & {
   baseUrl: string;
   sessionId: string;
