@@ -774,6 +774,7 @@ internal fun GlassesSessionCore.updateCaseInfoLocked(info: BleProtocol.CaseInfoS
         return
     }
     val wasOutOfCase = caseDocked == 0
+    val wasDocked = caseDocked == 1
     caseBattery = level
     caseCharging = charging
     caseDocked = dockedState
@@ -785,6 +786,13 @@ internal fun GlassesSessionCore.updateCaseInfoLocked(info: BleProtocol.CaseInfoS
         // off the face), so read it shortly: charging mode then follows.
         dockedBatteryCheckAtMs = now() + ConnectionOptions.DOCKED_BATTERY_CHECK_DELAY_MS
         logLine("glasses docked; battery check scheduled")
+    } else if (!docked && wasDocked && chargingMode) {
+        // The glasses just left the case. Only the battery reply ends charging
+        // mode, and the docked poll is minutes apart, so bring the next one
+        // forward; out of the case the polls then follow at the short cadence.
+        lastBatteryRefreshAtMs = now() - ConnectionOptions.CHARGING_BATTERY_POLL_MS +
+            ConnectionOptions.DOCKED_BATTERY_CHECK_DELAY_MS
+        logLine("glasses undocked; battery check scheduled")
     }
     val current = listener ?: return
     host.postToMain {

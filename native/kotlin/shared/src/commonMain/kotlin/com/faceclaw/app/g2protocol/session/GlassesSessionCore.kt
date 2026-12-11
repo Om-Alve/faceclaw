@@ -442,6 +442,8 @@ class GlassesSessionCore(
     // Glasses are in the charging case: nobody is wearing them, so display
     // communication pauses and only battery polls flow (see driveSession).
     internal var chargingMode = false
+    /** Charging mode wants the link's timing lowered; the send loop asks, outside `monitor`. */
+    internal var lowPowerLinkPending = false
     @Volatile internal var audioPacketListener: FaceclawAudioPacketListener? = null
 
     // BLE bandwidth benchmark (Developer app). Streams no-op image payloads

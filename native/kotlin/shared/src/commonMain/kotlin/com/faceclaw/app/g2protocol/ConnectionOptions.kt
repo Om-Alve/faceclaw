@@ -42,6 +42,10 @@ class ConnectionOptions {
         // Poll cadence while in charging mode; also bounds how quickly we notice
         // the glasses coming back out of the case.
         const val CHARGING_BATTERY_POLL_MS = 30_000
+        // The slower cadence while the case itself reports the glasses docked:
+        // its undock push brings the next poll forward, so the poll no longer
+        // bounds how quickly we notice them coming out.
+        const val CHARGING_DOCKED_BATTERY_POLL_MS = 5 * 60_000
         // After the case reports the glasses docking, read the battery this
         // soon (rather than at the next refresh) so charging mode follows.
         const val DOCKED_BATTERY_CHECK_DELAY_MS = 3_000

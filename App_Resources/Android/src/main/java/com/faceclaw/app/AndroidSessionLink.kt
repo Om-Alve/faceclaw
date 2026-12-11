@@ -17,6 +17,10 @@ class AndroidSessionLink(private val bleManager: FaceclawBleManager) : SessionLi
         bleManager.requestConnectionPriority(address, BluetoothGatt.CONNECTION_PRIORITY_HIGH)
     }
 
+    override fun requestLowPowerPriority(address: String) {
+        bleManager.requestConnectionPriority(address, BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
+    }
+
     override fun requestLe2mPhy(address: String) = bleManager.requestLe2mPhy(address)
 
     override fun describePhy(address: String): String? = bleManager.describePhy(address)

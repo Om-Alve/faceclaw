@@ -46,6 +46,12 @@ internal fun GlassesSessionCore.driveSession(): Long {
         }
         if (isIo) ioMaintain()
         if (isG1) g1Maintain()
+        var lowerLink = false
+        monitor.withLock {
+            lowerLink = lowPowerLinkPending && chargingMode
+            lowPowerLinkPending = false
+        }
+        if (lowerLink) requestLowPowerLink()
         var messageToWrite: OutboundMessage? = null
         var messageToPrewrite: OutboundMessage? = null
         var heartbeatToWrite: OutboundMessage? = null
@@ -151,10 +157,13 @@ internal fun GlassesSessionCore.driveSession(): Long {
                     messageToWrite = pendingMessages.removeFirst()
                     logLine("sending pending message (charging): " + messageToWrite.label)
                 } else if (sessionReady && pendingMessages.isEmpty() && inFlightMessages.isEmpty()
-                        && now - lastBatteryRefreshAtMs >= ConnectionOptions.CHARGING_BATTERY_POLL_MS) {
+                        && now - lastBatteryRefreshAtMs >= chargingBatteryPollMsLocked()) {
                     logLine("Writing charging-mode battery poll")
                     messageToWrite = createBatteryQueryMessageLocked()
                     lastBatteryRefreshAtMs = now
+                    // Asked again with each poll: a request that lands while the
+                    // connect-time one is still being negotiated can be dropped.
+                    lowPowerLinkPending = true
                 } else {
                     return 1_000
                 }
@@ -1319,11 +1328,31 @@ internal fun GlassesSessionCore.updateChargingModeLocked(charging: Boolean, batt
         audioCaptureActive = false
         displayedFingerprint = ""
         finishDesiredFrameLocked("discarded: glasses charging")
+        // Nothing but battery polls crosses the link now, so it need not keep
+        // the glasses' radios (and the case feeding them) at display timing.
+        // The reconnect that ends charging mode asks for high priority again.
+        lowPowerLinkPending = true
         logLine("glasses are charging; pausing display communication")
         setStateDisplay("charging", GlassesSessionCore.chargingStatusText(battery))
     } else {
         endChargingModeLocked("glasses removed from charger")
     }
+}
+
+/** How often charging mode reads the battery: slowly while the case says the glasses are docked. */
+internal fun GlassesSessionCore.chargingBatteryPollMsLocked(): Int =
+    if (caseDocked == 1) ConnectionOptions.CHARGING_DOCKED_BATTERY_POLL_MS else ConnectionOptions.CHARGING_BATTERY_POLL_MS
+
+/** Ask both arms for power-saving connection timing (see updateChargingModeLocked). Not under `monitor`. */
+internal fun GlassesSessionCore.requestLowPowerLink() {
+    for (address in setOf(rightAddress, leftAddress)) {
+        try {
+            link.requestLowPowerPriority(address)
+        } catch (error: RuntimeException) {
+            logLine("low-power link request failed: " + safeMessage(error))
+        }
+    }
+    logLine("requested low-power link timing while charging")
 }
 
 /**

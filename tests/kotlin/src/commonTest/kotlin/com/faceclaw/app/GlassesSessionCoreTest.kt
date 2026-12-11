@@ -114,6 +114,15 @@ private class FakeLink(private val platform: ProtocolPlatform) : SessionLink {
 
     override fun requestHighPriority(address: String) {}
 
+    private val lowPowerList = ArrayList<String>()
+    /** The addresses asked for low-power timing, in order. */
+    val lowPower: List<String>
+        get() = lock.withLock { lowPowerList.toList() }
+
+    override fun requestLowPowerPriority(address: String) {
+        lock.withLock { lowPowerList.add(address) }
+    }
+
     override fun requestMtu(address: String, mtu: Int, timeoutMs: Int): Boolean = true
 
     override fun negotiatedMtu(address: String): Int = 247
@@ -1134,7 +1143,7 @@ class GlassesSessionCoreTest {
             assertEquals(3, s.listener.cases.size)
             assertFalse(s.host.hasLog("unexpected"), s.host.logs().filter { it.contains("unexpected") }.toString())
             // Later charging-mode battery polls do not read the case again.
-            s.platform.offsetMs += 2L * ConnectionOptions.CHARGING_BATTERY_POLL_MS
+            s.platform.offsetMs += 2L * ConnectionOptions.CHARGING_DOCKED_BATTERY_POLL_MS
             s.core.interruptibleSleep.interrupt()
             sleepMs(300)
             assertEquals(2, queries().size)
@@ -1199,7 +1208,7 @@ class GlassesSessionCoreTest {
             assertEquals(listOf("90/1/docked"), s.listener.cases)
             // Charging mode skips the layout, and with it the session-start read;
             // the charging-mode read is the only one.
-            s.platform.offsetMs += 2L * ConnectionOptions.CHARGING_BATTERY_POLL_MS
+            s.platform.offsetMs += 2L * ConnectionOptions.CHARGING_DOCKED_BATTERY_POLL_MS
             s.core.interruptibleSleep.interrupt()
             sleepMs(300)
             assertEquals(1, s.link.writes.count { it.kind == "case-info" })
@@ -1268,6 +1277,37 @@ class GlassesSessionCoreTest {
         }
     }
 
+    @Test
+    fun dockedChargingLowersTheLinkAndPollsSlowlyUntilUndocked() {
+        val s = Session()
+        s.link.headsetCharging = true
+        s.link.caseInfo = caseInfoBody(90, charge = 1, inCase = 1)
+        try {
+            assertTrue(s.core.start())
+            assertTrue(waitUntil(5_000) { s.listener.cases == listOf("90/1/docked") }, s.host.logs().takeLast(10).toString())
+            // Both arms are asked for power-saving timing once charging mode starts.
+            assertTrue(waitUntil(5_000) { s.link.lowPower.toSet() == setOf(RIGHT, LEFT) }, s.link.lowPower.toString())
+            fun polls() = s.link.writes.count { it.kind == "battery" }
+            sleepMs(300)
+            val before = polls()
+            // Docked, the short cadence no longer applies.
+            s.platform.offsetMs += 2L * ConnectionOptions.CHARGING_BATTERY_POLL_MS
+            s.core.interruptibleSleep.interrupt()
+            sleepMs(300)
+            assertEquals(before, polls())
+            // The case's undock push brings the next poll forward, which is what ends charging mode.
+            s.core.onNotification(RIGHT, BleProtocol.NOTIFY_CHAR_UUID, BleProtocol.framePb(
+                casePackage(200, caseInfoBody(90)), BleProtocol.SID_GLASSES_CASE, BleProtocol.FLAG_NOTIFY, 99)[0])
+            assertEquals("90/0/out", s.listener.cases.last())
+            s.platform.offsetMs += ConnectionOptions.DOCKED_BATTERY_CHECK_DELAY_MS + 1_000L
+            s.core.interruptibleSleep.interrupt()
+            assertTrue(waitUntil(5_000) { polls() == before + 1 }, s.host.logs().takeLast(10).toString())
+            // Each poll asks again, in case the first request was dropped.
+            assertTrue(waitUntil(5_000) { s.link.lowPower.size >= 4 }, s.link.lowPower.toString())
+        } finally {
+            s.core.close()
+        }
+    }
     private class Packets : FaceclawAudioPacketListener {
         @Volatile var count = 0
 

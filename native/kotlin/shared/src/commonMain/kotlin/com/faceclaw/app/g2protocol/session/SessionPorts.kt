@@ -37,6 +37,12 @@ interface SessionLink {
     fun requestHighPriority(address: String)
 
     /**
+     * Best effort: ask for slow, power-saving connection timing, for glasses sitting in the
+     * case. [requestHighPriority] undoes it. A no-op where the OS picks the timing itself.
+     */
+    fun requestLowPowerPriority(address: String) {}
+
+    /**
      * Get the link onto the LE 2M PHY, re-asking in the background until it lands; returns
      * without waiting. A no-op where the OS negotiates the PHY itself (CoreBluetooth).
      */
