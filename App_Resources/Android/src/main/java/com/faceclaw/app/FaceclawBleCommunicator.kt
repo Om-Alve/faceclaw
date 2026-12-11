@@ -185,20 +185,12 @@ class FaceclawBleCommunicator(context: Context, rightAddress: String?, leftAddre
     fun setRequiredFirmwareRevision(revision: Int) = core.setRequiredFirmwareRevision(revision)
 
     /**
-     * Drive a RayNeo iO (constructed with its address as both arms and no ring). The phone's
-     * protocol identity is derived from ANDROID_ID so it survives reinstalls: the glasses bind
-     * to the first identity that authenticates and refuse others until put in pairing mode.
+     * Drive a RayNeo iO (constructed with its address as both arms and no ring), as the phone
+     * identity the flasher also uses ([FaceclawRayNeoIdentity]).
      */
     fun useRayNeoIo() {
-        val androidId = try {
-            android.provider.Settings.Secure.getString(appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
-        } catch (_: Exception) {
-            null
-        }
-        val seed = "faceclaw-rayneo-phone-id:" + (androidId ?: android.os.Build.FINGERPRINT)
-        val phoneId = java.security.MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8)).copyOf(6)
-        val model = android.os.Build.MODEL ?: "Android"
-        core.useRayNeoIo(phoneId, model, android.os.Build.MANUFACTURER ?: "Android", model)
+        val identity = FaceclawRayNeoIdentity.of(appContext)
+        core.useRayNeoIo(identity.phoneId, identity.phoneName, identity.manufacturer, identity.model)
     }
 
     fun isRayNeoIo(): Boolean = core.isRayNeoIo()
@@ -233,6 +225,12 @@ class FaceclawBleCommunicator(context: Context, rightAddress: String?, leftAddre
 
     fun stopG2AudioCapture() = core.stopG2AudioCapture()
 
+    /** As [stopG2AudioCapture], but only while the stream is still [owner]'s. */
+    fun stopG2AudioCapture(owner: FaceclawAudioPacketListener?) = core.stopG2AudioCapture(owner)
+
+    /** See [GlassesSessionCore.micStreamsContinuously]. */
+    fun micStreamsContinuously(): Boolean = core.micStreamsContinuously()
+
     fun isSessionReady(): Boolean = core.isSessionReady()
 
     /** See [GlassesSessionCore.requestRingHealthNow]. */
@@ -262,6 +260,8 @@ class FaceclawBleCommunicator(context: Context, rightAddress: String?, leftAddre
     fun setCompassEnabled(enable: Boolean) = core.setCompassEnabled(enable)
 
     fun setCompassEnabled(owner: String?, enable: Boolean) = core.setCompassEnabled(owner, enable)
+
+    fun resetCompassCalibration(): Boolean = core.resetCompassCalibration()
 
     fun setBrightness(autoAdjust: Boolean, brightnessLevel: Int) = core.setBrightness(autoAdjust, brightnessLevel)
     fun configureBrightness(auto: Boolean, level: Int, minimum: Int, maximum: Int, curve: String, fadeMs: Int) =
@@ -334,6 +334,9 @@ class FaceclawBleCommunicator(context: Context, rightAddress: String?, leftAddre
     fun startG2AudioForwarding(listener: FaceclawAudioPacketListener?): Boolean = core.startG2AudioForwarding(listener)
 
     fun stopG2AudioForwarding() = core.stopG2AudioForwarding()
+
+    /** As [stopG2AudioForwarding], but only while forwarding is still [owner]'s. */
+    fun stopG2AudioForwarding(owner: FaceclawAudioPacketListener?) = core.stopG2AudioForwarding(owner)
 
     fun addAudioMonitorListener(listener: FaceclawAudioPacketListener?) = core.addAudioMonitorListener(listener)
 

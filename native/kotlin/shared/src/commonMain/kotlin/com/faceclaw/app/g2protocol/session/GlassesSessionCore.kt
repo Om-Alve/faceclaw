@@ -653,6 +653,13 @@ class GlassesSessionCore(
     /** True when this session drives a RayNeo iO. */
     fun isRayNeoIo(): Boolean = isIo
 
+    /**
+     * Whether the mic stream sends packets at a steady rate for as long as it is on, speech or
+     * not, so that silence on the link means it stopped. The G2's mixed stream does (a packet
+     * every 50 ms); the others' cadence isn't relied on.
+     */
+    fun micStreamsContinuously(): Boolean = isG2
+
     /** Start the worker (through the host); false when it was already running. */
     fun start(): Boolean {
         monitor.withLock {
@@ -827,26 +834,41 @@ class GlassesSessionCore(
             audioPacketListener = listener
             val message = createAudioControlMessageLocked(true)
             magic = message.magic
-            pendingMessages.addFirst(message)
+            // Ahead of queued display traffic, but behind any mic_control record still
+            // waiting: a STOP that reached the glasses after this enable would stop the
+            // audio service under the stream it had just started.
+            pendingMessages.add(pendingMessages.indexOfLast { it.kind == MessageBuilder.MIC_CONTROL_KIND } + 1, message)
             logLine("queue G2 mic enable")
         }
         interruptibleSleep.interrupt()
         return waitForAudioControlAck(magic, "enable")
     }
 
-    fun stopG2AudioCapture() {
+    /**
+     * End the mic capture. With [owner], only when it is still that listener's: a capture
+     * winding down late must not take the stream from the one that started after it.
+     */
+    fun stopG2AudioCapture(owner: FaceclawAudioPacketListener? = null) {
         if (isIo) return ioStopAudioCapture()
         if (isG1) return g1StopAudioCapture()
         var magic = 0
         monitor.withLock {
+            if (owner != null && audioPacketListener != null && audioPacketListener !== owner) {
+                logLine("skip G2 mic disable; another capture holds the stream")
+                return
+            }
             audioPacketListener = null
             audioCaptureActive = false
-            clearMessagesOfKindLocked("audio-control")
-            if (running && sessionReady) {
+            clearMessagesOfKindLocked(MessageBuilder.AUDIO_CONTROL_KIND)
+            // The enable lives in the EvenHub page and ends with it. With no page the
+            // glasses don't answer a disable, and waiting on one would stall the caller.
+            if (running && sessionReady && !shutdownRequested && fixedLayoutCreated) {
                 val message = createAudioControlMessageLocked(false)
                 magic = message.magic
                 pendingMessages.addFirst(message)
                 logLine("queue G2 mic disable")
+            } else if (running && sessionReady) {
+                logLine("skip G2 mic disable; no EvenHub page")
             }
         }
         interruptibleSleep.interrupt()
@@ -1055,9 +1077,11 @@ class GlassesSessionCore(
     }
 
     /**
-     * Enable/disable the stock compass through CFW image-handler mode 10. The
-     * desired state is retained across reconnects; headings arrive through
-     * stock sid-0x08 navigation notifications and FaceclawCompassListeners.
+     * Enable/disable the glasses' compass. The desired state is retained across
+     * reconnects, and headings go to FaceclawCompassListeners. On a G2 this is
+     * the stock compass, through CFW image-handler mode 10, reporting in stock
+     * sid-0x08 navigation notifications; on a RayNeo iO, the firmware's heading
+     * stream (see ioMaintain).
      */
     fun setCompassEnabled(enable: Boolean) {
         setCompassEnabled("compass", enable)
@@ -1077,6 +1101,12 @@ class GlassesSessionCore(
                 compassOwners.remove(owner)
             }
             val wanted = compassOwners.isNotEmpty()
+            if (isIo) {
+                // A control packet from ioMaintain, not a queued message.
+                if (wanted != before) logLine("compass " + (if (wanted) "wanted" else "released") + " by " + owner)
+                interruptibleSleep.interrupt()
+                return
+            }
             if (wanted == before && compassControlLastSent == (if (wanted) 1 else 0)) {
                 logLine("compass " + (if (enable) "enable" else "disable") + " by " + owner
                     + "; state unchanged (owners=" + compassOwners + ")")
@@ -1091,6 +1121,18 @@ class GlassesSessionCore(
             }
         }
         interruptibleSleep.interrupt()
+    }
+
+    /**
+     * Have the glasses forget their magnetometer's calibration and find it again as the wearer
+     * turns. A RayNeo iO's firmware keeps the range of readings it has seen, which a magnet can
+     * stretch for good; a G2 calibrates itself. Returns whether these glasses take the request.
+     */
+    fun resetCompassCalibration(): Boolean {
+        if (!isIo) return false
+        monitor.withLock { io.compassForgetPending = true }
+        interruptibleSleep.interrupt()
+        return true
     }
 
     /** Update desired brightness; retained before readiness and across reconnect. */
@@ -1615,8 +1657,13 @@ class GlassesSessionCore(
         return true
     }
 
-    fun stopG2AudioForwarding() {
+    /** End forwarding; with [owner], only when it is still that listener's (see stopG2AudioCapture). */
+    fun stopG2AudioForwarding(owner: FaceclawAudioPacketListener? = null) {
         monitor.withLock {
+            if (owner != null && audioPacketListener != null && audioPacketListener !== owner) {
+                logLine("skip G2 audio forwarding stop; another capture holds the stream")
+                return
+            }
             audioPacketListener = null
             audioCaptureActive = false
             logLine("G2 audio forwarding disabled")
@@ -1880,7 +1927,7 @@ class GlassesSessionCore(
     // EvenHub page lifecycle
 
     fun sendShutdown(exitMode: Int): Boolean {
-        if (isIo) return ioSuspend()
+        if (isIo) return ioSuspend(sleep = false)
         if (isG1) return g1Suspend()
         return sendShutdownInternal(exitMode, true)
     }
@@ -1984,7 +2031,7 @@ class GlassesSessionCore(
      * reconnecting Bluetooth here would defeat the power-saving mode.
      */
     fun suspendEvenHubSession(): Boolean {
-        if (isIo) return ioSuspend()
+        if (isIo) return ioSuspend(sleep = true)
         if (isG1) return g1Suspend()
         // The resource cache, root list and screen buffer outlive the plugin task: the glasses
         // free them only when the framebuffer lease ends (released, lapsed or a CFW cleanup),
@@ -2378,6 +2425,9 @@ class GlassesSessionCore(
                             }
                             fixedLayoutCreated = false
                             displayedFingerprint = ""
+                            // The mic enable ended with the page; a capture that reads
+                            // isAudioCaptureActive sees it and asks again on the new one.
+                            audioCaptureActive = false
                             // The page ended (our own suspend sends this too), not the CFW
                             // session: resources, root list and screen buffer are intact.
                             clearAllMessagesLocked("firmware exit event", keepResources = true)

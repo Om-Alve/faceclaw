@@ -83,7 +83,10 @@ test('invalid saved source data falls back to enabled', () => {
   }
 });
 
-function ui(fontSize = 12, { actions = [], layerActions = {} } = {}) {
+// The notification views in a Terminus font, over a G2's 25px notification icons unless told otherwise.
+function ui(fontSize = 12, optionsOrIconSize = {}) {
+  const { actions = [], layerActions = {}, iconSize = 25 } =
+    typeof optionsOrIconSize === 'number' ? { iconSize: optionsOrIconSize } : optionsOrIconSize;
   const prefs = store();
   let active = [{ ...mail, key: 'key', title: 'Message', text: 'Hello', bigText: '', lines: [], actions, postTime: 0 }];
   const invoked = [];
@@ -116,7 +119,7 @@ function ui(fontSize = 12, { actions = [], layerActions = {} } = {}) {
     '~/util/date-util': { formatRelativeTime: () => '' },
     '../native/notification-icons': native,
     '../native/notification-sources': prefs,
-    '../native/notification-types': require('../.test-build/app/native/notification-types.js'),
+    '../native/notification-icon-size': { notificationIconSize: () => iconSize },
     '../native/notification-access': { isNotificationListenerEnabled: () => true },
     '../util/render-freshness': { renderPassAllowsStaleData: () => false },
     './menu-highlight-motion': require('../.test-build/app/ui/menu-highlight-motion.js'), '../graphics/menu-scroll-list': require('../.test-build/app/graphics/menu-scroll-list.js'), './menu-scroll-motion': require('../.test-build/app/ui/menu-scroll-motion.js'), '../graphics/draw-expression': require('../.test-build/app/graphics/draw-expression.js'),
@@ -130,7 +133,8 @@ function ui(fontSize = 12, { actions = [], layerActions = {} } = {}) {
   };
   dependencies['./menu-core'] = load('app/ui/menu-core.ts', requireModule);
   dependencies['./menu'] = load('app/ui/menu.ts', requireModule);
-  const { SingleNotificationLayer } = load('app/ui/notifications.ts', requireModule);
+  const notifications = load('app/ui/notifications.ts', requireModule);
+  const { SingleNotificationLayer } = notifications;
   const { NotificationFilterLayer } = load('app/ui/notification-filter.ts', requireModule);
   const ctx = { stack: { getBaseSize: () => bordered(540, 224), isFocused: () => true, pop: () => closes++ }, actions: layerActions };
   const popup = new SingleNotificationLayer('key', { origin: 'new-notification-modal', onClose: () => closes++ });
@@ -141,7 +145,8 @@ function ui(fontSize = 12, { actions = [], layerActions = {} } = {}) {
   const paint = (layer) => layer.paint(ctx, () => { paintedBelow++; return new RecordingImage(540, 224); });
   const input = (layer, type) => layer.handleInput({ type }, ctx);
   return { prefs, popup, tray, filter, paint, input, active: (value) => { active = value; },
-    dismissals: () => dismissals, closes: () => closes, trayCloses, paintedBelow: () => paintedBelow, invoked };
+    dismissals: () => dismissals, closes: () => closes, trayCloses, paintedBelow: () => paintedBelow, invoked,
+    notifications, font, graphics, RecordingImage };
 }
 
 test('a notification the switcher selected reports back and dismissal to it, and repeats its last frame once gone', async () => {
@@ -340,4 +345,21 @@ test('without a host that opens dialogs, Reply falls back to firing the button',
   await app.input(app.popup, 'scroll-down');
   await app.input(app.popup, 'click');
   assert.deepEqual(app.invoked, [['key', 0]]);
+});
+
+test('a notification\'s header and body make room for an icon of the paired glasses\' size', () => {
+  // A G2's 25px icon, and a RayNeo iO's 19px one, each taller than the 12px font's line.
+  for (const size of [25, 19]) {
+    const app = ui(12, size);
+    const image = new app.RecordingImage(300, 120);
+    const icon = new app.graphics.GrayImage(size, size, 200);
+    const layout = { contentX: 10, contentWidth: 200, top: 6, bottom: 110, menuBox: { x: 0, y: 0, width: 0, height: 0 } };
+    const bodyTop = app.notifications.drawNotificationHeader(image, app.font, icon, 'Mail', layout);
+    const headerTop = 6 + app.font.lineHeight + 3;
+    // The icon's rows are the header's, the source's name 8px past it, and the body right under them.
+    assert.deepEqual([image.getPixel(10, headerTop - 1), image.getPixel(10, headerTop), image.getPixel(10 + size - 1, headerTop + size - 1),
+      image.getPixel(10, headerTop + size)], [0, 200, 200, 0], `${size}px`);
+    assert.equal(image.texts.find((text) => text.text === 'Mail').x, 10 + size + 8, `${size}px`);
+    assert.equal(bodyTop, headerTop + size + 4, `${size}px`);
+  }
 });

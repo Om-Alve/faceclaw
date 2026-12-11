@@ -6,7 +6,7 @@ import { bindIosNotifications, iosNotificationsChanged, onIosNotificationPopup, 
 import { launcherEntries } from '../apps/launcher'
 import { discardZeroedEvenHubPackage, getInstalledEvenHubAppById, installedEvenHubPackageId, uninstallEvenHubPackage } from '../apps/evenhub/installed-apps'
 import { isInstalledPackagePresent } from '../apps/evenhub/updates'
-import { openEvenHubStoreForPackage } from '../apps/evenhub'
+import { launchEvenHubCard, openEvenHubStoreForPackage } from '../apps/evenhub'
 import { launchInstalledPackage, closeRunningPackage, onPhoneShownChanged, phoneUiButton, showOnPhone, type PhoneUiButton } from '../apps/evenhub/manager'
 import { registerSystemTools } from '../assistant/system-tools'
 import { registerWindowTools } from '../assistant/window-tools'
@@ -18,6 +18,7 @@ import { bindCompassSession, receiveCompassEvent } from '../native/compass.ios'
 import { bindBandwidthBenchmarkSession } from '../native/bandwidth-benchmark.ios'
 import { Dialogs, File, knownFolders, path, Utils, type ImageSource } from '@nativescript/core'
 import { iosVoiceInput } from '../native/ios-voice-input'
+import { CaptureRestartBackoff } from '../native/capture-restart'
 import { voiceActivity } from '../ui/shell/voice-activity'
 import { nightscoutBridge } from '../native/nightscout-bridge'
 import { weatherBridge } from '../native/weather'
@@ -26,6 +27,7 @@ import { PreviewDisplayTarget, type DisplayTarget } from '../native/preview-disp
 import { AncsClient } from './ancs-client'
 import { G1V0_IMAGE } from '../g1/firmware/g1v0-image'
 import { GlanceHost, type GlanceDisplay } from './glance-host'
+import { wakeGestureDestination } from '../ui/wake-gesture-settings'
 import { createLockScreenImage, LOCK_SCREEN_SURFACE_ID } from './lock-screen'
 import { OsEventTypeList } from './events'
 import { loadDeviceAddresses } from './device-addresses'
@@ -117,6 +119,7 @@ export class IosPreviewController {
   private readonly glance = new GlanceHost({
     getDisplay: () => this.display ? this.glanceDisplay : null,
     getProvider: () => ALL_APPS.find(app => app.glanceboard)?.glanceboard ?? null,
+    showsOnWakeGesture: gesture => wakeGestureDestination(gesture) === 'glanceboard',
     canShow: () => this.runtimeNeeded && !this.glassesLocked,
     // iOS retains the EvenHub session while the shell sleeps. The board's
     // opaque first frame is ready before we unblank the compositor.
@@ -175,6 +178,9 @@ export class IosPreviewController {
   private continuousPending = false
   private continuousCaptureToken = 0
   private sessionConnected = false
+  // A continuous capture that ended on its own (see retryContinuousCapture).
+  private continuousRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly continuousRetryBackoff = new CaptureRestartBackoff()
   /** The Apple Watch remote; constructed last so it sees a fully wired shell. */
   private wearRemote: WearRemote | null = null
   private readonly actions: LayerActions = {
@@ -311,8 +317,7 @@ export class IosPreviewController {
       launchApp: id => this.launchApp(id), requestShellRender: () => this.requestShellRender() })
     registerNavigateTools(id => this.launchApp(id))
     registerRoamTools(id => this.launchApp(id))
-    // Every capture end (drained, failed, replaced) may leave continuous capture to restart.
-    iosVoiceInput.onSpeechEnd(() => this.syncContinuousCapture())
+    iosVoiceInput.onSpeechEnd(() => this.handleVoiceCaptureEnded())
     for (const app of ALL_APPS) if (app.appId !== 'launcher' && !iosAppUnavailableReason(app.appId)) app.boot?.(this.buildAppContext(app))
     this.wearRemote = new WearRemote({
       apps: () => ALL_APPS.filter(app => app.showInLauncher !== false && app.isSupported?.() !== false && !iosAppUnavailableReason(app.appId)),
@@ -682,8 +687,9 @@ export class IosPreviewController {
     const task = this.inputQueue.then(async () => {
       this.onActivity()
       // As on Android, and because the watch may be acting on a stale state snapshot: a dark
-      // display takes a double-click (wake) or a tap/hold (Glanceboard), and scrolls mean nothing.
-      if (!shell.isScreenOn() && (kind === 'scroll-up' || kind === 'scroll-down' || kind === 'short-then-long-press')) return
+      // display takes a tap (Glanceboard) or a wake gesture (double-click, hold, short-then-long:
+      // Settings > Gestures), and scrolls mean nothing.
+      if (!shell.isScreenOn() && (kind === 'scroll-up' || kind === 'scroll-down')) return
       // A real hold releases when the finger lifts; a discrete long-press releases at once.
       const type = kind === 'long-press-start' ? 'long-press' : kind
       await this.receiveInput(makeInputEvent({ type, source: 'watch' } as InputEventPayload))
@@ -708,7 +714,9 @@ export class IosPreviewController {
       return
     }
     if (!shell.isScreenOn()) {
-      const glanceEvent = this.glance.eventForGesture(headTilt ? 'head-tilt' : event.type)
+      // A display-wake from a physical double tap is the Double-tap wake gesture.
+      const doubleTapWake = event.type === 'display-wake' && event.doubleTap
+      const glanceEvent = this.glance.eventForGesture(headTilt ? 'head-tilt' : doubleTapWake ? 'double-click' : event.type)
       if (glanceEvent?.type === 'dismiss') this.glance.dismiss()
       else if (glanceEvent) {
         await this.glance.handleEvent(glanceEvent, 0)
@@ -744,6 +752,12 @@ export class IosPreviewController {
     if (!app) {
       const installed = getInstalledEvenHubAppById(id)
       const host = ALL_APPS.find(candidate => candidate.appId === 'evenhub')
+      // An installed EvenHub app's dashboard card, in a window of its own.
+      if (host && !installed) {
+        try { await launchEvenHubCard(this.buildAppContext({ ...host, appId: id }), id) }
+        catch (error) { this.fail(error) }
+        return
+      }
       if (installed && host) {
         try {
           if (isInstalledPackagePresent(installed.packageId)) {
@@ -1251,15 +1265,50 @@ export class IosPreviewController {
     // A start still awaiting permission or the mic backs off.
     ++this.continuousCaptureToken
     this.continuousPending = false
+    this.cancelContinuousRetry()
+    this.continuousRetryBackoff.reset()
     this.syncContinuousClaim()
     void iosVoiceInput.stopContinuousCapture().catch(error => this.logBluetooth(`Stop continuous capture: ${String(error)}`))
   }
   /** Connecting or losing the glasses moves continuous capture to the new audio source. */
   private syncContinuousSession(): void {
     const connected = this.state.phase === 'connected'
-    if (connected !== this.sessionConnected && this.continuousClients.size > 0) this.continuousPending = true
+    if (connected !== this.sessionConnected) {
+      if (this.continuousClients.size > 0) this.continuousPending = true
+      // A new audio source is a fresh start, not another try at a failing one.
+      this.continuousRetryBackoff.reset()
+    }
     this.sessionConnected = connected
     this.syncContinuousCapture()
+  }
+  /** Every capture end (drained, failed, replaced) may leave continuous capture to restart. */
+  private handleVoiceCaptureEnded(): void {
+    this.syncContinuousCapture()
+    this.retryContinuousCapture()
+  }
+  /**
+   * A continuous capture ended and nothing here asked it to: the glasses
+   * refused the mic (their display path isn't up yet right after connecting,
+   * or they are in the case), stopped sending audio, or the provider gave up.
+   * Its windows still want it, so try again, later each time it keeps failing.
+   * Ends the controller asked for set continuousPending and need none of this.
+   */
+  private retryContinuousCapture(): void {
+    if (this.continuousClients.size === 0 || this.continuousPending || this.continuousRetryTimer !== null) return
+    // A push-to-talk capture of its own is running or draining: its end comes back here.
+    if (iosVoiceInput.captureActive || !iosVoiceInput.supportsContinuous(this.voiceProvider())) return
+    const delay = this.continuousRetryBackoff.nextDelay(Date.now())
+    this.logBluetooth(`Voice: continuous capture ended by itself; starting it again in ${delay} ms`)
+    this.continuousRetryTimer = setTimeout(() => {
+      this.continuousRetryTimer = null
+      if (this.continuousClients.size === 0 || iosVoiceInput.captureActive) return
+      this.continuousPending = true
+      this.syncContinuousCapture()
+    }, delay)
+  }
+  private cancelContinuousRetry(): void {
+    if (this.continuousRetryTimer !== null) clearTimeout(this.continuousRetryTimer)
+    this.continuousRetryTimer = null
   }
   /**
    * Keep continuous capture running while a window wants it: start a pending
@@ -1297,6 +1346,8 @@ export class IosPreviewController {
     const log = (message: string) => this.logBluetooth(message)
     // Claimed before the capture starts so other mic users stand down first, as on Android.
     voiceActivity.setActive(true, CONTINUOUS_CAPTURE_HOLDER)
+    this.cancelContinuousRetry()
+    this.continuousRetryBackoff.started(Date.now())
     const communicator = this.communicator
     if (communicator) {
       await iosVoiceInput.startGlassesCapture(communicator, voice, log, false, true)

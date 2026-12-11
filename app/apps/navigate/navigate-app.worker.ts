@@ -96,9 +96,14 @@ import { drawManeuverGlyph } from "./maneuver-icons";
 
 declare const global: any;
 
+/**
+ * Side of the square map pane beside the guidance panel, in a window with
+ * the rows for it; a shorter window (every one on a RayNeo iO) gets a pane
+ * as tall as itself (mapPaneSize).
+ */
 const MAP_SIZE = 260;
-/** The guidance panel's region beside the map pane, and how far in its content starts. */
-const PANEL_X = MAP_SIZE + 10;
+/** The guidance panel's region, right of the map pane, and how far in its content starts. */
+const PANEL_GAP = 10;
 const PANEL_INSET = 8;
 /** Clear space between the footer hint line and what ends above it (the idle list, the map-mode map). */
 const FOOTER_GAP = 8;
@@ -109,7 +114,29 @@ const IDLE_REFRESH_MS = 5_000;
 const IDLE_REFRESH_MIN_MOVE_M = 10;
 const MAP_RETRY_BACKOFF_MS = 5_000;
 const REROUTE_MIN_INTERVAL_MS = 20_000;
-const FIRST_FIX_TIMEOUT_MS = 10_000;
+/**
+ * How long the tracker stays on waiting for a first fix. A GPS receiver
+ * starting cold has to listen without interruption until it has the
+ * satellites' orbits, which takes the better part of a minute under open sky;
+ * giving up sooner and retrying starts that over, and never gets there.
+ */
+const FIRST_FIX_TIMEOUT_MS = 120_000;
+/** Still without a fix after this long, the status line says what the wait is for. */
+const SLOW_FIX_HINT_MS = 10_000;
+/**
+ * How long start_route waits for a first fix before answering that the phone
+ * is still locating. The rest of the tool's timeoutMs is for the geocoding and
+ * routing calls that follow a fix.
+ */
+const TOOL_FIX_WAIT_MS = 10_000;
+/**
+ * Guidance ignores fixes vaguer than this. One made without GPS, from cell
+ * towers, can sit several hundred meters off the road: following it would
+ * call the wearer off-route and reroute from the wrong place.
+ */
+const GUIDANCE_MAX_ACCURACY_M = 100;
+/** What a start rejects with when it was overtaken by another, or by closing. */
+const CANCELLED_MESSAGE = "Navigation cancelled.";
 const LOCATION_INTERVAL_MS = 1_000;
 /**
  * A fix older than this is not where the user is now. The tracker seeds each
@@ -170,7 +197,7 @@ const NAVIGATE_TOOLS: ToolSpec[] = [
       additionalProperties: false,
     },
     availability: "open",
-    // Under the 15 s host backstop; first GPS fix + two API calls can be slow.
+    // Under the 15 s host backstop; a first fix (TOOL_FIX_WAIT_MS) + two API calls can be slow.
     timeoutMs: 14_000,
   },
   {
@@ -280,7 +307,9 @@ let unsubscribeCompass: (() => void) | null = null;
 let headHeadingDeg: number | null = null;
 
 let tickTimer: ReturnType<typeof setInterval> | null = null;
-let firstFixWaiters: Array<(fix: TrackedLocation) => void> = [];
+/** A caller of waitForFix; settling one also clears its timers. */
+type FixWaiter = { resolve: (fix: TrackedLocation) => void; reject: (error: Error) => void };
+let firstFixWaiters: FixWaiter[] = [];
 
 const tracker = new LocationTracker({
   onLocation: (fix) => handleFix(fix),
@@ -348,7 +377,7 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
       // The layout follows the padding as well as the size, so a change to
       // what the edges touch alone is laid out and painted again too.
       if (sameViewport(window.viewport, message.viewport)) break;
-      const mapSize = phase === "map" ? mapDimensions() : null;
+      const mapSize = mapDimensions();
       window.viewportWidth = message.viewport.width;
       window.viewportHeight = message.viewport.height;
       window.viewport = message.viewport;
@@ -356,12 +385,10 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
       window.lastSubmittedFingerprint = "";
       // The map is fetched at the size it is shown at: only a change to that
       // needs a new one.
-      if (mapSize) {
-        const resized = mapDimensions();
-        if (resized.width !== mapSize.width || resized.height !== mapSize.height) {
-          resetMapState();
-          maybeRefreshMap();
-        }
+      const resized = mapDimensions();
+      if (resized.width !== mapSize.width || resized.height !== mapSize.height) {
+        resetMapState();
+        maybeRefreshMap();
       }
       render();
       break;
@@ -511,7 +538,7 @@ async function startNavigationTo(target: NavTarget, requestedProfile: RouteProfi
     throw new Error(statusMessage);
   }
   const generation = ++navigationGeneration;
-  const checkCurrent = () => { if (generation !== navigationGeneration) throw new Error("Navigation cancelled."); };
+  const checkCurrent = () => { if (generation !== navigationGeneration) throw new Error(CANCELLED_MESSAGE); };
   choice = null;
   const hadActiveRoute = phase === "navigating" && follower !== null;
   const hadActiveMap = phase === "map";
@@ -702,7 +729,7 @@ function handleFix(fix: TrackedLocation): void {
   if (fix.bearingDeg !== null && (fix.speedMps ?? 0) >= BEARING_MIN_SPEED_MPS) {
     lastBearingDeg = fix.bearingDeg;
   }
-  for (const waiter of firstFixWaiters.splice(0)) waiter(fix);
+  for (const waiter of firstFixWaiters.splice(0)) waiter.resolve(fix);
 
   if (phase === "map") {
     statusMessage = "";
@@ -711,6 +738,7 @@ function handleFix(fix: TrackedLocation): void {
     return;
   }
   if (phase !== "navigating" || !follower) return;
+  if (fix.accuracyMeters !== null && fix.accuracyMeters > GUIDANCE_MAX_ACCURACY_M) return;
   progress = follower.update(fix.longitude, fix.latitude);
 
   if (progress.arrived) {
@@ -755,24 +783,45 @@ function ensureTracking(): void {
 function stopTrackingIfIdle(): void {
   if (phase === "idle" || phase === "arrived") {
     tracker.stop();
-    firstFixWaiters = [];
+    for (const waiter of firstFixWaiters.splice(0)) waiter.reject(new Error(CANCELLED_MESSAGE));
   }
 }
 
+/**
+ * The phone's current position: the last fix if it is still fresh, otherwise
+ * the next one. The tracker must already be running (ensureTracking), and
+ * stays on for the whole wait.
+ */
 function waitForFix(): Promise<TrackedLocation> {
   if (lastFix && isFreshFix(lastFix)) {
     return Promise.resolve(lastFix);
   }
   return new Promise<TrackedLocation>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      firstFixWaiters = firstFixWaiters.filter((waiter) => waiter !== onFix);
-      reject(new Error("Couldn't get a GPS fix yet; try again in a moment."));
+    const generation = navigationGeneration;
+    const hintTimer = setTimeout(() => {
+      if (generation !== navigationGeneration || phase !== "acquiring") return;
+      statusMessage = "Still locating you. GPS can take a minute, and needs a view of the sky.";
+      render();
+    }, SLOW_FIX_HINT_MS);
+    const timeoutTimer = setTimeout(() => {
+      waiter.reject(new Error("Couldn't find your location. Try again somewhere with a view of the sky."));
     }, FIRST_FIX_TIMEOUT_MS);
-    const onFix = (fix: TrackedLocation) => {
-      clearTimeout(timer);
-      resolve(fix);
+    const settle = () => {
+      clearTimeout(hintTimer);
+      clearTimeout(timeoutTimer);
+      firstFixWaiters = firstFixWaiters.filter((entry) => entry !== waiter);
     };
-    firstFixWaiters.push(onFix);
+    const waiter: FixWaiter = {
+      resolve: (fix) => {
+        settle();
+        resolve(fix);
+      },
+      reject: (error) => {
+        settle();
+        reject(error);
+      },
+    };
+    firstFixWaiters.push(waiter);
   });
 }
 
@@ -957,14 +1006,21 @@ function maybeRefreshMap(): void {
     });
 }
 
+/** Side of the square map pane beside the guidance panel: MAP_SIZE, or the window's height where that is less. */
+function mapPaneSize(): number {
+  return window ? Math.max(1, Math.min(MAP_SIZE, window.viewportHeight)) : MAP_SIZE;
+}
+
 /**
  * The map's size: the pane beside the guidance panel, or in map mode the
  * whole window down to the footer hint.
  */
 function mapDimensions(): { width: number; height: number } {
-  return phase === "map" && window
-    ? { width: window.viewportWidth, height: Math.max(1, footerY(window.viewport) - FOOTER_GAP) }
-    : { width: MAP_SIZE, height: MAP_SIZE };
+  if (phase === "map" && window) {
+    return { width: window.viewportWidth, height: Math.max(1, footerY(window.viewport) - FOOTER_GAP) };
+  }
+  const size = mapPaneSize();
+  return { width: size, height: size };
 }
 
 /** Keep every Nth point (ends always included) to bound the overlay URL size. */
@@ -1011,12 +1067,7 @@ async function handleNavigateTool(name: string, args: any): Promise<ToolResult> 
       const requested = String(args?.profile ?? "driving");
       const routeProfile: RouteProfile =
         requested === "walking" || requested === "cycling" ? requested : "driving";
-      try {
-        const summary = await startNavigation(query, routeProfile);
-        return { ok: true, content: summary };
-      } catch (error) {
-        return { ok: false, error: String((error as Error)?.message ?? error) };
-      }
+      return startRouteForTool(query, routeProfile);
     }
     case "stop_route":
       if (phase === "idle") return { ok: true, content: "Navigation was not active." };
@@ -1027,6 +1078,39 @@ async function handleNavigateTool(name: string, args: any): Promise<ToolResult> 
       return { ok: true, content: describeRouteStatus() };
     default:
       return { ok: false, error: `Unknown navigate tool: ${name}` };
+  }
+}
+
+/**
+ * start_route's answer. Locating the phone can outlast the tool's time budget
+ * (see FIRST_FIX_TIMEOUT_MS) and carries on regardless, so past
+ * TOOL_FIX_WAIT_MS the answer says that, rather than the call timing out as
+ * though navigation had failed.
+ */
+async function startRouteForTool(query: string, routeProfile: RouteProfile): Promise<ToolResult> {
+  const starting = startNavigation(query, routeProfile);
+  const generation = navigationGeneration;
+  let waitTimer: ReturnType<typeof setTimeout> | null = null;
+  const waitedLongEnough = new Promise<null>((resolve) => {
+    waitTimer = setTimeout(() => resolve(null), TOOL_FIX_WAIT_MS);
+  });
+  try {
+    const summary = await Promise.race([starting, waitedLongEnough]);
+    if (summary !== null) return { ok: true, content: summary };
+    if (generation === navigationGeneration && phase === "acquiring") {
+      starting.catch(() => {});
+      return {
+        ok: true,
+        content:
+          `The phone is still finding its location, which can take a minute. ` +
+          `Navigation to "${query}" will start on the glasses by itself once it has a fix.`,
+      };
+    }
+    return { ok: true, content: await starting };
+  } catch (error) {
+    return { ok: false, error: String((error as Error)?.message ?? error) };
+  } finally {
+    if (waitTimer !== null) clearTimeout(waitTimer);
   }
 }
 
@@ -1557,8 +1641,8 @@ function paintIdle(image: GrayImage, win: NavWindow): void {
   const hint = !configured
     ? "Navigation needs a Mapbox public token (free at mapbox.com). Get one, then enter it here or in Settings > API Keys."
     : entries.length
-      ? "View the map or pick a destination below. Use Voice input (system menu, long-press) to say a destination."
-      : "Ask the voice assistant to navigate somewhere, or pick Voice input from the system menu (long-press) to say a destination. Save Home, Work and other places from the app menu.";
+      ? "View the map or pick a destination below. Use Voice input (in the menu: tap, then hold) to say a destination."
+      : "Ask the voice assistant to navigate somewhere, or pick Voice input from the menu (tap, then hold) to say a destination. Save Home, Work and other places from the same menu.";
   const hintLines = wrapText(smallFont, hint, text.width);
   const hintStep = smallFont.lineHeight + 2;
   const hintY = padding.top + IDLE_HINT_DROP;
@@ -1578,10 +1662,10 @@ function paintIdle(image: GrayImage, win: NavWindow): void {
     drawFooter(
       image,
       win.viewport,
-      `${GESTURE_SCROLL} select   ${GESTURE_CLICK} ${configured ? "go" : "choose"}   ${GESTURE_SHORT_THEN_LONG_PRESS} app menu   ${GESTURE_DOUBLE_CLICK} back`,
+      `${GESTURE_SCROLL} select   ${GESTURE_CLICK} ${configured ? "go" : "choose"}   ${GESTURE_SHORT_THEN_LONG_PRESS} menu   ${GESTURE_DOUBLE_CLICK} back`,
     );
   } else {
-    drawFooter(image, win.viewport, `${GESTURE_SHORT_THEN_LONG_PRESS} app menu   ${GESTURE_DOUBLE_CLICK} back`);
+    drawFooter(image, win.viewport, `${GESTURE_SHORT_THEN_LONG_PRESS} menu   ${GESTURE_DOUBLE_CLICK} back`);
   }
 }
 
@@ -1695,25 +1779,26 @@ const PANEL_ETA_GAP = 6;
 
 function paintNavigating(image: GrayImage, win: NavWindow): void {
   // Map pane (left).
+  const mapSize = mapPaneSize();
   if (mapImage) {
     image.bitBlt(mapImage, 0, 0);
     if (mapMode === "follow") {
       // Head heading relative to the map's up (its render bearing); no
       // compass reading yet means "up", i.e. the direction of travel.
       const angle = headHeadingDeg === null ? 0 : headHeadingDeg - mapFetchedBearingDeg;
-      drawChevron(image, MAP_SIZE / 2, MAP_SIZE / 2, angle);
+      drawChevron(image, mapSize / 2, mapSize / 2, angle);
     }
   } else {
-    image.drawRect(0, 0, MAP_SIZE, MAP_SIZE, 60);
+    image.drawRect(0, 0, mapSize, mapSize, 60);
     const text = mapLastError ? "Map unavailable" : "Loading map...";
-    image.drawText(smallFont, 24, MAP_SIZE / 2 - 8, text, 120);
+    image.drawText(smallFont, 24, mapSize / 2 - 8, text, 120);
   }
 
   // Guidance panel (right) — its own region so text deltas never overlap the
   // map's. Its left side is placed from the map pane; its top, right and
   // bottom keep the padding suggested for the window's edges.
   const { padding } = win.viewport;
-  const x = PANEL_X + PANEL_INSET;
+  const x = mapSize + PANEL_GAP + PANEL_INSET;
   const top = padding.top;
   const textWidth = win.viewportWidth - padding.right - x;
   if (phase === "arrived") {
@@ -1740,18 +1825,17 @@ function paintNavigating(image: GrayImage, win: NavWindow): void {
       image.drawText(smallFont, x + EXIT_NUMBER_X, top + EXIT_NUMBER_Y, String(step.exit), 245);
     }
     image.drawText(largeFont, x + GLYPH_CAPTION_X, top + DISTANCE_Y, formatDistanceShort(progress.metersToNextManeuver), 250);
-    image.drawTextWrapped({
-      font: mediumFont,
-      x,
-      y: top + INSTRUCTION_Y,
-      width: textWidth,
-      text: step.instruction || step.name || step.maneuverType,
-      value: 220,
+    // The instruction's lines that fit above the ETA line: a short window has room for a couple.
+    const etaY = statusY - smallFont.lineHeight - PANEL_ETA_GAP;
+    const instructionY = top + INSTRUCTION_Y;
+    const instructionLines = Math.max(1, Math.floor((etaY - instructionY) / mediumFont.lineHeight));
+    wrapText(mediumFont, step.instruction || step.name || step.maneuverType, textWidth).slice(0, instructionLines).forEach((line, index) => {
+      image.drawText(mediumFont, x, instructionY + index * mediumFont.lineHeight, line, 220);
     });
     const eta = `${formatDistance(progress.remainingMeters)} · ${formatDurationShort(progress.remainingSec)} · ${formatClock(
       Date.now() + progress.remainingSec * 1000,
     )}`;
-    image.drawText(smallFont, x, statusY - smallFont.lineHeight - PANEL_ETA_GAP, eta, 170);
+    image.drawText(smallFont, x, etaY, eta, 170);
   } else {
     image.drawTextWrapped({
       font: mediumFont,

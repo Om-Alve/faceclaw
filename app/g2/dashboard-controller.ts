@@ -1,7 +1,7 @@
 import { startRemoteInput } from "../remote/service";
 import { acceptInput, resetRingInputFilter } from "../ui/input-monitor";
 import { Application, Dialogs, ImageSource } from "@nativescript/core";
-import { EvenAIStatus, EvenAIStatusName, EventSourceType, EventSourceTypeName, OsEventTypeList, OsEventTypeName, WatchGestureType, WatchGestureTypeName } from "./events";
+import { DISPLAY_WAKE_PLAIN_EVENT, EvenAIStatus, EvenAIStatusName, EventSourceType, EventSourceTypeName, OsEventTypeList, OsEventTypeName, WatchGestureType, WatchGestureTypeName } from "./events";
 import { isValidMacAddress, loadDeviceAddresses } from "./device-addresses";
 import {
   ensureBlePermissions,
@@ -44,9 +44,15 @@ export type MirrorTouchKind =
   | "swipe-left"
   | "swipe-right";
 
+/**
+ * What a touch on the mirror other than a tap means while the display is
+ * on. A hold opens the context menu, so it is the context-menu gesture
+ * (tap-then-hold) rather than the long press, which Settings > Gestures may
+ * give to voice input.
+ */
 const MIRROR_TOUCH_GESTURES: Record<Exclude<MirrorTouchKind, "tap">, WearRemoteInputKind> = {
   "double-tap": "double-click",
-  "long-press": "long-press",
+  "long-press": "short-then-long-press",
   "swipe-up": "swipe-up",
   "swipe-down": "swipe-down",
   "swipe-left": "swipe-left",
@@ -54,6 +60,7 @@ const MIRROR_TOUCH_GESTURES: Record<Exclude<MirrorTouchKind, "tap">, WearRemoteI
 };
 import { GlanceHost } from "./glance-host";
 import { publishHomeWidgetState } from "./home-widget-state";
+import { wakeGestureDestination } from "../ui/wake-gesture-settings";
 import { mirrorToPanelFraction, phonePreviewCrop } from "./phone-preview-crop";
 import { type GlanceEvent } from "./glance-state";
 import { isPreviewOnlyMode } from "../phone-ui/onboarding-state";
@@ -100,7 +107,8 @@ import {
   showOnPhone as showEvenHubPhoneUi,
   type PhoneUiButton,
 } from "../apps/evenhub/manager";
-import { openEvenHubStoreForPackage } from "../apps/evenhub";
+import { launchEvenHubCard, openEvenHubStoreForPackage } from "../apps/evenhub";
+import { installedEvenCardApp } from "../apps/evenhub/widget/cards";
 import { createNotificationsAppWindow, NOTIFICATIONS_SURFACE_ID, NOTIFICATIONS_WINDOW_ID } from "../apps/notifications/notifications-app";
 import { isInstalledPackagePresent } from "../apps/evenhub/updates";
 import { wearerVerificationOptions } from "../apps/microphones/speakers";
@@ -326,6 +334,7 @@ class DashboardController {
   private readonly glance = new GlanceHost({
     getDisplay: () => this.display,
     getProvider: () => ALL_APPS.find((app) => app.glanceboard)?.glanceboard ?? null,
+    showsOnWakeGesture: (gesture) => wakeGestureDestination(gesture) === "glanceboard",
     canShow: () => (this.phase === "connected" || this.isPreviewDisplayActive()) && !this.glassesLocked,
     ensureSessionActive: (frameId) => this.ensureEvenHubSessionActive(frameId),
     onHiddenWhileAsleep: () => {
@@ -423,6 +432,11 @@ class DashboardController {
       startNotificationReply: (request) => shell.startNotificationReply(request),
     };
     this.sharedActions = sharedActions;
+    // A held capture that ended by itself starts again with what a new
+    // capture would get now (see FaceclawVoiceControlBridge.handleCaptureDied).
+    voiceControlBridge.setRestartOptions(() =>
+      this.canCaptureVoice() ? this.voiceCaptureOptions(this.communicator) : null,
+    );
     // The always-available assistant tools (calendar, media, notifications,
     // glasses state) register once at startup, independent of any connection.
     registerSystemTools();
@@ -441,7 +455,7 @@ class DashboardController {
     shell.configure({
       actions: {
         ...sharedActions,
-        // Shell overlays (voice dialog, long-press menu) live on the shell
+        // Shell overlays (voice dialog, notification modals) live on the shell
         // surface, so their repaints go through the shell render path.
         requestRender: () => this.requestShellRender(),
       },
@@ -533,7 +547,8 @@ class DashboardController {
         void this.handleInputEvent({
           kind: "display-wake",
           containerName: "",
-          eventType: OsEventTypeList.DOUBLE_CLICK_EVENT,
+          // A key is no wake gesture: it wakes the regular UI whatever a double tap is set to.
+          eventType: DISPLAY_WAKE_PLAIN_EVENT,
           eventSource: EventSourceType.TOUCH_EVENT_FORM_DUMMY_NULL,
           systemExitReasonCode: 0,
           frameId: 0,
@@ -2047,21 +2062,17 @@ class DashboardController {
    * does before it knows which gesture the touch will become.
    */
   async injectSyntheticRingInput(kind: WearRemoteInputKind, origin: SyntheticInputOrigin = "ring"): Promise<void> {
-    // Match the ring while the display is dark: a double-click wakes it
-    // (handled by Shell.receiveInput) and a tap or hold shows the
-    // Glanceboard; scrolls and the menu gesture mean nothing. This check also
-    // protects against a watch acting on a stale state snapshot.
-    if (
-      origin === "watch" &&
-      !shell.isScreenOn() &&
-      (kind === "scroll-up" || kind === "scroll-down" || kind === "short-then-long-press")
-    ) {
+    // Match the ring while the display is dark: a tap shows the Glanceboard
+    // and the wake gestures (double-click, hold, short-then-long) do what
+    // Settings > Gestures gives them; scrolls mean nothing. This check
+    // also protects against a watch acting on a stale state snapshot.
+    if (origin === "watch" && !shell.isScreenOn() && (kind === "scroll-up" || kind === "scroll-down")) {
       this.appendLog(`${kind} (watch scheme) ignored while display is off`);
       return;
     }
     if (kind === "long-press") {
       // Hardware delivers a press event and then a release when the finger
-      // lifts; emulate a short hold so the escape-menu countdown never fires.
+      // lifts; emulate a short hold, so nothing is left waiting on a release.
       await this.handleInputEvent(this.buildSyntheticRingInput("long-press", origin));
       await this.handleInputEvent(this.buildSyntheticRingInput("long-press-release", origin));
       return;
@@ -2085,12 +2096,16 @@ class DashboardController {
       return;
     }
     if (!shell.isScreenOn()) {
-      // Asleep, the mirror offers the sleep gestures: double-tap wakes, a
-      // tap shows the Glanceboard for its timeout. The mirror's hold has no
-      // real release (the synthetic long-press releases at once, which would
-      // only flash the board), so it counts as a tap here too.
+      // Asleep, the mirror offers the sleep gestures: a tap shows the
+      // Glanceboard for its timeout, and a double-tap and a hold are wake
+      // gestures (Settings > Gestures). The mirror's hold has no real
+      // release (the synthetic long-press releases at once, which would only
+      // flash a board it showed), so where it is set to the Glanceboard it
+      // counts as a tap.
       if (kind === "double-tap") await this.injectSyntheticRingInput("double-click", "watch");
-      else if (kind === "tap" || kind === "long-press") await this.injectSyntheticRingInput("click", "watch");
+      else if (kind === "tap" || (kind === "long-press" && wakeGestureDestination("hold") === "glanceboard")) {
+        await this.injectSyntheticRingInput("click", "watch");
+      } else if (kind === "long-press") await this.injectSyntheticRingInput("long-press", "watch");
       return;
     }
     if (kind !== "tap") {
@@ -2177,8 +2192,8 @@ class DashboardController {
    */
   private pttCaptureGeneration = 0;
 
-  private startVoiceCapture(endpointing = false): Promise<void> {
-    return this.beginVoiceCapture("ptt", endpointing);
+  private async startVoiceCapture(endpointing = false): Promise<void> {
+    await this.beginVoiceCapture("ptt", endpointing);
   }
 
   private stopVoiceCapture(): Promise<void> | void {
@@ -2225,9 +2240,27 @@ class DashboardController {
    */
   private ensureContinuousCapture(force = false): void {
     if (this.continuousClients.size === 0 || voiceControlBridge.holdsCapture("continuous")) return;
+    // Nothing to capture from yet (still connecting, or charging): this is
+    // not an attempt, so the session's first frame makes one.
+    if (!this.canCaptureVoice()) return;
     if (!force && this.continuousAttemptedOn === this.communicator) return;
-    this.continuousAttemptedOn = this.communicator;
-    void this.beginVoiceCapture("continuous").finally(() => this.syncContinuousClaim());
+    const attemptedOn = this.communicator;
+    this.continuousAttemptedOn = attemptedOn;
+    void this.beginVoiceCapture("continuous")
+      .then((outcome) => {
+        // The connection changed under the permission check: not an attempt either.
+        if (outcome === "skipped" && this.continuousAttemptedOn === attemptedOn) this.continuousAttemptedOn = undefined;
+      })
+      .finally(() => this.syncContinuousClaim());
+  }
+
+  /**
+   * Whether a capture can start now: preview mode captures from the phone mic
+   * (voiceCaptureOptions with a null communicator); otherwise a live glasses
+   * session must be the source.
+   */
+  private canCaptureVoice(): boolean {
+    return this.isPreviewDisplayActive() || (this.phase === "connected" && this.communicator !== null);
   }
 
   /**
@@ -2367,7 +2400,13 @@ class DashboardController {
    * nothing; a grant lets the dialog open right away.
    */
   private async prepareVoiceCapture(): Promise<boolean> {
-    if (!this.isPreviewDisplayActive()) return true;
+    if (!this.isPreviewDisplayActive()) {
+      // The mic belongs to the EvenHub plugin task. A dialog that a wake
+      // gesture opens (Settings > Gestures) comes with a wake still
+      // under way, so it waits for the session that wake is restoring.
+      if (this.evenHubSessionSuspended || this.evenHubResumePromise) await this.ensureEvenHubSessionActive();
+      return true;
+    }
     if (hasMicrophonePermission()) return true;
     const granted = await requestMicrophonePermission();
     if (!granted) {
@@ -2376,42 +2415,51 @@ class DashboardController {
     return granted;
   }
 
-  private async beginVoiceCapture(kind: "ptt" | "continuous", endpointing = false): Promise<void> {
+  /**
+   * Resolves to "started" once the capture was asked of the bridge, "skipped"
+   * when there was nothing to capture from or the request was overtaken while
+   * permission was pending, and "failed" when permission was refused or the
+   * start threw.
+   */
+  private async beginVoiceCapture(
+    kind: "ptt" | "continuous",
+    endpointing = false,
+  ): Promise<"started" | "skipped" | "failed"> {
     const pttGeneration = kind === "ptt" ? ++this.pttCaptureGeneration : 0;
-    // Preview mode captures from the phone mic (voiceCaptureOptions with a
-    // null communicator); otherwise a live glasses session must be the source.
     const previewCapture = this.isPreviewDisplayActive();
-    if (!previewCapture && (this.phase !== "connected" || !this.communicator)) {
-      return;
+    if (!this.canCaptureVoice()) {
+      return "skipped";
     }
     const communicator = this.communicator;
     // The system prompt appears on the phone; tell the glasses dialog so it
     // sends the user there rather than claiming to listen.
     if (!hasMicrophonePermission()) voiceControlBridge.reportPermissionPrompt();
-    await ensureVoicePermissions()
-      .then(() => {
-        if (kind === "ptt" && pttGeneration !== this.pttCaptureGeneration) return;
+    return ensureVoicePermissions()
+      .then((): "started" | "skipped" => {
+        if (kind === "ptt" && pttGeneration !== this.pttCaptureGeneration) return "skipped";
         if (previewCapture) {
-          if (!this.isPreviewDisplayActive()) return;
+          if (!this.isPreviewDisplayActive()) return "skipped";
         } else if (this.phase !== "connected" || this.communicator !== communicator) {
-          return;
+          return "skipped";
         }
         const options = { ...this.voiceCaptureOptions(communicator), endpointing };
         if (kind === "ptt") {
           voiceControlBridge.startPushToTalk(options);
         } else {
           // Every window may have let go while permission was pending.
-          if (this.continuousClients.size === 0) return;
+          if (this.continuousClients.size === 0) return "skipped";
           // Claimed before the capture starts so the Microphones app and
           // EvenHub mic apps stand down first, as they do for the voice dialog.
           voiceActivity.setActive(true, CONTINUOUS_CAPTURE_HOLDER);
           voiceControlBridge.startContinuousCapture(options);
         }
+        return "started";
       })
-      .catch((error) => {
+      .catch((error): "failed" => {
         this.appendLog(`voice permission failed: ${this.formatError(error)}`);
         if (!hasMicrophonePermission()) voiceControlBridge.reportPermissionDenied();
         else voiceControlBridge.reportStartFailed(this.formatError(error));
+        return "failed";
       });
   }
 
@@ -2549,9 +2597,10 @@ class DashboardController {
         return;
       }
       if (!shell.isScreenOn()) {
-        // Sleep-time gestures belong to the Glanceboard: a tap or a hold
-        // shows it (the shell would ignore them), and a double-tap while it
-        // is up dismisses it and falls through to the normal wake below.
+        // The Glanceboard sees sleep-time gestures first: a tap, a head
+        // tilt or a wake gesture set to it shows it (the shell would ignore
+        // them), and a wake gesture set to something else while it is up
+        // dismisses it and falls through to the shell's wake below.
         const glanceEvent = this.glanceEventFor(inputEvent, event);
         if (glanceEvent?.type === "dismiss") {
           this.glance.dismiss();
@@ -2570,7 +2619,7 @@ class DashboardController {
       let shellPreWoke = false;
       if (wakewordShouldWake || displayShouldWake) {
         if (!shell.isScreenOn()) {
-          shellPreWoke = shell.wake(displayShouldWake ? shell.userWakeFocus() : "sidebar");
+          shellPreWoke = displayShouldWake ? shell.applyDisplayWake(inputEvent) : shell.wake("sidebar");
         }
         if (shellPreWoke || this.evenHubSessionSuspended || this.evenHubResumePromise) {
           const ready = await frameTimings.spanAsync(frameId, "wake-barrier", () =>
@@ -2663,11 +2712,14 @@ class DashboardController {
    * The Glanceboard event a sleep-time input means, or null when the shell
    * should see the input as usual. A display-wake carries the head-tilt
    * gesture (HEAD_UP_EVENT) as a tilt, which lasts until the head-down; the
-   * double-tap display-wake stays the regular UI's wake.
+   * double-tap display-wake is the Double-tap wake gesture, and any other is
+   * the regular UI's wake.
    */
   private glanceEventFor(inputEvent: InputEvent, event: RawInputEvent): GlanceEvent | null {
     if (inputEvent.type === "display-wake") {
-      if (event.eventType !== OsEventTypeList.HEAD_UP_EVENT) return null;
+      if (event.eventType !== OsEventTypeList.HEAD_UP_EVENT) {
+        return inputEvent.doubleTap ? this.glance.eventForGesture("double-click") : null;
+      }
       const glanceEvent = this.glance.eventForGesture("head-tilt");
       if (glanceEvent?.type !== "tilt") return glanceEvent;
       const maxMs = glanceTiltMaxMs({
@@ -2832,7 +2884,7 @@ class DashboardController {
     this.suppressOpenAppsPersist = true;
     try {
       for (const appId of saved.open) {
-        if (!known.has(appId) && !getInstalledEvenHubAppById(appId)) continue;
+        if (!known.has(appId) && !getInstalledEvenHubAppById(appId) && !installedEvenCardApp(appId)) continue;
         try {
           await this.launchApp(appId);
         } catch (error) {
@@ -2869,9 +2921,11 @@ class DashboardController {
       await app.launch(this.buildAppContext(app), params);
       return;
     }
+    const host = ALL_APPS.find((entry) => entry.appId === "evenhub")!;
+    // An installed EvenHub app's dashboard card, in a window of its own.
+    if (await launchEvenHubCard(this.buildAppContext({ ...host, appId }), appId)) return;
     const installed = getInstalledEvenHubAppById(appId);
     if (installed) {
-      const host = ALL_APPS.find((entry) => entry.appId === "evenhub")!;
       if (!isInstalledPackagePresent(installed.packageId)) {
         // The registry knows the app but its package is gone (a settings
         // import after a reinstall): offer the store's Reinstall page.
