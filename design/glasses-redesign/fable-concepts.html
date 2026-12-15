@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Faceclaw glasses UI: ten more directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@900&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Inter:wght@300;400;700&family=Montserrat:wght@300;400;700&family=Roboto:wght@300;400;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+    color: var(--foreground, CanvasText);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  .fx { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+  button { font: inherit; color: inherit; }
+
+  .pills { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .pill, .seg button, .ring button {
+    appearance: none;
+    border: 1px solid var(--border, rgba(127,127,127,.32));
+    background: var(--secondary, rgba(127,127,127,.1));
+    color: var(--muted-foreground, #7d828a);
+    border-radius: calc(var(--radius, 8px) * .75);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .pill { padding: 5px 8px; font-size: 12px; font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  .pill b { font-family: var(--font-mono, ui-monospace, monospace); font-weight: 500; font-size: 10.5px; opacity: .7; margin-right: 6px; }
+  .pill:hover, .seg button:hover, .ring button:hover { color: var(--foreground, CanvasText); border-color: var(--ring, rgba(127,127,127,.7)); }
+  .pill.on, .seg button.on {
+    background: var(--primary, #1f2328);
+    color: var(--primary-foreground, #fff);
+    border-color: var(--primary, #1f2328);
+  }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .seg button, .ring button { padding: 4px 9px; font-size: 11.5px; font-weight: 500; }
+
+  .head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
+  .head h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+  .head h2 .n { font-family: var(--font-mono, ui-monospace, monospace); font-weight: 500; font-size: 12px; color: var(--muted-foreground, #7d828a); margin-right: 8px; }
+  .head p { margin: 0; font-size: 11.5px; color: var(--muted-foreground, #7d828a); }
+
+  /* The only surfaces with their own colour: the simulated optical canvas. */
+  .lens {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 578 / 324;
+    background: #020503;
+    border-radius: 8px;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .lens svg { display: block; width: 100%; height: 100%; mix-blend-mode: screen; }
+  .lens.mirror { background: #000; }
+  .lens.world {
+    background:
+      radial-gradient(ellipse 13% 20% at 74% 28%, rgba(255,214,156,.62), rgba(255,214,156,0) 100%),
+      radial-gradient(ellipse 20% 26% at 21% 34%, rgba(150,190,240,.34), rgba(150,190,240,0) 100%),
+      linear-gradient(180deg, rgba(0,0,0,0) 0 63%, #171c23 63%, #0e1216 100%),
+      linear-gradient(90deg, #2c3847 0 15%, #1f2833 15% 29%, #35414f 29% 51%, #232c38 51% 69%, #313c4a 69% 87%, #1e2630 87%);
+  }
+  .hero { outline: none; cursor: pointer; }
+  .hero:focus-visible { box-shadow: 0 0 0 2px var(--ring, rgba(127,127,127,.8)); }
+
+  .ring { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .ring .lbl, .tele dt, .ghead {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #7d828a);
+  }
+  .ring .toast { margin-left: auto; font-size: 11.5px; color: var(--muted-foreground, #7d828a); text-align: right; }
+
+  .tele {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0 14px;
+    margin: 0;
+    border-top: 1px solid var(--border, rgba(127,127,127,.32));
+    border-bottom: 1px solid var(--border, rgba(127,127,127,.32));
+    padding: 8px 0;
+  }
+  .tele div { min-width: 0; }
+  .tele dd { margin: 0; }
+  .tele .v { font-size: 15px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .tele .s { font-size: 11px; color: var(--muted-foreground, #7d828a); margin-top: 1px; }
+  .note { margin: 0; font-size: 12px; color: var(--muted-foreground, #7d828a); }
+  .note b { color: var(--foreground, CanvasText); font-weight: 600; }
+
+  .ghead { display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .card { appearance: none; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; min-width: 0; }
+  .card .lens { border-radius: 6px; box-shadow: 0 0 0 1px var(--border, rgba(127,127,127,.32)); }
+  .card.on .lens { box-shadow: 0 0 0 2px var(--primary, #1f2328); }
+  .card span { display: block; margin-top: 4px; font-size: 11px; color: var(--muted-foreground, #7d828a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.on span { color: var(--foreground, CanvasText); font-weight: 600; }
+  .card span b { font-family: var(--font-mono, ui-monospace, monospace); font-weight: 500; font-size: 10px; margin-right: 5px; }
+
+  @media (max-width: 520px) {
+    .pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tele { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ring .toast { margin-left: 0; width: 100%; text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="fx" id="app">
+  <div class="pills" id="pills"></div>
+  <div class="bar">
+    <div class="seg" id="screens"></div>
+    <div class="seg" id="modes"></div>
+  </div>
+  <div class="head">
+    <h2><span class="n" id="cNum"></span><span id="cName"></span></h2>
+    <p id="cInspo"></p>
+  </div>
+  <div class="lens hero" id="hero" tabindex="0"></div>
+  <div class="ring">
+    <span class="lbl">R1 ring</span>
+    <button data-ring="up" title="Arrow up">Scroll up</button>
+    <button data-ring="down" title="Arrow down">Scroll down</button>
+    <button data-ring="click" title="Enter">Click</button>
+    <button data-ring="back" title="Escape">Double-click</button>
+    <span class="toast" id="toast"></span>
+  </div>
+  <dl class="tele" id="tele"></dl>
+  <p class="note" id="note"></p>
+  <div class="ghead"><span>All ten on this screen</span><span id="gLabel"></span></div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<script>
+'use strict';
+/* ---------- Display-list emulator ----------------------------------------
+   Every mark goes through R (ROUNDED_RECT), T (FontResourceAtlas glyph run)
+   or I (cached ImageAtlas icon), so the telemetry is counted from the same
+   calls that draw the picture. Byte costs follow the bridge framing in
+   app/graphics/display-list.md: 12 B per glyph record, 9 B per image record,
+   about 14 B per rounded rect. */
+const W = 578, H = 324, PROG = 107 / 252;
+const q = v => +(+v).toFixed(2);
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const pad2 = n => String(n).padStart(2, '0');
+const up = s => String(s).toUpperCase();
+const lo = s => String(s).toLowerCase();
+
+const FONT = {
+  inter: "Inter,system-ui,-apple-system,sans-serif",
+  mont: "Montserrat,'Avenir Next',Futura,sans-serif",
+  robo: "Roboto,system-ui,-apple-system,sans-serif",
+  geist: "Geist,Inter,system-ui,sans-serif",
+  gmono: "'Geist Mono',ui-monospace,Menlo,monospace",
+  sg: "'Space Grotesk',Inter,system-ui,sans-serif",
+  doto: "Doto,'Geist Mono',ui-monospace,Menlo,monospace",
+};
+
+/* 16 luminance levels. 0 is unlit glass, drawn black and screen-blended so
+   it shows whatever is behind the lens. */
+function lv(n, mode, z) {
+  n = Math.max(0, Math.min(15, Math.round(n)));
+  if (!n) return '#000';
+  if (mode === 'mirror') { const v = n * 17; return `rgb(${v},${v},${v})`; }
+  const t = Math.pow(n / 15, 0.8);
+  if (mode === 'depth') {
+    const h = z < 0 ? [70, 150, 255] : z === 0 ? [205, 210, 215] : z < 4 ? [255, 176, 56] : [255, 90, 170];
+    const k = 0.22 + 0.78 * t;
+    return `rgb(${Math.round(h[0] * k)},${Math.round(h[1] * k)},${Math.round(h[2] * k)})`;
+  }
+  return `rgb(${Math.round(t * 70)},${Math.round(24 + t * 231)},${Math.round(t * 110)})`;
+}
+
+let D = null;
+function begin(mode, font) { D = { mode, font, out: [], ops: [], z: 0, zs: new Set([0]), area: 0 }; }
+function Z(z) { D.z = z; D.zs.add(z); }
+const L = n => lv(n, D.mode, D.z);
+function op(kind, key, bytes, svg) { D.ops.push({ k: kind + '|' + D.z + '|' + key, b: bytes }); D.out.push(svg); }
+
+function R(x, y, w, h, o) {
+  o = o || {};
+  const r = Math.min(o.r || 0, w / 2, h / 2), sw = o.s != null ? (o.sw || 1) : 0;
+  let s = '';
+  if (o.f != null) {
+    s += `<rect x="${q(x)}" y="${q(y)}" width="${q(w)}" height="${q(h)}"${r ? ` rx="${q(r)}"` : ''} fill="${L(o.f)}"/>`;
+    D.area += (o.f ? 1 : -1) * (w * h - 0.86 * r * r);
+  }
+  if (o.s != null) {
+    s += `<rect x="${q(x + sw / 2)}" y="${q(y + sw / 2)}" width="${q(w - sw)}" height="${q(h - sw)}"${r ? ` rx="${q(Math.max(r - sw / 2, 0))}"` : ''} fill="none" stroke="${L(o.s)}" stroke-width="${sw}"/>`;
+    if (o.s) D.area += (2 * (w + h) - 1.72 * r) * sw;
+  }
+  op('r', [q(x), q(y), q(w), q(h), q(r), o.f, o.s, sw].join(','), 14, s);
+}
+const C = (cx, cy, r, o) => R(cx - r, cy - r, 2 * r, 2 * r, Object.assign({ r }, o));
+const HL = (x, y, w, c, t) => R(x, y - Math.floor((t || 1) / 2), w, t || 1, { f: c });
+const VL = (x, y, h, c, t) => R(x - Math.floor((t || 1) / 2), y, t || 1, h, { f: c });
+
+function textAttrs(o) {
+  const z = o.z || 14, f = o.f || D.font, w = o.w || 400;
+  return { z, f, w, a: `font-family="${FONT[f]}" font-size="${z}" font-weight="${w}"${o.a && o.a !== 's' ? ` text-anchor="${o.a === 'm' ? 'middle' : 'end'}"` : ''}${o.ls ? ` letter-spacing="${o.ls}"` : ''}` };
+}
+function glyphs(s) { return String(s).replace(/\s/g, '').length; }
+function T(x, y, str, o) {
+  o = o || {};
+  const t = textAttrs(o), c = o.c == null ? 12 : o.c, g = glyphs(str);
+  D.area += (c ? 1 : -1) * g * t.z * t.z * (t.w >= 600 ? 0.24 : t.w <= 300 ? 0.15 : 0.19);
+  op('t', [q(x), q(y), str, t.z, t.f, t.w, c].join(','), 8 + 12 * g,
+    `<text x="${q(x)}" y="${q(y)}" ${t.a} fill="${L(c)}">${esc(str)}</text>`);
+}
+/* One baseline, several runs: segs are [text, level, weight, underline]. */
+function TS(x, y, segs, o) {
+  o = o || {};
+  const t = textAttrs(o);
+  let inner = '', bytes = 0, key = '';
+  for (const [str, c, w, u] of segs) {
+    const g = glyphs(str);
+    bytes += 8 + 12 * g + (u ? 14 : 0);
+    key += str + ':' + c + ':' + (u ? 1 : 0) + ';';
+    D.area += g * t.z * t.z * ((w || 400) <= 300 ? 0.15 : 0.19);
+    inner += `<tspan fill="${L(c)}" font-weight="${w || 400}"${u ? ' text-decoration="underline"' : ''}>${esc(str)}</tspan>`;
+  }
+  op('t', [q(x), q(y), key, t.z, t.f].join(','), bytes, `<text x="${q(x)}" y="${q(y)}" ${t.a} style="white-space:pre">${inner}</text>`);
+}
+
+const IC = {
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+  navigate: '<polygon points="3 11 22 2 13 21 11 13 3 11"/>',
+  chat: '<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.7A8.4 8.4 0 1 1 21 11.5Z"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  weather: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  timer: '<line x1="10" y1="2" x2="14" y2="2"/><line x1="12" y1="14" x2="15" y2="11"/><circle cx="12" cy="14" r="8"/>',
+  translate: '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
+  health: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+  glance: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  settings: '<line x1="4" y1="7" x2="6" y2="7"/><line x1="12" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="3"/><line x1="4" y1="17" x2="12" y2="17"/><line x1="18" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="3"/>',
+  prev: '<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>',
+  next: '<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+  vol: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/>',
+};
+function I(name, x, y, size, c, sw) {
+  D.area += (c ? 1 : -1) * size * size * 0.2;
+  op('i', [name, q(x), q(y), size, c].join(','), 9,
+    `<g transform="translate(${q(x)},${q(y)}) scale(${(size / 24).toFixed(4)})" fill="none" stroke="${L(c)}" stroke-width="${sw || (size <= 16 ? 2.3 : 1.9)}" stroke-linecap="round" stroke-linejoin="round">${IC[name]}</g>`);
+}
+
+/* Clock-style polar: 0 deg is 12 o'clock, clockwise. */
+function pol(cx, cy, r, deg) { const a = deg * Math.PI / 180; return [cx + r * Math.sin(a), cy - r * Math.cos(a)]; }
+/* A hand built from dots, so it needs no rotated bitmap. */
+function hand(cx, cy, deg, r0, r1, step, rad, c) {
+  for (let r = r0; r <= r1 + 0.01; r += step) { const p = pol(cx, cy, r, deg); C(p[0], p[1], rad, { f: c }); }
+}
+
+/* ---------- Shared Faceclaw content -------------------------------------- */
+const APPS = [
+  { n: 'Music', i: 'music', m: 'Now playing', d: ['Machines of Loving Grace by The Fooming', 'Shoggoths is 1:47 in. Click to open.'] },
+  { n: 'Terminal', i: 'terminal', m: '2 sessions', d: ['Two sessions are open; claude is waiting', 'on your reply in ~/faceclaw.'] },
+  { n: 'Navigate', i: 'navigate', m: 'Home · 14 min', d: ['Home is 14 minutes away on the usual', 'route. Click to start turn-by-turn.'] },
+  { n: 'AI Chat', i: 'chat', m: 'Ask anything', d: ['Ask anything by voice. Answers arrive', 'as text, one card at a time.'] },
+  { n: 'Notifications', i: 'bell', m: '3 unread', d: ['Three unread since nine: two from Slack', 'and one from Mail.'] },
+  { n: 'Calendar', i: 'calendar', m: 'Standup 10:00', d: ['Standup begins at 10:00, nineteen minutes', 'from now. Lunch follows at 12:30.'] },
+  { n: 'Weather', i: 'weather', m: '21° clear', d: ['Clear skies and 21° this morning, with', 'a high of 23 by mid-afternoon.'] },
+  { n: 'Timer', i: 'timer', m: '8:15 left', d: ['One timer is running, with 8:15 left', 'on the clock.'] },
+  { n: 'Translate', i: 'translate', m: 'EN to JA', d: ['English to Japanese. Live captions', 'start on click.'] },
+  { n: 'Health', i: 'health', m: '6,204 steps', d: ['6,204 steps so far today; resting', 'heart rate holds at 58.'] },
+  { n: 'Glanceboard', i: 'glance', m: 'Sleep display', d: ['The sleep display: four widgets shown', 'on tap, long press or head tilt.'] },
+  { n: 'Settings', i: 'settings', m: '6 items', d: ['Brightness, font, depth and glasses.', 'Six items inside.'] },
+];
+const SET = [
+  { k: 'Brightness', t: 'BRIGHT', v: ['Auto', 'Low', 'Mid', 'High'] },
+  { k: 'Font', t: 'FONT', v: ['Inter', 'Geist', 'Terminus'] },
+  { k: 'Depth', t: 'DEPTH', v: ['0', '+1', '+2', '+3'] },
+  { k: 'Glasses', t: 'GLASSES', v: ['Even G2', 'RayNeo iO'] },
+  { k: 'Show on tap', t: 'TAP', v: ['On', 'Off'] },
+  { k: 'Head tilt', t: 'TILT', v: ['Off', 'On'] },
+];
+const TITLE = 'Machines of Loving Grace', ARTIST = 'The Fooming Shoggoths';
+const MC = st => [
+  { i: 'prev', l: 'Prev' },
+  { i: st.playing ? 'pause' : 'play', l: st.playing ? 'Pause' : 'Play' },
+  { i: 'next', l: 'Next' },
+  { i: 'vol', l: 'Vol ' + st.vol },
+];
+const wrap = (i, n) => ((i % n) + n) % n;
+
+/* ---------- Ten concepts × four screens ---------------------------------- */
+const SC = {};
+
+/* 01 Rams Tuner */
+function ramsBar() { Z(-2); T(40, 32, 'faceclaw', { z: 11, c: 6 }); T(538, 32, '9:41 · 82%', { z: 11, c: 7, a: 'e' }); Z(0); }
+SC.rams = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s];
+    ramsBar();
+    T(40, 74, 'band ' + pad2(s + 1) + ' / 12', { z: 11, c: 7 });
+    T(37, 128, lo(a.n), { z: 56, w: 300, c: 15 });
+    T(40, 152, lo(a.m), { z: 14, c: 9 });
+    C(506, 100, 30, { s: 7 }); C(506, 100, 21, { s: 4 });
+    const k = pol(506, 100, 21, -135 + s * 270 / 11);
+    Z(2); C(k[0], k[1], 3.5, { f: 15 }); Z(0);
+    const x0 = 46, dx = 486 / 11, y = 240;
+    HL(40, y, 498, 6);
+    for (let i = 0; i < 12; i++) {
+      const x = x0 + i * dx, on = i === s;
+      VL(x, y - 13, 13, 9);
+      if (i < 11) for (let j = 1; j < 4; j++) VL(x + j * dx / 4, y - 6, 6, 4);
+      I(APPS[i].i, x - 8, y - 44, 16, on ? 15 : 7);
+      T(x, y + 17, pad2(i + 1), { z: 9, c: on ? 13 : 5, a: 'm' });
+    }
+    Z(2); R(x0 + s * dx - 1, y - 23, 2, 31, { f: 15 }); Z(0);
+    T(40, 302, 'scroll to tune · click to open', { z: 10, c: 5 });
+  },
+  music(st) {
+    ramsBar();
+    const n = 20, lit = Math.round(st.vol / 100 * n);
+    for (let i = 0; i < n; i++) R(40, 68 + i * 9, 130, 3, { r: 1.5, f: n - 1 - i < lit ? 10 : 3 });
+    T(40, 268, 'volume ' + st.vol, { z: 10, c: 6 });
+    T(214, 84, st.playing ? 'now playing' : 'paused', { z: 11, c: 7 });
+    T(212, 122, 'Machines of', { z: 32, w: 300, c: 15 });
+    T(212, 158, 'Loving Grace', { z: 32, w: 300, c: 15 });
+    T(214, 182, ARTIST, { z: 14, c: 9 });
+    HL(214, 214, 324, 6);
+    for (let i = 0; i <= 10; i++) VL(214 + i * 32.4, 208, 6, i % 5 ? 4 : 9);
+    Z(2); R(214 + PROG * 324 - 1, 198, 2, 22, { f: 15 }); Z(0);
+    T(214, 230, '1:47', { z: 10, c: 8 }); T(538, 230, '4:12', { z: 10, c: 6, a: 'e' });
+    MC(st).forEach((m, i) => {
+      const cx = 232 + i * 58, cy = 266, on = i === st.sel;
+      if (on) { Z(2); C(cx, cy, 17, { f: 15 }); I(m.i, cx - 8, cy - 8, 16, 0); Z(0); }
+      else { C(cx, cy, 17, { s: 7 }); I(m.i, cx - 8, cy - 8, 16, 11); }
+      T(cx, cy + 34, lo(m.l), { z: 9, c: on ? 13 : 6, a: 'm' });
+    });
+  },
+  settings(st) {
+    ramsBar();
+    T(38, 72, 'settings', { z: 28, w: 300, c: 15 });
+    SET.forEach((it, i) => {
+      const y = 108 + i * 34, on = i === st.sel, cur = st.set[i], n = it.v.length;
+      if (on) { Z(2); C(28, y - 5, 2.5, { f: 15 }); }
+      T(40, y, lo(it.k), { z: 15, c: on ? 15 : 9 });
+      HL(300, y - 5, 140, on ? 8 : 4);
+      for (let j = 0; j < n; j++) C(300 + j * 140 / (n - 1), y - 5, 1.5, { f: on ? 11 : 6 });
+      R(300 + cur * 140 / (n - 1) - 8, y - 12, 16, 14, { r: 4, f: on ? 15 : 9 });
+      T(538, y, lo(it.v[cur]), { z: 13, c: on ? 15 : 8, a: 'e' });
+      Z(0);
+    });
+  },
+  glance() {
+    Z(0);
+    T(34, 132, '9:41', { z: 100, w: 300, c: 15 });
+    T(300, 84, 'tuesday', { z: 12, c: 7 });
+    T(299, 114, '8 december', { z: 26, w: 300, c: 13 });
+    T(300, 136, '21° clear', { z: 13, c: 9 });
+    const y = 220, hx = h => 40 + (h - 6) * 31.125;
+    HL(40, y, 498, 6);
+    for (let h = 6; h <= 22; h++) {
+      VL(hx(h), y - (h % 3 ? 6 : 12), h % 3 ? 6 : 12, h % 3 ? 4 : 9);
+      if (h % 3 === 0) T(hx(h), y + 16, pad2(h), { z: 9, c: 5, a: 'm' });
+    }
+    C(hx(10), y - 22, 3, { f: 11 }); T(hx(10) + 8, y - 18, 'standup', { z: 11, c: 10 });
+    C(hx(12.5), y - 22, 3, { f: 8 }); T(hx(12.5) + 8, y - 18, 'lunch', { z: 11, c: 7 });
+    Z(2); R(hx(9 + 41 / 60) - 1, y - 36, 2, 44, { f: 15 }); Z(0);
+    T(40, 276, 'machines of loving grace · the fooming shoggoths', { z: 12, c: 8 });
+    T(538, 276, 'glasses 82 · ring 64', { z: 12, c: 6, a: 'e' });
+  },
+};
+
+/* 02 Field Deck */
+function fieldFrame(left) {
+  Z(-2);
+  R(32, 18, 514, 178, { r: 10, s: 5 });
+  T(48, 40, left, { z: 9, c: 7, ls: 1.5 });
+  T(530, 40, '09:41 · BAT 82', { z: 9, c: 7, a: 'e', ls: 1 });
+  T(32, 306, 'SCROLL STEP · CLICK ENTER · 2× BACK', { z: 9, c: 5, ls: 1 });
+  Z(0);
+}
+SC.field = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s];
+    fieldFrame('FACECLAW FIELD');
+    T(44, 152, pad2(s + 1), { z: 108, f: 'doto', w: 900, c: 15 });
+    I(a.i, 196, 62, 22, 12);
+    T(195, 120, up(a.n), { z: 32, f: 'sg', w: 700, c: 15 });
+    T(197, 144, up(a.m), { z: 12, c: 9, ls: 1 });
+    T(197, 172, 'STEP ' + pad2(s + 1) + '/12', { z: 10, c: 6, ls: 1 });
+    for (let i = 0; i < 12; i++) {
+      const x = 32 + i * 43.45, on = i === s;
+      if (on) { Z(2); R(x, 212, 36, 36, { r: 6, f: 15 }); I(APPS[i].i, x + 9, 221, 18, 0); Z(0); }
+      else { R(x, 212, 36, 36, { r: 6, s: 6 }); I(APPS[i].i, x + 9, 221, 18, 9); }
+      T(x + 18, 266, String(i + 1), { z: 9, c: on ? 13 : 5, a: 'm' });
+      C(x + 18, 278, 2, { f: i === 0 || i === 4 || i === 7 ? 12 : 3 });
+    }
+  },
+  music(st) {
+    fieldFrame('TAPE · ' + (st.playing ? 'PLAY' : 'STOP'));
+    [[112, 44 - 22 * PROG], [232, 22 + 22 * PROG]].forEach(([cx, pack]) => {
+      C(cx, 112, 46, { s: 8, sw: 2 }); C(cx, 112, pack, { s: 5 }); C(cx, 112, 9, { s: 12, sw: 2 });
+      for (let k = 0; k < 3; k++) { const p = pol(cx, 112, 16, PROG * 720 + k * 120); C(p[0], p[1], 2.2, { f: 12 }); }
+    });
+    HL(112, 158, 120, 8);
+    T(304, 106, '01:47', { z: 46, f: 'doto', w: 900, c: 15 });
+    T(450, 106, '/ 04:12', { z: 12, c: 7 });
+    T(306, 132, up(TITLE), { z: 13, w: 600, c: 14 });
+    T(306, 150, up(ARTIST), { z: 11, c: 8 });
+    for (let i = 0; i < 30; i++) R(50 + i * 16.2, 174, 12, 6, { r: 1.5, f: i < Math.round(PROG * 30) ? 13 : 3 });
+    MC(st).forEach((m, i) => {
+      const x = 32 + i * 130.67, on = i === st.sel;
+      if (on) { Z(2); R(x, 212, 122, 44, { r: 6, f: 15 }); I(m.i, x + 14, 225, 18, 0); T(x + 42, 240, up(m.l), { z: 13, w: 600, c: 0, ls: 1 }); Z(0); }
+      else { R(x, 212, 122, 44, { r: 6, s: 6 }); I(m.i, x + 14, 225, 18, 10); T(x + 42, 240, up(m.l), { z: 13, c: 10, ls: 1 }); }
+      C(x + 61, 274, 2, { f: i === 1 && st.playing ? 13 : 3 });
+    });
+  },
+  settings(st) {
+    fieldFrame('MIXER · SETTINGS');
+    const it = SET[st.sel];
+    SET.forEach((ch, i) => {
+      const cx = 75 + i * 86, on = i === st.sel, cur = st.set[i], n = ch.v.length;
+      T(cx, 66, ch.t, { z: 9, c: on ? 15 : 7, a: 'm', ls: 1 });
+      VL(cx, 78, 80, on ? 9 : 4);
+      for (let j = 0; j < n; j++) HL(cx - 5, 158 - j * 80 / (n - 1), 10, on ? 9 : 5);
+      if (on) Z(2);
+      R(cx - 14, 158 - cur * 80 / (n - 1) - 6, 28, 12, { r: 3, f: on ? 15 : 9 });
+      Z(0);
+      T(cx, 182, up(ch.v[cur]), { z: 10, w: 600, c: on ? 15 : 9, a: 'm' });
+    });
+    R(32, 212, 514, 46, { r: 8, s: 6 });
+    T(48, 242, up(it.k), { z: 19, f: 'sg', w: 700, c: 15 });
+    it.v.forEach((v, j) => {
+      const x = 250 + j * 74, on = j === st.set[st.sel];
+      if (on) { Z(2); R(x - 7, 225, up(v).length * 7.5 + 14, 22, { r: 4, s: 13 }); }
+      T(x, 240, up(v), { z: 12, w: on ? 600 : 400, c: on ? 15 : 6 });
+      Z(0);
+    });
+  },
+  glance() {
+    const tag = (x, y, t) => T(x + 14, y + 20, t, { z: 9, c: 6, ls: 1.5 });
+    Z(-2);
+    [[32, 22], [293, 22], [32, 166], [293, 166]].forEach(([x, y]) => R(x, y, 253, 136, { r: 10, s: 5 }));
+    tag(32, 22, 'CLK'); tag(293, 22, 'WX · NEXT 8 H'); tag(32, 166, 'CAL'); tag(293, 166, 'TAPE');
+    Z(0);
+    T(44, 112, '09:41', { z: 68, f: 'doto', w: 900, c: 15 });
+    T(48, 140, 'TUE 08 DEC', { z: 11, c: 9, ls: 1.5 });
+    T(305, 96, '21°', { z: 46, f: 'doto', w: 900, c: 15 });
+    T(402, 96, 'CLEAR', { z: 13, w: 600, c: 10, ls: 1 });
+    [10, 14, 19, 23, 24, 21, 16, 12].forEach((h, i) => R(307 + i * 29, 146 - h, 20, h, { r: 2, f: i === 0 ? 13 : 5 }));
+    T(44, 222, '10:00', { z: 34, f: 'doto', w: 900, c: 15 });
+    T(160, 208, 'STANDUP', { z: 14, w: 600, c: 13 });
+    T(160, 224, 'IN 19 MIN', { z: 10, c: 9, ls: 1 });
+    for (let i = 0; i < 20; i++) R(48 + i * 11.4, 242, 8, 8, { r: 1.5, f: i < 6 ? 13 : 3 });
+    T(48, 284, '12:30 LUNCH', { z: 11, c: 7, ls: 1 });
+    C(325, 216, 16, { s: 8, sw: 2 }); C(325, 216, 4, { f: 12 });
+    C(365, 216, 16, { s: 8, sw: 2 }); C(365, 216, 4, { f: 12 });
+    T(394, 212, 'MACHINES OF', { z: 12, w: 600, c: 14 });
+    T(394, 228, 'LOVING GRACE', { z: 12, w: 600, c: 14 });
+    T(307, 256, up(ARTIST), { z: 10, c: 8 });
+    for (let i = 0; i < 20; i++) R(307 + i * 11.4, 268, 8, 6, { r: 1.5, f: i < Math.round(PROG * 20) ? 13 : 3 });
+    T(307, 292, 'BAT 82 · RING 64', { z: 9, c: 6, ls: 1 });
+  },
+};
+
+/* 03 Chronograph */
+function chronoDial(cx, cy) {
+  Z(-2); C(cx, cy, 132, { s: 5 });
+  for (let i = 0; i < 60; i++) if (i % 5) { const p = pol(cx, cy, 124, i * 6); C(p[0], p[1], 1, { f: 5 }); }
+  Z(0);
+}
+function powerArc(cx, cy, r, pct, n) {
+  for (let i = 0; i < n; i++) { const p = pol(cx, cy, r, -130 + i * 260 / (n - 1)); C(p[0], p[1], 1.8, { f: i <= pct * (n - 1) ? 13 : 4 }); }
+}
+SC.chrono = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s];
+    chronoDial(162, 162);
+    for (let i = 0; i < 12; i++) {
+      const on = i === s, p = pol(162, 162, 98, i * 30), t = pol(162, 162, 124, i * 30);
+      C(t[0], t[1], on ? 3.2 : 2, { f: on ? 15 : 9 });
+      if (on) { Z(2); C(p[0], p[1], 17, { s: 15 }); }
+      I(APPS[i].i, p[0] - 9, p[1] - 9, 18, on ? 15 : 8);
+      Z(0);
+    }
+    Z(2);
+    hand(162, 162, s * 30, 14, 70, 7, 2.2, 15);
+    hand(162, 162, s * 30 + 180, 12, 24, 6, 1.8, 11);
+    C(162, 162, 5, { f: 0, s: 15, sw: 2 });
+    Z(0);
+    T(336, 94, 'No. ' + pad2(s + 1), { z: 11, c: 7, ls: 3 });
+    T(334, 136, a.n, { z: a.n.length > 8 ? 27 : 38, w: 300, c: 15 });
+    T(336, 160, a.m, { z: 13, c: 9 });
+    HL(336, 180, 210, 4);
+    C(376, 240, 36, { s: 5 }); powerArc(376, 240, 28, 0.82, 11);
+    T(376, 247, '82', { z: 17, w: 700, c: 13, a: 'm' });
+    T(376, 264, 'PWR', { z: 8, c: 6, a: 'm', ls: 2 });
+    R(450, 212, 88, 56, { r: 6, s: 7 });
+    T(494, 232, 'TUE', { z: 10, c: 8, a: 'm', ls: 3 });
+    T(494, 258, '8', { z: 24, w: 700, c: 14, a: 'm' });
+  },
+  music(st) {
+    Z(-2); C(162, 162, 132, { s: 5 }); Z(0);
+    const lit = Math.round(PROG * 60);
+    for (let i = 0; i < 60; i++) { const p = pol(162, 162, 120, i * 6); C(p[0], p[1], i % 5 ? 1.6 : 2.8, { f: i < lit ? 14 : 4 }); }
+    Z(2); const ph = pol(162, 162, 120, PROG * 360); C(ph[0], ph[1], 6, { f: 0, s: 15, sw: 2 }); Z(0);
+    T(162, 124, 'ELAPSED', { z: 9, c: 6, ls: 3, a: 'm' });
+    T(162, 180, '1:47', { z: 48, w: 300, c: 15, a: 'm' });
+    T(162, 204, 'of 4:12', { z: 12, c: 8, a: 'm' });
+    T(336, 78, st.playing ? 'NOW PLAYING' : 'PAUSED', { z: 10, c: 7, ls: 3 });
+    T(334, 112, 'Machines of', { z: 26, c: 15 });
+    T(334, 144, 'Loving Grace', { z: 26, c: 15 });
+    T(336, 168, ARTIST, { z: 13, c: 9 });
+    HL(336, 190, 210, 4);
+    MC(st).forEach((m, i) => {
+      const cx = 358 + i * 55, cy = 236, on = i === st.sel;
+      if (on) { Z(2); C(cx, cy, 20, { f: 15 }); I(m.i, cx - 9, cy - 9, 18, 0); Z(0); }
+      else { C(cx, cy, 20, { s: 7 }); I(m.i, cx - 9, cy - 9, 18, 11); }
+      T(cx, cy + 38, up(m.l), { z: 8, c: on ? 13 : 6, a: 'm', ls: 1.5 });
+    });
+  },
+  settings(st) {
+    Z(-2); T(289, 34, 'SETTINGS', { z: 10, c: 7, ls: 5, a: 'm' }); HL(32, 46, 514, 3); Z(0);
+    SET.forEach((it, i) => {
+      const cx = 118 + (i % 3) * 171, cy = 102 + (i / 3 | 0) * 128, on = i === st.sel, cur = st.set[i], n = it.v.length;
+      const ang = j => -120 + j * 240 / (n - 1);
+      C(cx, cy, 30, { s: on ? 12 : 5 });
+      for (let j = 0; j < n; j++) { const p = pol(cx, cy, 23, ang(j)); C(p[0], p[1], 1.5, { f: on ? 11 : 6 }); }
+      if (on) { Z(2); C(cx, cy, 36, { s: 15 }); }
+      hand(cx, cy, ang(cur), 5, 17, 4, 1.8, on ? 15 : 10);
+      C(cx, cy, 2.5, { f: on ? 15 : 10 });
+      Z(0);
+      T(cx, cy + 54, up(it.k), { z: 9, c: on ? 13 : 7, a: 'm', ls: 2 });
+      T(cx, cy + 73, it.v[cur], { z: 15, w: on ? 700 : 400, c: on ? 15 : 10, a: 'm' });
+    });
+  },
+  glance() {
+    chronoDial(162, 162);
+    for (let i = 0; i < 12; i++) { const p = pol(162, 162, 124, i * 30); C(p[0], p[1], i % 3 ? 2 : 3.5, { f: i % 3 ? 9 : 13 }); }
+    T(162, 104, 'FACECLAW', { z: 8, c: 6, ls: 4, a: 'm' });
+    R(214, 150, 34, 24, { r: 3, s: 8 }); T(231, 168, '8', { z: 15, w: 700, c: 13, a: 'm' });
+    Z(2);
+    hand(162, 162, 290.5, 10, 64, 6, 3, 15);
+    hand(162, 162, 246, 10, 106, 6, 2, 13);
+    C(162, 162, 5, { f: 15 });
+    Z(0);
+    T(336, 70, 'TUESDAY', { z: 10, c: 7, ls: 4 });
+    T(334, 104, '8 December', { z: 26, w: 300, c: 15 });
+    HL(336, 124, 210, 4);
+    const row = (cy, a, b) => { T(378, cy - 1, a, { z: 15, c: 13 }); T(378, cy + 15, b, { z: 10, c: 7 }); };
+    C(350, 158, 15, { s: 6 }); I('weather', 343, 151, 14, 11); row(158, '21° Clear', 'High 23 · Low 12');
+    C(350, 206, 15, { s: 6 }); I('calendar', 343, 199, 14, 11); row(206, 'Standup', '10:00 · in 19 min');
+    C(350, 254, 15, { s: 6 }); powerArc(350, 254, 9, 0.82, 7); row(254, 'Glasses 82%', 'Ring 64%');
+  },
+};
+
+/* 04 Eki Line */
+const ekiStop = y => C(96, y, 13, { f: 0, s: 15, sw: 4 });
+function ekiBadge(x, letter) {
+  R(x, 22, 30, 30, { r: 6, s: 11, sw: 2 });
+  T(x + 15, 43, letter, { z: 17, w: 700, c: 13, a: 'm' });
+}
+SC.eki = {
+  launcher(st) {
+    const s = st.sel;
+    Z(-2); VL(96, 0, 324, 6, 4);
+    ekiBadge(508, 'F');
+    T(498, 35, 'Faceclaw Line', { z: 11, c: 8, a: 'e' });
+    T(498, 49, '9:41', { z: 11, c: 6, a: 'e' });
+    T(538, 300, 'Bound for ' + APPS[wrap(s + 1, 12)].n, { z: 12, c: 7, a: 'e' });
+    Z(0);
+    for (let k = -2; k <= 2; k++) {
+      const i = wrap(s + k, 12), a = APPS[i], y = 162 + k * 60, far = Math.abs(k) === 2;
+      if (k === 0) {
+        Z(2); ekiStop(y);
+        T(66, y + 5, pad2(i + 1), { z: 13, w: 700, c: 13, a: 'e' });
+        T(125, y + 13, a.n, { z: 36, w: 700, c: 15 });
+        T(128, y + 33, a.m, { z: 13, c: 9 });
+        Z(0);
+      } else {
+        C(96, y, 7, { f: 0, s: far ? 6 : 10, sw: 2 });
+        T(66, y + 4, pad2(i + 1), { z: 11, c: far ? 4 : 7, a: 'e' });
+        T(128, y + 6, a.n, { z: 18, c: far ? 5 : 9 });
+      }
+    }
+  },
+  music(st) {
+    Z(-2);
+    ekiBadge(40, 'M');
+    T(80, 35, 'Music Line', { z: 11, c: 8 });
+    T(80, 49, st.playing ? 'Now playing' : 'Paused', { z: 11, c: 6 });
+    T(538, 35, '9:41', { z: 11, c: 6, a: 'e' });
+    Z(0);
+    T(38, 124, TITLE, { z: 32, w: 700, c: 15 });
+    T(40, 152, ARTIST, { z: 17, c: 10 });
+    HL(40, 204, 498, 5, 4); HL(40, 204, 498 * PROG, 13, 4);
+    C(40, 204, 7, { f: 0, s: 13, sw: 2 }); C(538, 204, 7, { f: 0, s: 6, sw: 2 });
+    Z(2); C(40 + 498 * PROG, 204, 12, { f: 0, s: 15, sw: 4 }); Z(0);
+    T(40, 234, '1:47', { z: 12, c: 9 }); T(538, 234, '4:12', { z: 12, c: 6, a: 'e' });
+    MC(st).forEach((m, i) => {
+      const x = 40 + i * 130, on = i === st.sel;
+      if (on) { Z(2); C(x + 9, 276, 9, { f: 0, s: 15, sw: 3 }); T(x + 28, 283, m.l, { z: 19, w: 700, c: 15 }); Z(0); }
+      else { C(x + 9, 276, 6, { f: 0, s: 8, sw: 2 }); T(x + 28, 282, m.l, { z: 16, c: 9 }); }
+    });
+  },
+  settings(st) {
+    Z(-2); VL(96, 0, 324, 6, 4); Z(0);
+    SET.forEach((it, i) => {
+      const y = 42 + i * 47, on = i === st.sel, val = it.v[st.set[i]];
+      T(66, y + 4, pad2(i + 1), { z: 11, w: on ? 700 : 400, c: on ? 13 : 5, a: 'e' });
+      if (on) {
+        Z(2); ekiStop(y);
+        T(126, y + 8, it.k, { z: 24, w: 700, c: 15 });
+        T(538, y + 8, val, { z: 21, w: 700, c: 14, a: 'e' });
+        T(128, y + 25, it.v.join(' · '), { z: 10, c: 7 });
+        Z(0);
+      } else {
+        C(96, y, 6, { f: 0, s: 8, sw: 2 });
+        T(128, y + 6, it.k, { z: 17, c: 9 });
+        T(538, y + 6, val, { z: 15, c: 8, a: 'e' });
+      }
+    });
+  },
+  glance() {
+    Z(0);
+    T(36, 96, '9:41', { z: 68, w: 700, c: 15 });
+    T(212, 64, 'Tuesday', { z: 20, c: 12 });
+    T(212, 92, '8 December', { z: 20, w: 300, c: 9 });
+    T(538, 64, '21°', { z: 20, w: 700, c: 13, a: 'e' });
+    T(538, 92, 'Clear', { z: 16, w: 300, c: 9, a: 'e' });
+    HL(40, 116, 498, 8, 2);
+    T(40, 138, 'TIME', { z: 9, c: 6, ls: 2 }); T(130, 138, 'DEPARTING', { z: 9, c: 6, ls: 2 }); T(538, 138, 'REMARK', { z: 9, c: 6, ls: 2, a: 'e' });
+    [['10:00', 'Standup', 'in 19 min'], ['12:30', 'Lunch', 'in 2 h 49'], ['Now', TITLE, '1:47'], ['82%', 'Glasses · Ring 64%', 'Good']].forEach((r, i) => {
+      const y = 168 + i * 38;
+      T(40, y, r[0], { z: 18, w: 700, c: i ? 11 : 15 });
+      T(130, y, r[1], { z: 18, c: i ? 10 : 15 });
+      T(538, y, r[2], { z: 13, c: 7, a: 'e' });
+      if (i < 3) HL(40, y + 13, 498, 3);
+    });
+  },
+};
+
+/* 05 Halo Edge */
+SC.halo = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s];
+    Z(-2);
+    T(32, 28, '9:41', { z: 14, w: 500, c: 9 });
+    T(289, 28, a.m, { z: 12, c: 7, a: 'm' });
+    T(546, 28, '82%', { z: 13, c: 7, a: 'e' });
+    HL(32, 266, 514, 3);
+    Z(0);
+    for (const k of [-2, -1, 1, 2]) {
+      const n = APPS[wrap(s + k, 12)].n, far = Math.abs(k) === 2;
+      if (far) T(k < 0 ? 32 : 546, 297, n, { z: 13, c: 4, a: k < 0 ? 's' : 'e' });
+      else T(289 + k * 142, 297, n, { z: 15, c: 8, a: 'm' });
+    }
+    for (let i = 0; i < 12; i++) C(289 + (i - 5.5) * 10, 316, i === s ? 2.5 : 1.2, { f: i === s ? 15 : 5 });
+    Z(2);
+    R(249, 265, 80, 3, { r: 1.5, f: 14 });
+    const w = a.n.length * 10.6;
+    I(a.i, 301 - w / 2 - 28, 280, 20, 15);
+    T(301, 298, a.n, { z: 22, w: 600, c: 15, a: 'm' });
+  },
+  music(st) {
+    const mc = MC(st);
+    Z(-2); T(32, 28, '9:41', { z: 14, w: 500, c: 9 }); Z(0);
+    T(452, 28, mc[st.sel].l, { z: 12, c: 13, a: 'e' });
+    mc.forEach((m, i) => {
+      const x = 464 + i * 22, on = i === st.sel;
+      if (on) { Z(2); R(x, 38, 16, 3, { r: 1.5, f: 15 }); }
+      I(m.i, x, 15, 16, on ? 15 : 7);
+      Z(0);
+    });
+    TS(32, 288, [[TITLE, 15, 600], [' — ' + ARTIST, 8, 400]], { z: 16 });
+    T(546, 288, '1:47 / 4:12', { z: 12, f: 'gmono', c: 8, a: 'e' });
+    R(32, 303, 514, 2, { f: 4 });
+    R(32, 302, 514 * PROG, 4, { r: 2, f: 14 });
+    Z(2); C(32 + 514 * PROG, 304, 5, { f: 15 });
+  },
+  settings(st) {
+    const it = SET[st.sel], cur = st.set[st.sel];
+    Z(-2); HL(32, 46, 514, 3); HL(32, 266, 514, 3); T(546, 30, (st.sel + 1) + ' / 6', { z: 12, c: 7, a: 'e' });
+    Z(0);
+    T(32, 32, it.k, { z: 22, w: 600, c: 15 });
+    R(32 + st.sel * 514 / 6, 45, 514 / 6, 3, { r: 1.5, f: 13 });
+    it.v.forEach((v, j) => {
+      const x = 32 + j * 112, on = j === cur;
+      if (on) { Z(2); T(x, 298, v, { z: 20, w: 600, c: 15 }); R(x, 306, v.length * 11, 3, { r: 1.5, f: 15 }); Z(0); }
+      else T(x, 298, v, { z: 17, c: 7 });
+    });
+    T(546, 298, 'click to change', { z: 11, c: 5, a: 'e' });
+  },
+  glance() {
+    Z(0);
+    T(32, 50, '9:41', { z: 34, w: 600, c: 15 });
+    T(33, 68, 'Tue 8 Dec', { z: 12, c: 8 });
+    T(546, 50, '21°', { z: 34, w: 600, c: 13, a: 'e' });
+    T(546, 68, 'Clear', { z: 12, c: 8, a: 'e' });
+    T(32, 290, 'Standup', { z: 17, w: 600, c: 13 });
+    T(32, 308, '10:00 · in 19 min', { z: 12, c: 8 });
+    T(546, 290, TITLE, { z: 13, c: 10, a: 'e' });
+    T(546, 308, 'Glasses 82% · Ring 64%', { z: 12, c: 7, a: 'e' });
+  },
+};
+
+/* 06 LCARS-16 */
+function elbow(top, x1, lvl) {
+  const p = top
+    ? `M32,74V46A28,28 0 0 1 60,18H${x1}V28H78A14,14 0 0 0 64,42V74Z`
+    : `M32,250V278A28,28 0 0 0 60,306H${x1}V296H78A14,14 0 0 1 64,282V250Z`;
+  D.area += 32 * 56 + (x1 - 64) * 10;
+  op('e', (top ? 't' : 'b') + x1 + ',' + lvl, 42, `<path d="${p}" fill="${L(lvl)}"/>`);
+}
+function lcFrame(title, foot) {
+  Z(-2);
+  elbow(true, 240, 5); R(243, 18, 64, 10, { f: 8 }); R(310, 18, 22, 10, { f: 3 });
+  T(546, 31, title, { z: 15, w: 700, c: 13, a: 'e' });
+  [[77, 50, 7, '0941'], [130, 28, 3, '82'], [161, 58, 5, '0812'], [222, 25, 3, 'G2']].forEach(([y, h, f, t]) => {
+    R(32, y, 32, h, { f });
+    T(61, y + h - 5, t, { z: 9, f: 'gmono', w: 600, c: 0, a: 'e' });
+  });
+  elbow(false, 200, 4); R(203, 296, 96, 10, { f: 3 }); R(302, 296, 26, 10, { f: 6 });
+  T(546, 305, foot, { z: 11, f: 'gmono', c: 9, a: 'e' });
+  Z(0);
+}
+const LC_CAP = [4, 6, 3, 5];
+SC.lcars = {
+  launcher(st) {
+    const s = st.sel;
+    lcFrame('APPLICATIONS ' + pad2(s + 1) + '-12', 'SCROLL · CLICK · 2× BACK');
+    APPS.forEach((a, i) => {
+      const x = 92 + (i / 6 | 0) * 228, y = 46 + (i % 6) * 40;
+      if (i === s) {
+        Z(2); R(x, y, 218, 32, { r: 16, f: 15 });
+        T(x + 16, y + 22, pad2(i + 1), { z: 12, f: 'gmono', w: 600, c: 0 });
+        T(x + 204, y + 22, up(a.n), { z: 15, w: 700, c: 0, a: 'e' });
+        Z(0);
+      } else {
+        R(x, y, 16, 32, { r: 8, f: LC_CAP[i % 4] });
+        T(x + 28, y + 22, up(a.n), { z: 14, w: 500, c: 11 });
+        T(x + 214, y + 22, pad2(i + 1), { z: 10, f: 'gmono', c: 5, a: 'e' });
+      }
+    });
+  },
+  music(st) {
+    lcFrame('AUDIO · ' + (st.playing ? 'PLAYBACK' : 'HOLD'), 'QUEUE 03-11 · A2DP');
+    T(91, 86, up(TITLE), { z: 27, w: 700, c: 15 });
+    T(92, 110, up(ARTIST), { z: 14, w: 500, c: 10, ls: 1 });
+    for (let i = 0; i < 21; i++) R(92 + i * 21.4, 128, 18, 12, { r: 2, f: i < Math.round(PROG * 21) ? 13 : 3 });
+    T(92, 160, '01:47', { z: 13, f: 'gmono', w: 600, c: 13 });
+    T(538, 160, '04:12', { z: 13, f: 'gmono', c: 7, a: 'e' });
+    MC(st).forEach((m, i) => {
+      const x = 92 + i * 113.5, y = 184;
+      if (i === st.sel) {
+        Z(2); R(x, y, 106, 36, { r: 18, f: 15 }); I(m.i, x + 12, y + 10, 16, 0);
+        T(x + 92, y + 24, up(m.l), { z: 14, w: 700, c: 0, a: 'e' });
+        Z(0);
+      } else {
+        R(x, y, 32, 36, { r: 16, f: LC_CAP[i] }); I(m.i, x + 8, y + 10, 16, 0);
+        T(x + 40, y + 24, up(m.l), { z: 13, w: 500, c: 11 });
+      }
+    });
+    T(92, 256, 'LEVEL ' + st.vol, { z: 11, f: 'gmono', c: 8 });
+    for (let i = 0; i < 10; i++) R(92 + i * 16, 264, 12, 12, { r: 2, f: i < st.vol / 10 ? 9 : 3 });
+  },
+  settings(st) {
+    lcFrame('SYSTEM CONFIG ' + pad2(st.sel + 1) + '-06', 'SCROLL · CLICK STEPS');
+    SET.forEach((it, i) => {
+      const y = 44 + i * 40, on = i === st.sel, cur = st.set[i];
+      R(92, y, 16, 32, { r: 8, f: on ? 15 : LC_CAP[i % 4] });
+      T(120, y + 22, up(it.k), { z: 15, w: on ? 700 : 500, c: on ? 15 : 11 });
+      it.v.forEach((v, j) => R(318 + j * 16, y + 12, 12, 8, { r: 2, f: j === cur ? (on ? 15 : 10) : 3 }));
+      if (on) { Z(2); R(398, y, 140, 32, { r: 16, f: 15 }); T(524, y + 22, up(it.v[cur]), { z: 14, w: 700, c: 0, a: 'e' }); Z(0); }
+      else { R(398, y, 140, 32, { r: 16, s: 5 }); T(524, y + 22, up(it.v[cur]), { z: 13, w: 500, c: 10, a: 'e' }); }
+    });
+  },
+  glance() {
+    lcFrame('GLANCE · STANDBY', 'TAP SHOWS · 2× WAKES');
+    T(88, 126, '09:41', { z: 84, w: 700, c: 15 });
+    T(92, 152, 'TUESDAY 08 DECEMBER', { z: 13, w: 500, c: 10, ls: 1.5 });
+    [['WEATHER', '21° CLEAR'], ['NEXT 10:00', 'STANDUP T-19'], ['POWER', 'G 82 · R 64']].forEach((r, i) => {
+      const y = 50 + i * 46;
+      R(370, y, 16, 36, { r: 8, f: LC_CAP[i] });
+      T(396, y + 13, r[0], { z: 9, f: 'gmono', c: 7 });
+      T(396, y + 31, r[1], { z: 15, w: 700, c: 13 });
+    });
+    R(92, 202, 16, 36, { r: 8, f: 6 });
+    T(120, 215, 'AUDIO', { z: 9, f: 'gmono', c: 7 });
+    T(120, 233, up(TITLE), { z: 15, w: 700, c: 13 });
+    for (let i = 0; i < 21; i++) R(92 + i * 21.4, 254, 18, 8, { r: 2, f: i < Math.round(PROG * 21) ? 11 : 3 });
+  },
+};
+
+/* 07 Broadsheet */
+const KICK = { z: 9, f: 'robo', c: 8, ls: 1.5 };
+function bsMast() {
+  Z(-2);
+  T(289, 42, 'The Faceclaw Times', { z: 24, w: 700, c: 15, a: 'm' });
+  T(32, 28, 'VOL. 2 · NO. 342', { z: 9, f: 'robo', c: 6, ls: 1 });
+  T(32, 42, 'TUE 8 DEC 2026', { z: 9, f: 'robo', c: 9, ls: 1 });
+  T(546, 28, '9:41', { z: 9, f: 'robo', c: 9, ls: 1, a: 'e' });
+  T(546, 42, '21° CLEAR · 82%', { z: 9, f: 'robo', c: 6, ls: 1, a: 'e' });
+  HL(32, 53, 514, 12, 2); HL(32, 57, 514, 6);
+  VL(384, 68, 240, 5);
+  Z(0);
+}
+function bsIndex(head, rows, sel, pitch, size) {
+  T(398, 80, head, KICK); HL(398, 87, 148, 5);
+  rows.forEach((r, i) => {
+    const y = 90 + pitch * (i + 1) - 4;
+    if (i === sel) {
+      Z(2); R(398, y - size, 148, size + 4, { f: 15 });
+      T(403, y, r[0], { z: size, f: 'robo', w: 700, c: 0 });
+      if (r[1]) T(541, y, r[1], { z: size - 1, f: 'robo', w: 700, c: 0, a: 'e' });
+      Z(0);
+    } else {
+      T(403, y, r[0], { z: size, f: 'robo', c: 10 });
+      if (r[1]) T(541, y, r[1], { z: size - 1, f: 'robo', c: 6, a: 'e' });
+    }
+  });
+}
+SC.broadsheet = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s];
+    bsMast();
+    T(32, 80, 'SECTION A' + (s + 1) + ' · ' + up(a.m), KICK);
+    Z(2); T(30, 124, a.n, { z: a.n.length > 9 ? 34 : 44, w: 700, c: 15 }); Z(0);
+    T(32, 148, a.d[0], { z: 13.5, f: 'robo', c: 11 });
+    T(32, 166, a.d[1], { z: 13.5, f: 'robo', c: 11 });
+    HL(32, 184, 340, 5);
+    T(32, 202, 'ALSO INSIDE', KICK);
+    VL(202, 212, 54, 4);
+    [1, 2].forEach(j => {
+      const i = wrap(s + j, 12), b = APPS[i], x = 32 + (j - 1) * 182;
+      T(x, 228, b.n, { z: 17, w: 700, c: 12 });
+      T(x, 246, b.m, { z: 11, f: 'robo', c: 8 });
+      T(x, 262, 'Page A' + (i + 1), { z: 9, f: 'robo', c: 6 });
+    });
+    HL(32, 282, 340, 4);
+    T(32, 300, 'Scroll turns the page. Click opens the story.', { z: 10, f: 'robo', w: 300, c: 7 });
+    bsIndex('INDEX', APPS.map((b, i) => [b.n, 'A' + (i + 1)]), s, 17.5, 12);
+  },
+  music(st) {
+    bsMast();
+    T(32, 80, 'ARTS · ' + (st.playing ? 'NOW PLAYING' : 'PAUSED'), KICK);
+    Z(2);
+    T(30, 118, 'Machines of', { z: 36, w: 700, c: 15 });
+    T(30, 156, 'Loving Grace', { z: 36, w: 700, c: 15 });
+    Z(0);
+    T(32, 178, 'BY ' + up(ARTIST), { z: 10, f: 'robo', w: 700, c: 10, ls: 1.5 });
+    HL(32, 192, 340, 5);
+    T(30, 236, '1:47', { z: 38, w: 300, c: 14 });
+    T(122, 222, 'elapsed of 4:12', { z: 12, f: 'robo', c: 9 });
+    T(122, 238, 'two twenty-five remain', { z: 12, f: 'robo', w: 300, c: 7 });
+    HL(32, 258, 340, 5); R(32, 256, 340 * PROG, 5, { f: 14 });
+    T(32, 300, 'Scroll moves down the transport column.', { z: 10, f: 'robo', w: 300, c: 7 });
+    bsIndex('TRANSPORT', MC(st).map(m => [m.l, '']), st.sel, 27, 15);
+    T(398, 234, 'VOLUME', KICK); HL(398, 241, 148, 5);
+    T(396, 280, String(st.vol), { z: 34, w: 700, c: 13 });
+    T(450, 280, 'percent', { z: 11, f: 'robo', c: 7 });
+  },
+  settings(st) {
+    bsMast();
+    T(32, 80, 'SETTINGS · SIX ITEMS · READ DOWN, THEN ACROSS', KICK);
+    SET.forEach((it, i) => {
+      const col = i / 3 | 0, x = col ? 398 : 32, w = col ? 148 : 340, y = 92 + (i % 3) * 72, on = i === st.sel;
+      if (on) { Z(2); R(x, y, w, 4, { f: 15 }); } else HL(x, y + 1, w, 5);
+      T(x, y + 20, up(it.k), { z: 9, f: 'robo', c: on ? 13 : 7, ls: 2 });
+      T(x - 1, y + 50, it.v[st.set[i]], { z: col ? 22 : 28, w: 700, c: on ? 15 : 10 });
+      if (!col) T(x + w, y + 20, it.v.join(' / '), { z: 9, f: 'robo', c: 6, a: 'e' });
+      Z(0);
+    });
+  },
+  glance() {
+    Z(-2);
+    T(289, 50, '9:41', { z: 44, w: 700, c: 15, a: 'm' });
+    T(32, 30, 'TUESDAY', { z: 9, f: 'robo', c: 8, ls: 2 });
+    T(32, 46, '8 December 2026', { z: 12, f: 'robo', c: 10 });
+    T(546, 30, 'THE FACECLAW TIMES', { z: 9, f: 'robo', c: 8, ls: 2, a: 'e' });
+    T(546, 46, 'Morning edition', { z: 12, f: 'robo', c: 10, a: 'e' });
+    HL(32, 63, 514, 12, 2); HL(32, 67, 514, 6);
+    VL(384, 78, 226, 5);
+    Z(0);
+    T(32, 90, 'CALENDAR · 10:00', KICK);
+    Z(2);
+    T(30, 126, 'Standup in', { z: 32, w: 700, c: 15 });
+    T(30, 160, '19 minutes', { z: 32, w: 700, c: 15 });
+    Z(0);
+    T(32, 184, 'Lunch follows at 12:30; the afternoon is clear.', { z: 13, f: 'robo', c: 10 });
+    HL(32, 202, 340, 5);
+    T(32, 222, 'NOW PLAYING', KICK);
+    T(32, 246, TITLE, { z: 18, w: 700, c: 12 });
+    T(32, 264, ARTIST + ' · 1:47 of 4:12', { z: 11, f: 'robo', c: 8 });
+    HL(32, 280, 340 * PROG, 12, 2); HL(32 + 340 * PROG, 280, 340 * (1 - PROG), 4);
+    T(398, 90, 'WEATHER', KICK);
+    T(396, 130, '21°', { z: 40, w: 300, c: 14 });
+    T(476, 114, 'Clear', { z: 14, f: 'robo', w: 700, c: 11 });
+    T(476, 130, 'High 23', { z: 11, f: 'robo', c: 7 });
+    HL(398, 148, 148, 5);
+    T(398, 166, 'POWER', KICK);
+    T(398, 188, 'Glasses', { z: 13, f: 'robo', c: 10 }); T(546, 188, '82%', { z: 13, f: 'robo', w: 700, c: 13, a: 'e' });
+    T(398, 208, 'Ring', { z: 13, f: 'robo', c: 10 }); T(546, 208, '64%', { z: 13, f: 'robo', w: 700, c: 13, a: 'e' });
+    HL(398, 224, 148, 5);
+    T(398, 242, 'STEPS', KICK);
+    T(397, 272, '6,204', { z: 24, w: 700, c: 12 });
+  },
+};
+
+/* 08 Werkblock */
+function werkBar() { Z(-2); T(32, 36, 'FACECLAW', { z: 11, w: 700, c: 9, ls: 3 }); T(546, 36, '9:41', { z: 11, w: 700, c: 9, a: 'e', ls: 1 }); Z(0); }
+SC.werk = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s], len = a.n.length;
+    werkBar();
+    Z(-2); T(18, 236, pad2(s + 1), { z: 196, w: 700, c: 4 });
+    Z(0);
+    R(32, 254, 240, 10, { f: 15 });
+    for (let i = 0; i < 12; i++) {
+      const y = 62 + i * 19;
+      if (i === s) { Z(2); R(530, y - 3, 16, 16, { f: 15 }); Z(0); }
+      else R(533, y, 10, 10, { s: 6, sw: 2 });
+    }
+    Z(2); T(298, 116, up(a.n), { z: len <= 5 ? 44 : len <= 8 ? 32 : 22, w: 700, c: 15 }); Z(0);
+    T(300, 142, up(a.m), { z: 12, c: 10, ls: 2 });
+    R(300, 156, 56, 5, { f: 9 });
+    C(336, 226, 36, { s: 9, sw: 6 });
+    I(a.i, 322, 212, 28, 15, 2);
+    T(390, 222, 'CLICK', { z: 10, w: 700, c: 8, ls: 2 });
+    T(390, 238, 'TO OPEN', { z: 10, w: 700, c: 8, ls: 2 });
+  },
+  music(st) {
+    werkBar();
+    C(132, 176, 96, { s: 6, sw: 10 }); C(132, 176, 60, { s: 4, sw: 2 });
+    C(132, 176, 28, { f: 13 }); C(132, 176, 5, { f: 0 });
+    Z(2);
+    T(254, 96, 'MACHINES OF', { z: 30, w: 700, c: 15 });
+    T(254, 130, 'LOVING GRACE', { z: 30, w: 700, c: 15 });
+    Z(0);
+    T(256, 152, up(ARTIST), { z: 12, c: 10, ls: 1.5 });
+    MC(st).forEach((m, i) => {
+      const x = 256 + i * 62, on = i === st.sel;
+      if (on) { Z(2); R(x, 172, 52, 52, { f: 15 }); I(m.i, x + 15, 187, 22, 0, 2.2); Z(0); }
+      else { R(x, 172, 52, 52, { s: 8, sw: 3 }); I(m.i, x + 15, 187, 22, 12, 2.2); }
+    });
+    T(512, 204, String(st.vol), { z: 18, w: 700, c: 10 });
+    R(256, 244, 290, 12, { f: 3 }); R(256, 244, 290 * PROG, 12, { f: 15 });
+    T(256, 278, '1:47', { z: 14, w: 700, c: 13 }); T(546, 278, '4:12', { z: 14, c: 7, a: 'e' });
+  },
+  settings(st) {
+    SET.forEach((it, i) => {
+      const x = 32 + (i % 3) * 174, y = 22 + (i / 3 | 0) * 142, on = i === st.sel, cur = st.set[i], val = up(it.v[cur]);
+      Z(on ? 2 : 0);
+      if (on) { R(x, y, 166, 134, { s: 15, sw: 6 }); R(x + 122, y + 6, 38, 38, { f: 15 }); T(x + 141, y + 32, pad2(i + 1), { z: 16, w: 700, c: 0, a: 'm' }); }
+      else { R(x, y, 166, 134, { s: 5, sw: 2 }); T(x + 152, y + 28, pad2(i + 1), { z: 13, w: 700, c: 6, a: 'e' }); }
+      T(x + 16, y + 30, up(it.k), { z: 11, w: 700, c: on ? 15 : 9, ls: 2 });
+      T(x + 14, y + 92, val, { z: val.length > 5 ? 21 : 34, w: 700, c: on ? 15 : 11 });
+      it.v.forEach((v, j) => R(x + 16 + j * 16, y + 106, 10, 10, j === cur ? { f: on ? 15 : 11 } : { s: on ? 9 : 5, sw: 2 }));
+      Z(0);
+    });
+  },
+  glance() {
+    Z(-2);
+    VL(338, 20, 284, 8, 4); HL(32, 198, 304, 8, 4); HL(340, 114, 206, 8, 4); HL(340, 218, 206, 8, 4);
+    Z(0);
+    T(26, 152, '9:41', { z: 112, w: 700, c: 15 });
+    R(40, 218, 68, 68, { f: 10 }); T(74, 264, '08', { z: 32, w: 700, c: 0, a: 'm' });
+    T(124, 248, 'TUESDAY', { z: 22, w: 700, c: 13 });
+    T(124, 272, 'DECEMBER 2026', { z: 13, c: 9, ls: 2 });
+    T(354, 88, '21°', { z: 52, w: 700, c: 15 });
+    C(486, 54, 11, { f: 12 });
+    T(462, 88, 'CLEAR', { z: 13, w: 700, c: 10, ls: 2 });
+    T(354, 156, '10:00', { z: 28, w: 700, c: 15 });
+    T(354, 180, 'STANDUP', { z: 14, w: 700, c: 11, ls: 2 });
+    T(354, 200, 'IN 19 MIN', { z: 10, c: 8, ls: 2 });
+    T(354, 246, 'MACHINES OF', { z: 13, w: 700, c: 12, ls: 1 });
+    T(354, 264, 'LOVING GRACE', { z: 13, w: 700, c: 12, ls: 1 });
+    R(354, 276, 180, 6, { f: 3 }); R(354, 276, 180 * PROG, 6, { f: 13 });
+    T(354, 300, 'G 82 · R 64', { z: 10, c: 7, ls: 2 });
+  },
+};
+
+/* 09 Crown Wheel: rim of radius 196 centred on the left edge, 0 deg = 3 o'clock. */
+const WR = 196;
+const wp = (r, deg) => { const a = deg * Math.PI / 180; return [r * Math.cos(a), 162 + r * Math.sin(a)]; };
+function wheelRim(level) {
+  for (let k = -13; k <= 13; k++) { const p = wp(WR, k * 3.5), major = k % 5 === 0; C(p[0], p[1], major ? 2.5 : 1.1, { f: level ? level(k * 3.5, major) : major ? 9 : 5 }); }
+}
+const wheelNotch = () => R(184, 160, 24, 4, { r: 2, f: 15 });
+SC.wheel = {
+  launcher(st) {
+    const s = st.sel;
+    Z(-2); wheelRim();
+    T(18, 188, pad2(s + 1), { z: 76, w: 600, c: 3 });
+    T(546, 32, '9:41', { z: 13, w: 500, c: 8, a: 'e' });
+    T(546, 304, pad2(s + 1) + ' / 12', { z: 12, f: 'gmono', c: 7, a: 'e' });
+    Z(0);
+    for (let k = -2; k <= 2; k++) {
+      const a = APPS[wrap(s + k, 12)], d = k * 17.5, ip = wp(160, d), tp = wp(222, d), far = Math.abs(k) === 2;
+      if (k === 0) {
+        Z(2); wheelNotch();
+        C(ip[0], ip[1], 19, { s: 15, sw: 2 }); I(a.i, ip[0] - 10, ip[1] - 10, 20, 15, 2);
+        T(tp[0] + 4, tp[1] + 6, a.n, { z: 32, w: 600, c: 15 });
+        T(tp[0] + 6, tp[1] + 28, a.m, { z: 13, c: 9 });
+        Z(0);
+      } else {
+        I(a.i, ip[0] - 8, ip[1] - 8, 16, far ? 5 : 9);
+        T(tp[0], tp[1] + 5, a.n, { z: far ? 14 : 18, c: far ? 5 : 9 });
+      }
+    }
+  },
+  music(st) {
+    Z(-2);
+    wheelRim(d => (d + 45.5) / 91 <= PROG ? 13 : 4);
+    T(546, 32, '9:41', { z: 13, w: 500, c: 8, a: 'e' });
+    Z(0);
+    const mc = MC(st);
+    mc.forEach((m, j) => {
+      const p = wp(156, (j - st.sel) * 17.5);
+      if (j === st.sel) { Z(2); C(p[0], p[1], 19, { f: 15 }); I(m.i, p[0] - 9, p[1] - 9, 18, 0); Z(0); }
+      else { C(p[0], p[1], 15, { s: 6 }); I(m.i, p[0] - 8, p[1] - 8, 16, 10); }
+    });
+    Z(2);
+    wheelNotch();
+    T(218, 167, up(mc[st.sel].l), { z: 12, f: 'gmono', w: 600, c: 13, ls: 1.5 });
+    const ph = wp(WR, -45.5 + 91 * PROG); C(ph[0], ph[1], 5, { f: 0, s: 15, sw: 2 });
+    Z(0);
+    T(318, 126, 'Machines of', { z: 28, w: 600, c: 15 });
+    T(318, 160, 'Loving Grace', { z: 28, w: 600, c: 15 });
+    T(319, 184, ARTIST, { z: 14, c: 9 });
+    T(319, 212, '1:47 / 4:12' + (st.playing ? '' : ' · paused'), { z: 12, f: 'gmono', c: 7 });
+  },
+  settings(st) {
+    const s = st.sel;
+    Z(-2); wheelRim();
+    T(18, 188, pad2(s + 1), { z: 76, w: 600, c: 3 });
+    T(546, 32, '9:41', { z: 13, w: 500, c: 8, a: 'e' });
+    Z(0);
+    for (let k = -2; k <= 2; k++) {
+      const i = wrap(s + k, 6), d = k * 17.5, np = wp(166, d), tp = wp(222, d), far = Math.abs(k) === 2;
+      if (k === 0) {
+        Z(2); wheelNotch();
+        T(np[0], np[1] + 5, pad2(i + 1), { z: 15, f: 'gmono', w: 600, c: 15, a: 'm' });
+        T(tp[0] + 4, tp[1] + 9, SET[i].k, { z: 28, w: 600, c: 15 });
+        Z(0);
+      } else {
+        T(np[0], np[1] + 4, pad2(i + 1), { z: 11, f: 'gmono', c: far ? 4 : 6, a: 'm' });
+        T(tp[0], tp[1] + 5, SET[i].k, { z: far ? 14 : 18, c: far ? 5 : 9 });
+      }
+    }
+    T(420, 112, 'VALUE', { z: 9, f: 'gmono', c: 6, ls: 2 });
+    SET[s].v.forEach((v, j) => {
+      const y = 144 + j * 30;
+      if (j === st.set[s]) { Z(2); C(425, y - 7, 5, { f: 15 }); T(440, y, v, { z: 20, w: 600, c: 15 }); Z(0); }
+      else { C(425, y - 6, 4, { s: 6 }); T(440, y, v, { z: 16, c: 8 }); }
+    });
+  },
+  glance() {
+    const now = 9 + 41 / 60, deg = t => (t - now) * 24;
+    Z(-2);
+    for (let t = 8; t <= 11.5; t += 0.25) {
+      const d = deg(t); if (Math.abs(d) > 47) continue;
+      const p = wp(WR, d), major = t % 1 === 0; C(p[0], p[1], major ? 2.5 : 1.1, { f: major ? 10 : 5 });
+      if (major) { const hp = wp(170, d); T(hp[0], hp[1] + 4, String(t), { z: 13, f: 'gmono', c: 7, a: 'm' }); }
+    }
+    Z(0);
+    const e = wp(WR, deg(10)), et = wp(214, deg(10));
+    C(e[0], e[1], 4.5, { f: 13 });
+    T(et[0], et[1] + 6, 'Standup', { z: 16, w: 600, c: 13 });
+    Z(2); wheelNotch(); Z(0);
+    T(328, 152, '9:41', { z: 72, w: 600, c: 15 });
+    T(333, 180, 'Tuesday 8 December', { z: 14, c: 9 });
+    T(333, 214, '21° Clear', { z: 16, w: 500, c: 12 });
+    T(333, 238, TITLE, { z: 13, c: 8 });
+    T(333, 258, 'Glasses 82% · Ring 64%', { z: 12, c: 6 });
+  },
+};
+
+/* 10 Whisper Ink */
+SC.whisper = {
+  launcher(st) {
+    const s = st.sel, a = APPS[s];
+    Z(0);
+    I('mic', 40, 166, 14, 7);
+    T(60, 177, 'listening', { z: 11, c: 6 });
+    T(40, 204, 'say “open ' + lo(a.n) + '”, or scroll.', { z: 14, w: 300, c: 6 });
+    Z(2);
+    TS(38, 250, [['Open ', 8, 300], [a.n, 15, 400], ['.', 8, 300]], { z: 38 });
+    Z(0);
+    T(40, 274, lo(a.m), { z: 14, c: 9 });
+    T(40, 300, 'then ' + [1, 2, 3].map(j => lo(APPS[wrap(s + j, 12)].n)).join(', ') + '…', { z: 13, w: 300, c: 5 });
+  },
+  music(st) {
+    Z(0);
+    I('music', 40, 190, 14, 7);
+    T(60, 201, st.playing ? 'playing' : 'paused', { z: 12, c: 7 });
+    Z(2); T(39, 236, TITLE, { z: 27, c: 15 }); Z(0);
+    TS(40, 260, [[ARTIST, 10, 300], ['  ·  1:47 of 4:12', 6, 300]], { z: 15 });
+    HL(40, 276, 300, 4); R(40, 275, 300 * PROG, 3, { r: 1.5, f: 13 });
+    const words = ['back', st.playing ? 'pause' : 'play', 'skip', 'volume ' + st.vol], segs = [];
+    words.forEach((w, i) => { if (i) segs.push(['  ·  ', 4, 300]); segs.push([w, i === st.sel ? 15 : 7, i === st.sel ? 400 : 300, i === st.sel]); });
+    TS(40, 302, segs, { z: 14 });
+  },
+  settings(st) {
+    const v = i => [SET[i].v[st.set[i]], i === st.sel ? 15 : 12, 400, i === st.sel], p = s => [s, 8, 300];
+    Z(0);
+    TS(40, 190, [p('Brightness is '), v(0), p(', set in '), v(1), p('.')], { z: 20 });
+    TS(40, 222, [p('Depth sits at '), v(2), p(' on the '), v(3), p('.')], { z: 20 });
+    TS(40, 254, [p('Glance shows on tap: '), v(4), p('. On head tilt: '), v(5), p('.')], { z: 20 });
+    T(40, 288, 'scroll to move · click to change', { z: 12, w: 300, c: 5 });
+  },
+  glance() {
+    Z(0);
+    TS(38, 204, [['It’s ', 8, 300], ['9:41', 15, 400], [' on Tuesday.', 8, 300]], { z: 32 });
+    TS(40, 238, [['21°', 13, 400], [' and clear. ', 8, 300], ['Standup', 13, 400], [' in 19 minutes.', 8, 300]], { z: 19 });
+    T(40, 266, TITLE + ' is playing.', { z: 15, w: 300, c: 6 });
+    T(40, 288, 'Glasses at 82%, ring at 64%.', { z: 15, w: 300, c: 5 });
+  },
+};
+
+const CONCEPTS = [
+  { id: 'rams', name: 'Rams Tuner', font: 'inter', grade: 'Native',
+    inspo: 'Braun T3 tuning scale, ET66 keys, SK 4 grille · Inter Light, lowercase',
+    ring: { launcher: 'The needle steps one detent per tick along a 12-stop band.', music: 'Scroll walks four round keys; click presses the lit one.', settings: 'Scroll picks a row; click moves the slide switch one detent.', glance: 'Passive. Tap shows it, double-click wakes.' },
+    safe: ['Safe', 'Hairline rules, r ≤ 17 keys and one 2 px needle.'],
+    trade: 'Unfocused apps are identified only by a 16 px icon on the scale, so recognition leans on the large lowercase readout. The 33 minor ticks are static: they cost bytes once, not per tick.' },
+  { id: 'field', name: 'Field Deck', font: 'gmono', grade: 'Native',
+    inspo: 'Teenage Engineering OP-1 field, TX-6 faders, pocket-operator steps · Doto + Geist Mono',
+    ring: { launcher: 'Twelve pads are twelve steps; one tick moves the lit pad.', music: 'Four transport pads in a row; click fires.', settings: 'Scroll picks a fader channel; click steps its cap.', glance: 'Passive 2×2 modules in the slots the board uses today.' },
+    safe: ['Moderate', 'One filled pad at a time, but the frame and Doto numerals light 5 to 11%.'],
+    trade: 'The densest chrome of the ten: the frame, pad row and LEDs are in every scene, and its 9 px mono labels sit close to the legibility floor of the waveguide.' },
+  { id: 'chrono', name: 'Chronograph', font: 'mont', grade: 'Native',
+    inspo: 'Seiko and Casio chronograph dials, subdials, date windows · Montserrat Light',
+    ring: { launcher: 'The ring is the crown: the hand sweeps 30° per tick.', music: 'Four pushers under the title; the minute track is progress.', settings: 'Six subdials in reading order; click advances the hand.', glance: 'Passive analogue face with three complications.' },
+    safe: ['Safe', 'Hands and tracks are dot chains, so nothing needs a rotated bitmap.'],
+    trade: 'A dial is about a hundred tiny rects. It is sent once, but the hand re-sends its dots every tick, and twelve icons around a circle are slower to scan than a list.' },
+  { id: 'eki', name: 'Eki Line', font: 'mont', grade: 'Native',
+    inspo: 'Tokyo Metro line diagrams and in-car next-stop displays · Montserrat Bold',
+    ring: { launcher: 'A loop line: stations slide past a fixed platform marker.', music: 'Four control stops, left to right, under the track line.', settings: 'Six stops with the value at the platform edge; click changes it.', glance: 'Passive departure board, soonest first.' },
+    safe: ['Safe', 'A 4 px route line and ring markers; the right 40% of the lens stays dark.'],
+    trade: 'Every tick redraws all five station labels, several times the delta of a moving highlight. In return the focus never moves, so the eye does not have to chase it.' },
+  { id: 'halo', name: 'Halo Edge', font: 'geist', grade: 'Native',
+    inspo: 'Peripheral HUD: content only in the top 46 px and bottom 58 px · Geist',
+    ring: { launcher: 'Bottom-edge carousel, one app per tick, focus fixed at centre.', music: 'Scroll picks a top-edge control; click fires it.', settings: 'Scroll picks the setting on the top edge; click cycles the value below.', glance: 'Passive. Four corners only.' },
+    safe: ['Safest', 'Under 3% lit, and the central 200 px band is always level 0.'],
+    trade: 'The lowest information density: two neighbours each side, no overview, and the content sits at the top and bottom of the eyebox where a waveguide dims first.' },
+  { id: 'lcars', name: 'LCARS-16', font: 'sg', grade: 'Good',
+    inspo: 'Okuda’s LCARS elbows, recoded from colour to luminance steps · Space Grotesk Bold',
+    ring: { launcher: 'Two columns read top to bottom; the lit pill moves.', music: 'Four pills in a row; click fires.', settings: 'Row cap plus value pill; click steps the value.', glance: 'Passive standby frame.' },
+    safe: ['Watch glare', 'Highest fill of the ten: 16 to 18% of the lens is lit. The frame is held at levels 3 to 8.'],
+    trade: 'The elbow frame is identity, not information. It lights more of the lens than any other concept, needs CLEAR-cut inner corners, and should drop two levels outdoors.' },
+  { id: 'broadsheet', name: 'Broadsheet', font: 'mont', grade: 'Good',
+    inspo: 'Newspaper front page, Daylight and reMarkable reading surfaces · Montserrat + Roboto',
+    ring: { launcher: 'Scroll turns to the next story; the index bar follows.', music: 'The transport is the right-hand index column.', settings: 'Six items in two columns: read down, then across.', glance: 'Passive front page. The masthead is the clock.' },
+    safe: ['Moderate', 'Hairlines and type only, yet dense: 8 to 11% of the lens is lit.'],
+    trade: 'Type is the payload. At 12 B per glyph this has the heaviest scene and tick delta of the ten, and app/fonts ships no serif, so heads are set in Montserrat.' },
+  { id: 'werk', name: 'Werkblock', font: 'mont', grade: 'Good',
+    inspo: 'Bauhaus posters, De Stijl grids, block type · Montserrat Bold caps',
+    ring: { launcher: 'One poster per app; the index square steps down the right edge.', music: 'Four square blocks; click fires.', settings: 'A 3×2 block grid in reading order; click steps the value.', glance: 'Passive De Stijl grid.' },
+    safe: ['Watch glare', '11 to 14% lit. The 196 px numeral is held at level 4; bars are the only level-15 fills.'],
+    trade: 'One app per screen means up to six ticks to reach anything, with no preview of neighbours, and each giant digit is a large entry in the glyph cache.' },
+  { id: 'wheel', name: 'Crown Wheel', font: 'geist', grade: 'Native',
+    inspo: 'Click-wheel and watch-crown lists on a 196 px rim centred on the left edge · Geist',
+    ring: { launcher: 'One tick is 17.5° of wheel; items ride the rim past a fixed notch.', music: 'Controls rotate to the notch; the rim doubles as progress.', settings: 'Settings ride the rim; the values list sits at the right.', glance: 'Passive. The rim becomes a day arc, 24° per hour.' },
+    safe: ['Safe', 'The rim is 27 dots, not a clipped off-screen ring, and text stays horizontal.'],
+    trade: 'Curved placement moves every label in x and y on each tick, so the delta is a full list redraw, and the hub spends the left 150 px on little but the index.' },
+  { id: 'whisper', name: 'Whisper Ink', font: 'inter', grade: 'Good',
+    inspo: 'Voice-first ambient text: no frames, no grid, sentences you can edit · Inter Light',
+    ring: { launcher: 'Scroll swaps the noun in “Open ___.”; saying it does the same.', music: 'Scroll moves along the word row; click acts on the underlined word.', settings: 'Scroll hops between the values in the sentences; click rewrites one.', glance: 'Passive. Four sentences.' },
+    safe: ['Safest', 'Text only, lower left; the upper half of the lens is level 0.'],
+    trade: 'No overview and no icons. Finding an app depends on voice and on the “then …” line, and sentence settings stop scaling at about eight values.' },
+];
+const SCREENS = [['launcher', 'Launcher'], ['music', 'Music Player'], ['settings', 'Settings'], ['glance', 'Glanceboard']];
+const MODES = [['g2', 'G2 green'], ['world', 'Passthrough'], ['mirror', 'Raw 4bpp'], ['depth', 'Depth map']];
+const COUNT = { launcher: 12, music: 4, settings: 6, glance: 1 };
+
+function scene(ci, scr, mode, st) {
+  const c = CONCEPTS[ci];
+  begin(mode, c.font);
+  SC[c.id][scr](st);
+  return D;
+}
+function svgOf(d, attrs) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" ${attrs || ''}>${d.out.join('')}</svg>`;
+}
+const sumBytes = ops => ops.reduce((a, o) => a + o.b, 0);
+/* Ops that differ between two adjacent ring positions: redraws plus one clipped CLEAR per removed mark. */
+function tickDelta(a, b) {
+  const A = new Set(a.ops.map(o => o.k)), B = new Set(b.ops.map(o => o.k));
+  const added = b.ops.filter(o => !A.has(o.k)), removed = a.ops.filter(o => !B.has(o.k));
+  return { n: added.length + removed.length, b: sumBytes(added) + 13 * removed.length };
+}
+
+/* ---------- Page ---------------------------------------------------------- */
+function init() {
+  const $ = id => document.getElementById(id);
+  const S = { c: 0, scr: 'launcher', mode: 'g2', sel: { launcher: 0, music: 1, settings: 0, glance: 0 }, playing: true, vol: 60, set: [0, 0, 2, 0, 0, 0], toast: 'Focus the lens for ↑ ↓ Enter Esc.' };
+  const m = /^#(\d{1,2})(?:-(\w+))?(?:-(\w+))?/.exec(location.hash || '');
+  if (m) {
+    const i = +m[1] - 1;
+    if (i >= 0 && i < CONCEPTS.length) S.c = i;
+    if (m[2] && COUNT[m[2]]) S.scr = m[2];
+    if (m[3] && MODES.some(x => x[0] === m[3])) S.mode = m[3];
+  }
+  const stOf = (scr, step) => ({ sel: wrap(S.sel[scr] + (step || 0), COUNT[scr]), playing: S.playing, vol: S.vol, set: S.set });
+  const fmtB = b => b >= 1000 ? (b / 1000).toFixed(1) + ' kB' : Math.round(b) + ' B';
+  const fmtZ = z => z > 0 ? '+' + z : z < 0 ? '−' + (-z) : '0';
+
+  $('pills').innerHTML = CONCEPTS.map((c, i) => `<button class="pill" data-c="${i}" title="${esc(c.name)}"><b>${pad2(i + 1)}</b>${esc(c.name)}</button>`).join('');
+  $('screens').innerHTML = SCREENS.map(s => `<button data-scr="${s[0]}">${s[1]}</button>`).join('');
+  $('modes').innerHTML = MODES.map(s => `<button data-mode="${s[0]}"${s[0] === 'depth' ? ' title="Blue is behind the content plane, grey is on it, amber is in front"' : ''}>${s[1]}</button>`).join('');
+  $('grid').innerHTML = CONCEPTS.map((c, i) => `<button class="card" data-c="${i}"><div class="lens"></div><span><b>${pad2(i + 1)}</b>${esc(c.name)}</span></button>`).join('');
+  const thumbs = Array.from(document.querySelectorAll('#grid .lens'));
+  const mark = (sel, attr, val) => document.querySelectorAll(sel).forEach(b => b.classList.toggle('on', b.getAttribute(attr) === String(val)));
+
+  const litCache = {};
+  let litKey = '';
+  function showLit(r, est) {
+    const v = $('litV'), s = $('litS');
+    if (!v) return;
+    if (r) { v.textContent = r.lit.toFixed(1) + '%'; s.textContent = 'Measured from the raster. Mean drive ' + r.avg.toFixed(1) + '% of full white.'; }
+    else { v.textContent = '≈ ' + est.toFixed(1) + '%'; s.textContent = 'Estimated from the display list.'; }
+  }
+  function measure(key, est) {
+    litKey = key;
+    if (litCache[key]) return showLit(litCache[key], est);
+    showLit(null, est);
+    try {
+      const svg = svgOf(scene(S.c, S.scr, 'mirror', stOf(S.scr)), `width="${W}" height="${H}"`);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+          const g = cv.getContext('2d');
+          g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0, W, H);
+          const px = g.getImageData(0, 0, W, H).data;
+          let lit = 0, sum = 0;
+          for (let i = 0; i < px.length; i += 4) { if (px[i] > 8) lit++; sum += px[i]; }
+          litCache[key] = { lit: lit / (W * H) * 100, avg: sum / (W * H * 255) * 100 };
+          if (litKey === key) showLit(litCache[key], est);
+        } catch (e) { /* keep the estimate */ }
+      };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    } catch (e) { /* keep the estimate */ }
+  }
+
+  function draw() {
+    const c = CONCEPTS[S.c], st = stOf(S.scr);
+    mark('#pills .pill', 'data-c', S.c); mark('#grid .card', 'data-c', S.c);
+    mark('#screens button', 'data-scr', S.scr); mark('#modes button', 'data-mode', S.mode);
+    $('cNum').textContent = pad2(S.c + 1); $('cName').textContent = c.name; $('cInspo').textContent = c.inspo;
+    const lensClass = S.mode === 'world' || S.mode === 'mirror' ? ' ' + S.mode : '';
+
+    const d = scene(S.c, S.scr, S.mode, st);
+    const hero = $('hero');
+    hero.className = 'lens hero' + lensClass;
+    hero.innerHTML = svgOf(d, `role="img" aria-label="${esc(c.name)}: ${S.scr}"`);
+
+    const bytes = sumBytes(d.ops), zs = Array.from(d.zs).sort((a, b) => a - b);
+    const delta = COUNT[S.scr] > 1 ? tickDelta(d, scene(S.c, S.scr, S.mode, stOf(S.scr, 1))) : null;
+    const cells = [
+      ['Lit pixels', '<span id="litV"></span>', '<span id="litS"></span>'],
+      ['BLE payload', fmtB(bytes), d.ops.length + ' draw ops for the full scene. ' + (delta ? 'One ring tick: ' + delta.n + ' ops, about ' + fmtB(delta.b) + '.' : 'Static: no ring delta.')],
+      ['Stereo depth', zs.length + (zs.length === 1 ? ' plane' : ' planes'), 'z ' + zs.map(fmtZ).join(' · ') + (zs.length === 1 ? '. Text only, on the content plane.' : '. Chrome sits behind, focus in front.')],
+      ['Ring 1D fit', c.grade, c.ring[S.scr]],
+      ['Hardware safety', c.safe[0], c.safe[1] + ' No firmware change.'],
+    ];
+    $('tele').innerHTML = cells.map(x => `<div><dt>${x[0]}</dt><dd class="v">${x[1]}</dd><dd class="s">${x[2]}</dd></div>`).join('');
+    $('note').innerHTML = '<b>Tradeoff.</b> ' + esc(c.trade);
+    $('toast').textContent = S.toast;
+    $('gLabel').textContent = SCREENS.find(s => s[0] === S.scr)[1] + ' · 578×324 · 4-bit';
+
+    thumbs.forEach((el, i) => {
+      el.className = 'lens' + lensClass;
+      el.innerHTML = svgOf(scene(i, S.scr, S.mode, st), 'aria-hidden="true"');
+    });
+    measure([S.c, S.scr, st.sel, S.playing, S.vol, S.set.join('')].join('|'), Math.max(0, d.area) / (W * H) * 100);
+  }
+
+  function ring(act) {
+    const scr = S.scr, n = COUNT[scr];
+    if (act === 'up' || act === 'down') {
+      if (n < 2) S.toast = 'Scrolls mean nothing on the Glanceboard.';
+      else { S.sel[scr] = wrap(S.sel[scr] + (act === 'down' ? 1 : -1), n); S.toast = 'Scroll ' + act + '.'; }
+    } else if (act === 'click') {
+      if (scr === 'launcher') {
+        const a = APPS[S.sel.launcher], to = { Music: 'music', Settings: 'settings', Glanceboard: 'glance' }[a.n];
+        if (to) { S.scr = to; S.toast = 'Click: opened ' + a.n + '.'; } else S.toast = 'Click: ' + a.n + ' would open (not drawn here).';
+      } else if (scr === 'music') {
+        const i = S.sel.music;
+        if (i === 1) { S.playing = !S.playing; S.toast = S.playing ? 'Click: playing.' : 'Click: paused.'; }
+        else if (i === 3) { S.vol = S.vol >= 100 ? 20 : S.vol + 20; S.toast = 'Click: volume ' + S.vol + '.'; }
+        else S.toast = 'Click: ' + (i ? 'next' : 'previous') + ' track.';
+      } else if (scr === 'settings') {
+        const i = S.sel.settings; S.set[i] = (S.set[i] + 1) % SET[i].v.length;
+        S.toast = 'Click: ' + SET[i].k + ' is now ' + SET[i].v[S.set[i]] + '.';
+      } else S.toast = 'The Glanceboard is passive. Double-click wakes.';
+    } else if (act === 'back') {
+      if (scr === 'launcher') S.toast = 'Double-click: already at the Launcher.';
+      else { S.toast = 'Double-click: back to the Launcher.'; S.scr = 'launcher'; }
+    }
+    draw();
+  }
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.c != null) S.c = +b.dataset.c;
+    else if (b.dataset.scr) S.scr = b.dataset.scr;
+    else if (b.dataset.mode) S.mode = b.dataset.mode;
+    else if (b.dataset.ring) return ring(b.dataset.ring);
+    else return;
+    draw();
+  });
+  const KEYS = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'click', ' ': 'click', Escape: 'back', Backspace: 'back' };
+  $('hero').addEventListener('keydown', e => { const a = KEYS[e.key]; if (a) { e.preventDefault(); ring(a); } });
+  $('hero').addEventListener('click', () => $('hero').focus());
+  draw();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { for (const k in litCache) delete litCache[k]; draw(); });
+}
+if (typeof document !== 'undefined') init();
+</script>
+</body>
+</html>

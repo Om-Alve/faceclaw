@@ -1,0 +1,1466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Faceclaw — J.A.R.V.I.S. / Iron Man Glasses UI Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@600;800&family=Geist+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", sans-serif);
+    color: var(--foreground, #ececec);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .root {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+  }
+
+  /* Controls */
+  .controls-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .concept-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .pill-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--muted-foreground, #a0a0a0);
+    font-family: var(--font-sans, inherit);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: calc(var(--radius, 8px) * 0.75);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .pill-btn:hover {
+    color: var(--foreground, #fff);
+    border-color: var(--ring, rgba(255,255,255,0.3));
+  }
+
+  .pill-btn.active {
+    background: var(--primary, #e5e5e5);
+    color: var(--primary-foreground, #111);
+    border-color: var(--primary, #e5e5e5);
+    font-weight: 600;
+  }
+
+  .pill-btn .num {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    opacity: 0.72;
+  }
+
+  .toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    background: var(--secondary, rgba(255,255,255,0.06));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: calc(var(--radius, 8px) * 0.75);
+    padding: 2px;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #a0a0a0);
+    font-family: var(--font-sans, inherit);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: calc(var(--radius, 8px) * 0.55);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .seg-btn:hover { color: var(--foreground, #fff); }
+  .seg-btn.active {
+    background: var(--card, rgba(255,255,255,0.14));
+    color: var(--foreground, #fff);
+    font-weight: 600;
+  }
+
+  /* Hero Stage Card */
+  .stage-card {
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .stage-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-title-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .stage-title {
+    font-size: 15px;
+    font-weight: 650;
+    color: var(--foreground, #fff);
+    letter-spacing: -0.01em;
+  }
+
+  .stage-inspo {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #999);
+  }
+
+  .safety-badge {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border, rgba(255,255,255,0.16));
+    color: var(--success, #4ade80);
+    background: rgba(74, 222, 128, 0.08);
+    white-space: nowrap;
+  }
+
+  /* Optical Lens Frame */
+  .lens-shell {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 578 / 324;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #020503;
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: inset 0 0 28px rgba(0,0,0,0.88);
+    outline: none;
+  }
+  .lens-shell:focus-visible {
+    border-color: var(--ring, #38bdf8);
+  }
+  .lens-shell.mode-mirror { background: #000; }
+  .lens-shell.mode-world { background: #0b1118; }
+  .lens-shell.mode-depth { background: #040812; }
+
+  .world-bg {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+    background:
+      radial-gradient(circle at 76% 24%, rgba(255, 200, 130, 0.34) 0%, transparent 24%),
+      radial-gradient(circle at 24% 30%, rgba(120, 185, 255, 0.28) 0%, transparent 30%),
+      radial-gradient(ellipse at 50% 90%, rgba(75, 92, 114, 0.48) 0%, transparent 56%),
+      linear-gradient(180deg, #192636 0%, #243344 44%, #171f28 66%, #0f141a 100%);
+  }
+  .lens-shell.mode-world .world-bg { opacity: 1; }
+  .world-shapes {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.44;
+    filter: blur(2.4px);
+  }
+
+  .lens-svg-wrap {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+  }
+  .lens-shell.mode-world .lens-svg-wrap { mix-blend-mode: screen; }
+  .lens-shell svg.hud-svg { display: block; width: 100%; height: 100%; }
+  .lens-shell.mode-green svg.hud-svg,
+  .lens-shell.mode-world svg.hud-svg {
+    filter: drop-shadow(0 0 1.4px rgba(68, 255, 122, 0.4));
+  }
+
+  .lens-vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 66%, rgba(0,0,0,0.42) 100%);
+  }
+  .lens-shell.mode-mirror .lens-vignette { display: none; }
+
+  /* Interactive R1 Ring Control Strip */
+  .ring-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ring-btns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .ring-label {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #8e8e8e);
+    margin-right: 4px;
+  }
+
+  .ring-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--foreground, #eee);
+    font-family: var(--font-mono, monospace);
+    font-size: 10.5px;
+    padding: 4px 9px;
+    border-radius: calc(var(--radius, 8px) * 0.6);
+    cursor: pointer;
+    transition: background 100ms ease, border-color 100ms ease;
+  }
+  .ring-btn:hover {
+    border-color: var(--ring, rgba(255,255,255,0.35));
+  }
+  .ring-btn:active {
+    background: var(--primary, #fff);
+    color: var(--primary-foreground, #111);
+  }
+  .ring-btn.ai-btn {
+    border-color: var(--info, #38bdf8);
+    color: var(--info, #38bdf8);
+    background: var(--accent-surface, rgba(56,189,248,0.09));
+  }
+
+  .ring-hint {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    color: var(--muted-foreground, #888);
+  }
+
+  /* Hardware telemetry grid */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 540px) {
+    .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .metric-box {
+    background: var(--secondary, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: calc(var(--radius, 8px) * 0.75);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .metric-label {
+    font-family: var(--font-mono, monospace);
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground, #8c8c8c);
+  }
+  .metric-val {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground, #f0f0f0);
+  }
+  .metric-sub {
+    font-size: 10.5px;
+    color: var(--muted-foreground, #999);
+  }
+
+  .concept-notes {
+    font-size: 12px;
+    color: var(--muted-foreground, #b0b0b0);
+    line-height: 1.5;
+    border-top: 1px solid var(--border, rgba(255,255,255,0.1));
+    padding-top: 9px;
+  }
+  .concept-notes strong { color: var(--foreground, #fff); font-weight: 600; }
+  .concept-notes code {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: var(--code-background, rgba(255,255,255,0.08));
+  }
+
+  /* 5-Card Gallery */
+  .gallery-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .gallery-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    font-family: var(--font-mono, monospace);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground, #999);
+    padding: 0 2px;
+  }
+
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 600px) {
+    .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .gallery-card {
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 8px);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 120ms ease, transform 120ms ease;
+  }
+  .gallery-card:hover {
+    border-color: var(--ring, rgba(255,255,255,0.35));
+    transform: translateY(-1px);
+  }
+  .gallery-card.active {
+    border-color: var(--primary, #fff);
+    box-shadow: 0 0 0 1px var(--primary, #fff);
+  }
+
+  .thumb-lens {
+    width: 100%;
+    aspect-ratio: 578 / 324;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #020503;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .thumb-lens.mode-mirror { background: #000; }
+  .thumb-lens.mode-depth { background: #040812; }
+  .thumb-lens svg { display: block; width: 100%; height: 100%; }
+
+  .gallery-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--foreground, #fff);
+    line-height: 1.2;
+  }
+  .gallery-sub {
+    font-family: var(--font-mono, monospace);
+    font-size: 9.5px;
+    color: var(--muted-foreground, #999);
+  }
+</style>
+</head>
+<body>
+<div class="root">
+  <!-- Controls -->
+  <div class="controls-stack">
+    <div class="concept-strip" id="conceptStrip"></div>
+    <div class="toolbar-row">
+      <div class="seg-group" id="screenTabs">
+        <button class="seg-btn active" data-screen="launcher">Launcher</button>
+        <button class="seg-btn" data-screen="ai">J.A.R.V.I.S. AI</button>
+        <button class="seg-btn" data-screen="music">Music</button>
+        <button class="seg-btn" data-screen="settings">Settings</button>
+        <button class="seg-btn" data-screen="ambient">Ambient HUD</button>
+      </div>
+      <div class="seg-group" id="modeTabs">
+        <button class="seg-btn active" data-mode="green">G2 Green</button>
+        <button class="seg-btn" data-mode="world">Passthrough</button>
+        <button class="seg-btn" data-mode="mirror">4bpp Mirror</button>
+        <button class="seg-btn" data-mode="depth">z-Depth</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hero Stage -->
+  <div class="stage-card">
+    <div class="stage-header">
+      <div class="stage-title-wrap">
+        <span class="stage-title" id="stageTitle"></span>
+        <span class="stage-inspo" id="stageInspo"></span>
+      </div>
+      <span class="safety-badge" id="stageSafety"></span>
+    </div>
+
+    <div class="lens-shell mode-green" id="heroLens" tabindex="0">
+      <div class="world-bg">
+        <svg class="world-shapes" viewBox="0 0 578 324" preserveAspectRatio="xMidYMid slice">
+          <rect x="0" y="198" width="578" height="126" fill="#171f28"/>
+          <polygon points="0,212 175,148 400,148 578,212 578,324 0,324" fill="#1e2936"/>
+          <rect x="38" y="34" width="118" height="162" rx="4" fill="#273645"/>
+          <rect x="58" y="58" width="26" height="36" fill="#ffd9a0" opacity="0.5"/>
+          <rect x="100" y="58" width="26" height="36" fill="#8cc4ff" opacity="0.4"/>
+          <rect x="416" y="24" width="126" height="172" rx="4" fill="#22303e"/>
+          <rect x="440" y="52" width="32" height="44" fill="#ffcf96" opacity="0.45"/>
+          <rect x="486" y="52" width="32" height="44" fill="#9fd0ff" opacity="0.35"/>
+          <line x1="289" y1="166" x2="289" y2="324" stroke="#64748b" stroke-width="3" stroke-dasharray="16 14" opacity="0.3"/>
+        </svg>
+      </div>
+      <div class="lens-svg-wrap" id="heroSvgWrap"></div>
+      <div class="lens-vignette"></div>
+    </div>
+
+    <!-- Interactive Ring Simulator -->
+    <div class="ring-bar">
+      <div class="ring-btns">
+        <span class="ring-label">R1 Ring</span>
+        <button class="ring-btn" id="btnPrev">↑ Scroll</button>
+        <button class="ring-btn" id="btnNext">↓ Scroll</button>
+        <button class="ring-btn" id="btnClick">● Click</button>
+        <button class="ring-btn" id="btnBack">●● Back</button>
+        <button class="ring-btn ai-btn" id="btnAi">✦ "Hey Even"</button>
+      </div>
+      <span class="ring-hint" id="ringHint">Focus lens: ↑ ↓ Enter Esc</span>
+    </div>
+
+    <div class="metrics-grid" id="metricsGrid"></div>
+    <div class="concept-notes" id="conceptNotes"></div>
+  </div>
+
+  <!-- All 5 JARVIS Variants Gallery -->
+  <div class="gallery-section">
+    <div class="gallery-header">
+      <span>5 J.A.R.V.I.S. Directions — click any to inspect</span>
+      <span id="galleryScreenLabel">LAUNCHER · 578×324 · 4-BIT</span>
+    </div>
+    <div class="gallery-grid" id="galleryGrid"></div>
+  </div>
+</div>
+
+<script>
+// Strict 4-bit (16-level, 0..15) optical color mapper + stereo depth plane visualizer
+function makePalette(mode) {
+  return (level, plane = 0) => {
+    const n = Math.max(0, Math.min(15, Math.round(level)));
+    if (n === 0) return 'transparent';
+    const norm = Math.pow(n / 15, 0.72);
+    if (mode === 'depth') {
+      // Plane -2 (recessed chrome) = indigo/blue, 0 = emerald, +2 = amber/gold, +4 = bright cyan
+      const alpha = (0.28 + norm * 0.72).toFixed(3);
+      if (plane <= -2) return `rgba(99,140,255,${alpha})`;
+      if (plane >= 4) return `rgba(56,232,255,${alpha})`;
+      if (plane >= 2) return `rgba(255,196,68,${alpha})`;
+      return `rgba(74,232,140,${alpha})`;
+    }
+    if (mode === 'mirror') {
+      const v = Math.round((n / 15) * 255);
+      return `rgb(${v},${v},${v})`;
+    }
+    const r = Math.round(norm * 88);
+    const g = Math.round(42 + norm * 213);
+    const b = Math.round(norm * 124);
+    if (mode === 'world') {
+      const a = (0.18 + norm * 0.82).toFixed(3);
+      return `rgba(${r},${g},${b},${a})`;
+    }
+    return `rgb(${r},${g},${b})`;
+  };
+}
+
+// Geometry helpers for JARVIS segmented arcs & chamfered polygons
+function polar(cx, cy, r, deg) {
+  const rad = (deg - 90) * Math.PI / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+}
+
+function arcPath(cx, cy, r, a0, a1) {
+  const [x0, y0] = polar(cx, cy, r, a0);
+  const [x1, y1] = polar(cx, cy, r, a1);
+  const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+}
+
+// 45° chamfered JARVIS card path
+function chamferPath(x, y, w, h, c = 10) {
+  return `M${x+c} ${y} H${x+w-c} L${x+w} ${y+c} V${y+h-c} L${x+w-c} ${y+h} H${x+c} L${x} ${y+h-c} V${y+c} Z`;
+}
+
+// Crisp waveguide SVG icons (24x24 viewBox)
+const ICONS = {
+  music: '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  term: '<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 10 10.5 12.5 7 15"/><line x1="12.5" y1="15" x2="17" y2="15"/>',
+  map: '<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>',
+  eye: '<path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.5M12 19v2.5M4.2 6.5l2.2 1.3M17.6 16.2l2.2 1.3M4.2 17.5l2.2-1.3M17.6 7.8l2.2-1.3M2.5 12H5M19 12h2.5"/>',
+  drop: '<path d="M12 2.8C12 2.8 5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.8 12 2.8Z"/><circle cx="12" cy="14.5" r="2"/>',
+  mic: '<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17" x2="12" y2="21.5"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 14.5"/><line x1="9" y1="2.5" x2="15" y2="2.5"/>',
+  cloud: '<path d="M7.5 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.4 9.2 4 4 0 0 0 7.5 18.5Z"/>',
+  spark: '<path d="M12 3l2.2 6.2L20.5 11.5l-6.3 2.3L12 20l-2.2-6.2L3.5 11.5l6.3-2.3Z"/>',
+};
+
+function icon(name, x, y, size, color, sw = 1.7) {
+  const s = size / 24;
+  return `<g transform="translate(${x},${y}) scale(${s.toFixed(4)})" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.spark}</g>`;
+}
+
+// Reusable JARVIS concentric Arc Core (drawn from lightweight arcs + ticks, cached on G2 as ImageAtlas sprites)
+function arcCore(cx, cy, r, L, plane = 2, activeDeg = 0, pulsePhase = 1) {
+  let g = '';
+  // Outer broken calibration ring (cached static bitmap)
+  g += `<path d="${arcPath(cx, cy, r, 10, 82)}" fill="none" stroke="${L(5, plane)}" stroke-width="1.2"/>`;
+  g += `<path d="${arcPath(cx, cy, r, 98, 170)}" fill="none" stroke="${L(5, plane)}" stroke-width="1.2"/>`;
+  g += `<path d="${arcPath(cx, cy, r, 190, 262)}" fill="none" stroke="${L(5, plane)}" stroke-width="1.2"/>`;
+  g += `<path d="${arcPath(cx, cy, r, 278, 350)}" fill="none" stroke="${L(5, plane)}" stroke-width="1.2"/>`;
+  // Mid tick ring (24 micro ticks)
+  for (let i = 0; i < 24; i++) {
+    const deg = i * 15;
+    const major = i % 3 === 0;
+    const [x0, y0] = polar(cx, cy, r - (major ? 10 : 7), deg);
+    const [x1, y1] = polar(cx, cy, r - 3, deg);
+    const dist = Math.min(Math.abs(deg - activeDeg), 360 - Math.abs(deg - activeDeg));
+    const bright = dist <= 18 ? 15 : major ? 7 : 3;
+    g += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${L(bright, plane)}" stroke-width="${dist <= 18 ? 1.8 : 1}"/>`;
+  }
+  // Active bright sweeping wedge arc
+  g += `<path d="${arcPath(cx, cy, r + 4, activeDeg - 18, activeDeg + 18)}" fill="none" stroke="${L(15, plane + 2)}" stroke-width="2.4"/>`;
+  // Inner reactor ring
+  const ir = r * 0.56;
+  g += `<circle cx="${cx}" cy="${cy}" r="${ir.toFixed(1)}" fill="none" stroke="${L(pulsePhase ? 9 : 5, plane)}" stroke-width="1.2" stroke-dasharray="6 4"/>`;
+  g += `<circle cx="${cx}" cy="${cy}" r="${(ir * 0.55).toFixed(1)}" fill="none" stroke="${L(13, plane)}" stroke-width="1.5"/>`;
+  if (pulsePhase === 2) {
+    // Active listening radial voice bars
+    for (let i = 0; i < 12; i++) {
+      const d = i * 30;
+      const len = 4 + ((i * 7 + 3) % 9);
+      const [x0, y0] = polar(cx, cy, ir + 2, d);
+      const [x1, y1] = polar(cx, cy, ir + 2 + len, d);
+      g += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${L(15, plane + 2)}" stroke-width="1.8"/>`;
+    }
+  }
+  return g;
+}
+
+// Reusable curved peripheral helmet visor wings (z = -2 recessed!)
+function visorWings(L, compact = false) {
+  const xL = compact ? 14 : 22, xR = 578 - xL;
+  let s = '';
+  // Left curved peripheral telemetry bracket
+  s += `<path d="M${xL+14} 34 Q${xL-4} 162 ${xL+14} 290" fill="none" stroke="${L(3, -2)}" stroke-width="1.2"/>`;
+  s += `<path d="M${xL+8} 96 Q${xL} 162 ${xL+8} 228" fill="none" stroke="${L(6, -2)}" stroke-width="1.5"/>`;
+  // Right curved peripheral telemetry bracket
+  s += `<path d="M${xR-14} 34 Q${xR+4} 162 ${xR-14} 290" fill="none" stroke="${L(3, -2)}" stroke-width="1.2"/>`;
+  s += `<path d="M${xR-8} 96 Q${xR} 162 ${xR-8} 228" fill="none" stroke="${L(6, -2)}" stroke-width="1.5"/>`;
+  // Micro elevation ticks on left/right wings
+  for (let i = 0; i < 7; i++) {
+    const y = 72 + i * 30;
+    s += `<line x1="${xL+2}" y1="${y}" x2="${xL+9}" y2="${y}" stroke="${L(i===3?11:4, -2)}" stroke-width="1"/>`;
+    s += `<line x1="${xR-9}" y1="${y}" x2="${xR-2}" y2="${y}" stroke="${L(i===3?11:4, -2)}" stroke-width="1"/>`;
+  }
+  return s;
+}
+
+// Shared live apps & state
+const APPS = [
+  { id: 'ai', code: '01', name: 'J.A.R.V.I.S.', short: 'AI CORE', icon: 'spark', status: 'STANDBY · VOICE', detail: 'Say "Hey Even" or click to query assistant', screen: 'ai' },
+  { id: 'music', code: '02', name: 'AUDIO DECK', short: 'MUSIC', icon: 'music', status: 'PLAYING · 0:16', detail: 'Machines of Loving Grace — Fooming Shoggoths', screen: 'music' },
+  { id: 'term', code: '03', name: 'TERMINAL', short: 'TERM', icon: 'term', status: '2 SESSIONS', detail: 'claude-code · main branch · idle', screen: 'ambient' },
+  { id: 'nav', code: '04', name: 'NAVIGATE', short: 'NAV', icon: 'map', status: '048° NE · 14M', detail: 'Home via Market St · GPS locked', screen: 'ambient' },
+  { id: 'glance', code: '05', name: 'AMBIENT HUD', short: 'GLANCE', icon: 'eye', status: '4 SENSORS', detail: '21°C · Design Review 16:30 · BG 112 →', screen: 'ambient' },
+  { id: 'alerts', code: '06', name: 'COMMS', short: 'ALERTS', icon: 'bell', status: '3 UNREAD', detail: 'Slack (2), Mail (1) · filtered', screen: 'ambient' },
+  { id: 'bio', code: '07', name: 'BIOMETRICS', short: 'BIO', icon: 'drop', status: '112 mg/dL →', detail: 'Nightscout · +2 stable · 3m ago', screen: 'ambient' },
+  { id: 'settings', code: '08', name: 'SYSTEM CFG', short: 'CONFIG', icon: 'gear', status: 'MK-VII HUD', detail: 'Optics, stereo depth, ring bindings', screen: 'settings' },
+];
+
+const SETTINGS_ROWS = [
+  { key: 'HUD PROFILE', vals: ['MK-VII', 'E.D.I.T.H.', 'ARC CORE', 'MK-50'], idx: 0 },
+  { key: 'STEREO DEPTH', vals: ['+62 NEAR', '+32 MID', '0 FLAT'], idx: 0 },
+  { key: 'OPTICAL GAIN', vals: ['AUTO 42%', 'DAY 85%', 'NIGHT 18%'], idx: 0 },
+  { key: 'WAKEWORD', vals: ['HEY EVEN', 'TAP HOLD', 'OFF'], idx: 0 },
+  { key: 'RING MODE', vals: ['ORBITAL 1D', 'GRID 2D'], idx: 0 },
+  { key: 'VISOR WINGS', vals: ['ACTIVE', 'MINIMAL', 'OFF'], idx: 0 },
+];
+
+const AI_STATES = [
+  {
+    tag: 'LISTENING',
+    prompt: '“Hey Even — what’s next on my calendar and skip to the next track?”',
+    reply: 'Acoustic capture active · Whisper streaming…',
+    tool: 'MIC ACTIVE · 16 kHz',
+    phase: 2,
+  },
+  {
+    tag: 'EXECUTING TOOLS',
+    prompt: '“What’s next on my calendar and skip to the next track?”',
+    reply: 'Dispatching calendar.next() + media.next_track()…',
+    tool: '2 TOOLS · 140 ms',
+    phase: 1,
+  },
+  {
+    tag: 'RESPONSE READY',
+    prompt: '“What’s next on my calendar and skip to the next track?”',
+    reply: 'Design Review starts in 28 min at Studio (16:30). Skipped to “You Have Not Been A Good User”.',
+    tool: 'DONE · CLICK TO SPEAK',
+    phase: 1,
+  },
+];
+
+// =========================================================================
+// 5 J.A.R.V.I.S. CONCEPTS
+// =========================================================================
+const CONCEPTS = [
+  {
+    id: 'mk7',
+    num: '01',
+    name: 'Mark VII Tactical',
+    shortName: 'Mark VII',
+    inspo: 'Iron Man 3 / Avengers Helmet HUD · Concentric Orbital Dial',
+    vibe: 'Curved visor wings · rotating ring reticle',
+    safety: '0 Firmware Changes · Cached Arc Atlas',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~5.9%', sub: 'Thin 1.2px arcs, dark core' },
+      { label: 'BLE / Tick', val: '~680 B', sub: 'Static dial cached in ImageAtlas' },
+      { label: 'Stereo Depth', val: 'Wings -2 · Dial +2', sub: 'Helmet feel in 3D stereo' },
+      { label: 'Ring 1D Fit', val: 'Orbital Native', sub: 'Scroll rotates reticle 45°/tick' },
+    ],
+    notes: '<strong>How it stays hardware-safe:</strong> The curved visor wings and outer calibration ring live in a <strong>single cached <code>ImageAtlas</code> plane at <code>depth: -2</code></strong> (sent once on screen open). Scrolling the R1 Ring only updates the bright 45° wedge + right callout card (<code>depth: +2</code>)—giving full Iron Man helmet optics with under 6% lit pixels.',
+    render(screen, mode, st) {
+      const L = makePalette(mode);
+      let s = visorWings(L);
+      // Top helmet compass / power telemetry strip (z -2)
+      s += `<line x1="60" y1="24" x2="212" y2="24" stroke="${L(4,-2)}" stroke-width="1"/>`;
+      s += `<line x1="366" y1="24" x2="518" y2="24" stroke="${L(4,-2)}" stroke-width="1"/>`;
+      s += `<text x="64" y="18" font-family="Geist Mono, monospace" font-size="10" fill="${L(10,-2)}">MK-VII // 048° NE</text>`;
+      s += `<text x="289" y="21" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="15" letter-spacing="1.2" fill="${L(15,-2)}">16:02</text>`;
+      s += `<text x="514" y="18" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="${L(10,-2)}">G2 84% · R1 72%</text>`;
+
+      if (screen === 'launcher') {
+        const app = APPS[st.appIdx];
+        const activeDeg = st.appIdx * 45;
+        // Left concentric orbital launcher ring
+        s += arcCore(166, 166, 86, L, 0, activeDeg, 1);
+        // 8 app markers around the orbital ring
+        APPS.forEach((a, i) => {
+          const deg = i * 45;
+          const [px, py] = polar(166, 166, 66, deg);
+          const sel = i === st.appIdx;
+          if (sel) {
+            s += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="12" fill="${L(15, 2)}"/>`;
+            s += icon(a.icon, px - 7, py - 7, 14, L(1, 2), 2);
+          } else {
+            s += icon(a.icon, px - 6.5, py - 6.5, 13, L(8, 0), 1.5);
+          }
+        });
+        // Center dial readout
+        s += `<text x="166" y="162" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="18" fill="${L(15, 2)}">${app.code}</text>`;
+        s += `<text x="166" y="177" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" letter-spacing="1" fill="${L(9, 0)}">/ 08</text>`;
+        // 45° JARVIS leader line to floating right telemetry callout card (z +2)
+        s += `<polyline points="248,136 274,112 296,112" fill="none" stroke="${L(12, 2)}" stroke-width="1.3"/>`;
+        s += `<circle cx="248" cy="136" r="2.8" fill="${L(15, 2)}"/>`;
+        s += `<path d="${chamferPath(296, 84, 232, 164, 12)}" fill="${L(1, 2)}" stroke="${L(13, 2)}" stroke-width="1.4"/>`;
+        s += `<text x="312" y="106" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.2" fill="${L(8, 2)}">TARGET // ${app.code}</text>`;
+        s += `<text x="312" y="134" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="21" fill="${L(15, 4)}">${app.name}</text>`;
+        s += `<line x1="312" y1="146" x2="512" y2="146" stroke="${L(4, 2)}" stroke-width="1"/>`;
+        s += `<text x="312" y="166" font-family="Geist Mono, monospace" font-size="11" font-weight="600" fill="${L(13, 2)}">${app.status}</text>`;
+        s += `<text x="312" y="186" font-family="Inter, sans-serif" font-size="11.5" fill="${L(9, 2)}">${app.detail.slice(0, 32)}</text>`;
+        s += `<text x="312" y="202" font-family="Inter, sans-serif" font-size="11.5" fill="${L(9, 2)}">${app.detail.slice(32)}</text>`;
+        // Action pill inside callout
+        s += `<path d="${chamferPath(312, 214, 108, 22, 5)}" fill="${L(15, 4)}"/>`;
+        s += `<text x="366" y="229" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="10" fill="${L(1, 4)}">ENGAGE [●]</text>`;
+        s += `<text x="514" y="229" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7, 2)}">HOLD: AI</text>`;
+      } else if (screen === 'ai') {
+        const ai = AI_STATES[st.aiIdx];
+        s += arcCore(166, 166, 82, L, 2, (st.aiIdx * 110) % 360, ai.phase);
+        s += `<text x="166" y="162" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="11" letter-spacing="1.4" fill="${L(15, 4)}">J.A.R.V.I.S</text>`;
+        s += `<text x="166" y="178" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(10, 2)}">${ai.tag}</text>`;
+        s += `<polyline points="246,154 274,126 294,126" fill="none" stroke="${L(14, 2)}" stroke-width="1.3"/>`;
+        s += `<path d="${chamferPath(294, 72, 236, 186, 12)}" fill="${L(1, 2)}" stroke="${L(14, 2)}" stroke-width="1.4"/>`;
+        s += `<text x="310" y="94" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(9, 2)}">VOICE LINK // ${ai.tag}</text>`;
+        s += `<text x="310" y="118" font-family="Inter, sans-serif" font-size="11.5" fill="${L(10, 2)}">${ai.prompt.slice(0, 34)}</text>`;
+        s += `<text x="310" y="134" font-family="Inter, sans-serif" font-size="11.5" fill="${L(10, 2)}">${ai.prompt.slice(34, 68)}</text>`;
+        s += `<line x1="310" y1="148" x2="514" y2="148" stroke="${L(4, 2)}" stroke-width="1"/>`;
+        s += `<text x="310" y="170" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13" fill="${L(15, 4)}">${ai.reply.slice(0, 30)}</text>`;
+        s += `<text x="310" y="188" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13" fill="${L(15, 4)}">${ai.reply.slice(30, 62)}</text>`;
+        s += `<text x="310" y="206" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13" fill="${L(15, 4)}">${ai.reply.slice(62)}</text>`;
+        s += `<text x="310" y="242" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(12, 2)}">▸ ${ai.tool}</text>`;
+      } else if (screen === 'music') {
+        // Arc progress dial left + track telemetry right
+        s += arcCore(154, 162, 74, L, 0, st.playing ? 54 : 0, st.playing ? 2 : 1);
+        s += `<text x="154" y="158" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="19" fill="${L(15, 2)}">0:16</text>`;
+        s += `<text x="154" y="175" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(8, 0)}">/ 3:53</text>`;
+        s += `<path d="${chamferPath(252, 66, 276, 198, 12)}" fill="${L(1, 0)}" stroke="${L(9, 0)}" stroke-width="1.2"/>`;
+        s += `<text x="268" y="88" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.2" fill="${L(8, 0)}">AUDIO // SPOTIFY · ${st.playing ? 'ACTIVE' : 'PAUSED'}</text>`;
+        s += `<text x="268" y="114" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="17" fill="${L(15, 2)}">Machines of Loving Grace</text>`;
+        s += `<text x="268" y="134" font-family="Geist Mono, monospace" font-size="11" fill="${L(10, 0)}">THE FOOMING SHOGGOTHS</text>`;
+        // Segmented waveform scrubber
+        for (let i = 0; i < 28; i++) {
+          const h = 4 + ((i * 5 + 3) % 10);
+          s += `<rect x="${268 + i * 8.6}" y="${164 - h/2}" width="5" height="${h}" fill="${L(i < 5 ? 15 : 3, 2)}"/>`;
+        }
+        const acts = [st.playing ? '❚❚ PAUSE' : '▶ PLAY', 'NEXT »', '« PREV', 'VOL 60%'];
+        acts.forEach((a, i) => {
+          const ax = 268 + i * 62;
+          const sel = (st.musicIdx % 4) === i;
+          s += `<path d="${chamferPath(ax, 194, 58, 24, 5)}" fill="${sel ? L(15, 4) : 'none'}" stroke="${L(sel ? 15 : 6, sel ? 4 : 0)}" stroke-width="1.2"/>`;
+          s += `<text x="${ax+29}" y="210" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="9" fill="${L(sel ? 1 : 11, sel ? 4 : 0)}">${a}</text>`;
+        });
+        s += `<text x="268" y="246" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7, 0)}">NEXT: You Have Not Been A Good User</text>`;
+      } else if (screen === 'settings') {
+        s += `<text x="64" y="54" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1.4" fill="${L(9, 0)}">DIAGNOSTICS // SYSTEM PARAMETERS</text>`;
+        SETTINGS_ROWS.forEach((r, i) => {
+          const y = 68 + i * 36;
+          const sel = i === st.setIdx;
+          if (sel) {
+            s += `<path d="${chamferPath(60, y, 458, 30, 7)}" fill="${L(2, 2)}" stroke="${L(15, 2)}" stroke-width="1.4"/>`;
+            s += `<rect x="66" y="${y+7}" width="4" height="16" fill="${L(15, 4)}"/>`;
+            s += `<text x="80" y="${y+19}" font-family="Geist Mono, monospace" font-weight="600" font-size="12" fill="${L(15, 4)}">${r.key}</text>`;
+            s += `<path d="${chamferPath(394, y+4, 114, 22, 5)}" fill="${L(15, 4)}"/>`;
+            s += `<text x="451" y="${y+19}" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="10.5" fill="${L(1, 4)}">${r.vals[r.idx]}</text>`;
+          } else {
+            s += `<text x="80" y="${y+19}" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(9, 0)}">${r.key}</text>`;
+            s += `<text x="506" y="${y+19}" text-anchor="end" font-family="Geist Mono, monospace" font-size="11" fill="${L(11, 0)}">${r.vals[r.idx]}</text>`;
+            s += `<line x1="64" y1="${y+31}" x2="514" y2="${y+31}" stroke="${L(2, 0)}" stroke-width="1"/>`;
+          }
+        });
+      } else {
+        // Ambient HUD: open center sightline with subtle reticle + perimeter Stark telemetry!
+        s += `<circle cx="289" cy="162" r="24" fill="none" stroke="${L(3, -2)}" stroke-width="1" stroke-dasharray="4 6"/>`;
+        s += `<path d="M278 162 H284 M294 162 H300 M289 151 V157 M289 167 V173" stroke="${L(5, -2)}" stroke-width="1"/>`;
+        // Top-left: Weather + Heading
+        s += `<path d="${chamferPath(56, 46, 178, 72, 9)}" fill="${L(1, 0)}" stroke="${L(6, 0)}" stroke-width="1"/>`;
+        s += `<text x="68" y="64" font-family="Geist Mono, monospace" font-size="9" fill="${L(8, 0)}">ENV // ATMOSPHERE</text>`;
+        s += `<text x="68" y="96" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="28" fill="${L(15, 2)}">21°C</text>`;
+        s += `<text x="148" y="88" font-family="Geist Mono, monospace" font-size="10" fill="${L(11, 0)}">CLOUDY</text>`;
+        s += `<text x="148" y="102" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7, 0)}">048° NE</text>`;
+        // Top-right: Mission / Calendar
+        s += `<path d="${chamferPath(344, 46, 178, 72, 9)}" fill="${L(1, 0)}" stroke="${L(9, 2)}" stroke-width="1.2"/>`;
+        s += `<text x="356" y="64" font-family="Geist Mono, monospace" font-size="9" fill="${L(9, 2)}">NEXT OBJ // T-28M</text>`;
+        s += `<text x="356" y="87" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="15" fill="${L(15, 2)}">Design Review</text>`;
+        s += `<text x="356" y="105" font-family="Geist Mono, monospace" font-size="10" fill="${L(10, 0)}">16:30 · STUDIO</text>`;
+        // Bottom-left: Audio
+        s += `<path d="${chamferPath(56, 214, 198, 66, 9)}" fill="${L(1, 0)}" stroke="${L(5, 0)}" stroke-width="1"/>`;
+        s += `<text x="68" y="232" font-family="Geist Mono, monospace" font-size="9" fill="${L(8, 0)}">AUDIO // ▶ 0:16</text>`;
+        s += `<text x="68" y="253" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13" fill="${L(14, 0)}">Machines of Loving Grace</text>`;
+        s += `<rect x="68" y="264" width="172" height="3" fill="${L(3, 0)}"/><rect x="68" y="264" width="38" height="3" fill="${L(15, 2)}"/>`;
+        // Bottom-right: Biometrics + Comms
+        s += `<path d="${chamferPath(324, 214, 198, 66, 9)}" fill="${L(1, 0)}" stroke="${L(6, 0)}" stroke-width="1"/>`;
+        s += `<text x="336" y="232" font-family="Geist Mono, monospace" font-size="9" fill="${L(8, 0)}">VITALS // COMMS</text>`;
+        s += `<text x="336" y="260" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="24" fill="${L(15, 2)}">112</text>`;
+        s += `<text x="392" y="254" font-family="Geist Mono, monospace" font-size="10" fill="${L(11, 0)}">mg/dL →</text>`;
+        s += `<text x="392" y="268" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(8, 0)}">● 3 UNREAD</text>`;
+      }
+
+      // Bottom subtle status line
+      s += `<text x="289" y="311" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" letter-spacing="1.6" fill="${L(6, -2)}">SYS NOMINAL · RING ROTATE · CLICK ENGAGE · DBL BACK</text>`;
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${s}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // 02 · E.D.I.T.H. GLASSES (Spider-Man: Far From Home — Everyday Stark Eyewear)
+  // =========================================================================
+  {
+    id: 'edith',
+    num: '02',
+    name: 'E.D.I.T.H. Optics',
+    shortName: 'E.D.I.T.H.',
+    inspo: 'Tony Stark’s Everyday Eyeglasses · Open Sightline Callouts',
+    vibe: 'Street-ready · ultra-clean · hairline callouts',
+    safety: '0 Firmware Changes · Lowest Glare (4.6%)',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~4.6%', sub: 'Built for walking outdoors' },
+      { label: 'BLE / Tick', val: '~420 B', sub: 'Pure lines + glyph atlas' },
+      { label: 'Stereo Depth', val: 'Card +4 · Ribbon 0', sub: 'Floating optical callout' },
+      { label: 'Ring 1D Fit', val: 'Bottom Ribbon', sub: 'Zero 2-stage grid clicking' },
+    ],
+    notes: '<strong>Best daily-wear Iron Man aesthetic:</strong> Modeled on Tony’s actual eyeglasses rather than the combat helmet. Keeps the upper 70% of your vision almost completely clear with subtle <code>+</code> registration marks, a floating chamfered callout card (<code>depth: +4</code>), and a slim bottom target ribbon driven directly by 1D ring scroll.',
+    render(screen, mode, st) {
+      const L = makePalette(mode);
+      let s = '';
+      // Subtle corner crosshair registration marks (no heavy border!)
+      s += `<text x="16" y="20" font-family="Geist Mono, monospace" font-size="10.5" letter-spacing="1.6" fill="${L(11, -2)}">E.D.I.T.H. // ONLINE</text>`;
+      s += `<text x="562" y="20" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(12, -2)}">84%  ·  16:02</text>`;
+      s += `<line x1="16" y1="28" x2="174" y2="28" stroke="${L(4, -2)}" stroke-width="1"/>`;
+      s += `<line x1="454" y1="28" x2="562" y2="28" stroke="${L(4, -2)}" stroke-width="1"/>`;
+
+      if (screen === 'launcher') {
+        const app = APPS[st.appIdx];
+        // Clean target marker + leader line rising to floating callout card
+        const rx = 38 + st.appIdx * 66;
+        s += `<line x1="${rx+20}" y1="252" x2="${rx+20}" y2="216" stroke="${L(10, 2)}" stroke-width="1.2"/>`;
+        s += `<polyline points="${rx+20},216 289,192" fill="none" stroke="${L(8, 2)}" stroke-width="1" stroke-dasharray="3 3"/>`;
+        // Central floating E.D.I.T.H. chamfered callout card (z +4)
+        s += `<path d="${chamferPath(122, 64, 334, 124, 14)}" fill="${L(1, 4)}" stroke="${L(15, 4)}" stroke-width="1.4"/>`;
+        // Corner micro crosshairs
+        s += `<text x="108" y="72" font-family="Geist Mono, monospace" font-size="11" fill="${L(6, 0)}">+</text>`;
+        s += `<text x="462" y="190" font-family="Geist Mono, monospace" font-size="11" fill="${L(6, 0)}">+</text>`;
+        s += icon(app.icon, 144, 86, 30, L(15, 4), 1.8);
+        s += `<text x="188" y="98" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(9, 4)}">MODULE ${app.code} / 08</text>`;
+        s += `<text x="188" y="122" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="22" fill="${L(15, 4)}">${app.name}</text>`;
+        s += `<line x1="144" y1="138" x2="434" y2="138" stroke="${L(4, 4)}" stroke-width="1"/>`;
+        s += `<text x="144" y="158" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(13, 4)}">${app.status}</text>`;
+        s += `<text x="144" y="175" font-family="Inter, sans-serif" font-size="11.5" fill="${L(9, 4)}">${app.detail}</text>`;
+        // Bottom floating 8-app optical ribbon
+        APPS.forEach((a, i) => {
+          const x = 24 + i * 67;
+          const sel = i === st.appIdx;
+          if (sel) {
+            s += `<path d="${chamferPath(x, 254, 60, 48, 7)}" fill="${L(15, 2)}"/>`;
+            s += icon(a.icon, x + 20, 261, 20, L(1, 2), 2.1);
+            s += `<text x="${x+30}" y="295" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="8.5" fill="${L(1, 2)}">${a.short}</text>`;
+          } else {
+            s += `<path d="${chamferPath(x, 260, 60, 40, 6)}" fill="none" stroke="${L(4, 0)}" stroke-width="1"/>`;
+            s += icon(a.icon, x + 21, 265, 18, L(9, 0), 1.5);
+            s += `<text x="${x+30}" y="294" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="${L(7, 0)}">${a.short}</text>`;
+          }
+        });
+      } else if (screen === 'ai') {
+        const ai = AI_STATES[st.aiIdx];
+        // Floating voice callout anchored near eye-line with horizontal equalizer bars (no clutter)
+        s += `<path d="${chamferPath(48, 62, 482, 186, 14)}" fill="${L(1, 4)}" stroke="${L(14, 4)}" stroke-width="1.3"/>`;
+        s += `<circle cx="74" cy="88" r="7" fill="${L(15, 4)}"/>`;
+        s += `<circle cx="74" cy="88" r="13" fill="none" stroke="${L(8, 4)}" stroke-width="1" stroke-dasharray="4 3"/>`;
+        s += `<text x="98" y="92" font-family="Geist Mono, monospace" font-weight="600" font-size="11.5" letter-spacing="1.4" fill="${L(15, 4)}">E.D.I.T.H. // ${ai.tag}</text>`;
+        // Audio spectrum bars top-right
+        for (let i = 0; i < 14; i++) {
+          const h = ai.phase === 2 ? 4 + ((i * 7 + 5) % 16) : 3 + (i % 4);
+          s += `<rect x="${412 + i * 7}" y="${88 - h/2}" width="3.5" height="${h}" fill="${L(ai.phase === 2 ? 15 : 8, 4)}"/>`;
+        }
+        s += `<line x1="66" y1="110" x2="512" y2="110" stroke="${L(4, 4)}" stroke-width="1"/>`;
+        s += `<text x="66" y="136" font-family="Inter, sans-serif" font-size="12.5" fill="${L(9, 4)}">${ai.prompt}</text>`;
+        s += `<text x="66" y="172" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="15.5" fill="${L(15, 4)}">${ai.reply.slice(0, 54)}</text>`;
+        s += `<text x="66" y="194" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="15.5" fill="${L(15, 4)}">${ai.reply.slice(54)}</text>`;
+        s += `<text x="66" y="232" font-family="Geist Mono, monospace" font-size="10" fill="${L(11, 2)}">[ ${ai.tool} ]</text>`;
+        s += `<text x="512" y="232" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="${L(7, 2)}">CLICK: CYCLE STATE · DBL: EXIT</text>`;
+      } else if (screen === 'music') {
+        s += `<path d="${chamferPath(48, 56, 482, 134, 12)}" fill="${L(1, 2)}" stroke="${L(11, 2)}" stroke-width="1.2"/>`;
+        s += `<text x="68" y="80" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(8, 2)}">MEDIA LINK // SPOTIFY · ${st.playing ? 'PLAYING' : 'PAUSED'}</text>`;
+        s += `<text x="68" y="112" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="22" fill="${L(15, 4)}">Machines of Loving Grace</text>`;
+        s += `<text x="68" y="135" font-family="Inter, sans-serif" font-size="13.5" fill="${L(10, 2)}">The Fooming Shoggoths</text>`;
+        s += `<line x1="68" y1="160" x2="510" y2="160" stroke="${L(4, 2)}" stroke-width="1.5"/>`;
+        s += `<line x1="68" y1="160" x2="128" y2="160" stroke="${L(15, 4)}" stroke-width="3"/>`;
+        s += `<text x="68" y="178" font-family="Geist Mono, monospace" font-size="10" fill="${L(12, 2)}">00:16</text>`;
+        s += `<text x="510" y="178" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="${L(8, 2)}">03:53</text>`;
+        const acts = ['« PREVIOUS', st.playing ? '❚❚ PAUSE' : '▶ PLAY', 'NEXT »', 'VOLUME 60%'];
+        acts.forEach((a, i) => {
+          const x = 48 + i * 124;
+          const sel = (st.musicIdx % 4) === i;
+          s += `<path d="${chamferPath(x, 214, 112, 34, 7)}" fill="${sel ? L(15, 4) : 'none'}" stroke="${L(sel ? 15 : 6, sel ? 4 : 0)}" stroke-width="1.2"/>`;
+          s += `<text x="${x+56}" y="235" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="10.5" fill="${L(sel ? 1 : 12, sel ? 4 : 0)}">${a}</text>`;
+        });
+        s += `<text x="48" y="282" font-family="Geist Mono, monospace" font-size="10" fill="${L(7, 0)}">UP NEXT  ▸  You Have Not Been A Good User  (04:12)</text>`;
+      } else if (screen === 'settings') {
+        SETTINGS_ROWS.forEach((r, i) => {
+          const y = 48 + i * 40;
+          const sel = i === st.setIdx;
+          if (sel) {
+            s += `<path d="${chamferPath(36, y, 506, 32, 8)}" fill="${L(2, 4)}" stroke="${L(15, 4)}" stroke-width="1.4"/>`;
+            s += `<text x="54" y="${y+20}" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13.5" fill="${L(15, 4)}">${r.key}</text>`;
+            s += `<text x="524" y="${y+20}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="12" fill="${L(15, 4)}">[ ${r.vals[r.idx]} ]</text>`;
+          } else {
+            s += `<text x="54" y="${y+20}" font-family="Space Grotesk, sans-serif" font-size="13" fill="${L(9, 0)}">${r.key}</text>`;
+            s += `<text x="524" y="${y+20}" text-anchor="end" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(10, 0)}">${r.vals[r.idx]}</text>`;
+          }
+        });
+      } else {
+        // Ultra-clear street-ready ambient sightline (everything tucked neatly into upper/lower corners)
+        s += `<text x="289" y="164" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="${L(4, -2)}">+</text>`;
+        s += `<text x="20" y="64" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="30" fill="${L(15, 2)}">21°</text>`;
+        s += `<text x="72" y="54" font-family="Geist Mono, monospace" font-size="10" fill="${L(10, 0)}">PARTLY CLOUDY</text>`;
+        s += `<text x="72" y="68" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7, 0)}">SAT 03 OCT · 048° NE</text>`;
+        s += `<path d="${chamferPath(362, 42, 198, 52, 8)}" fill="${L(1, 2)}" stroke="${L(9, 2)}" stroke-width="1"/>`;
+        s += `<text x="374" y="60" font-family="Geist Mono, monospace" font-size="9" fill="${L(8, 2)}">IN 28 MIN · 16:30</text>`;
+        s += `<text x="374" y="80" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14" fill="${L(15, 2)}">Design Review</text>`;
+        s += `<line x1="20" y1="264" x2="558" y2="264" stroke="${L(3, -2)}" stroke-width="1"/>`;
+        s += `<text x="20" y="286" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(13, 0)}">▶ Machines of Loving Grace</text>`;
+        s += `<text x="558" y="286" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(12, 0)}">BG 112 →  ·  3 ALERTS  ·  R1 72%</text>`;
+      }
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${s}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // 03 · ARC CORE RADIAL (Living AI Core Left + High-Speed 1D Command Rail Right)
+  // =========================================================================
+  {
+    id: 'arccore',
+    num: '03',
+    name: 'Arc Core Split',
+    shortName: 'Arc Core',
+    inspo: 'Living J.A.R.V.I.S. AI Matrix + High-Speed 1D Command Rail',
+    vibe: 'Iconic AI orb · fast vertical ring list',
+    safety: '0 Firmware Changes · MenuScrollMotion',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~6.4%', sub: 'Balanced orb + crisp list' },
+      { label: 'BLE / Tick', val: '~510 B', sub: 'Uses native MenuScrollMotion' },
+      { label: 'Stereo Depth', val: 'Core +2 · Row +4', sub: 'Active row pops forward' },
+      { label: 'Ring 1D Fit', val: 'Fast Vertical', sub: '1D list + live AI status' },
+    ],
+    notes: '<strong>Best blend of Stark cinema + daily speed:</strong> Pairs a living <strong>Arc Reactor / J.A.R.V.I.S. matrix core</strong> on the left (showing voice state, battery arc, and current selection index) with a fast 1D vertical command list on the right that maps directly onto Faceclaw’s existing <code>MenuScrollMotion</code> and <code>MenuHighlightMotion</code>!',
+    render(screen, mode, st) {
+      const L = makePalette(mode);
+      let s = '';
+      // Left living Arc Core zone (persistent anchor across screens!)
+      const coreCx = 122, coreCy = 158;
+      const coreAngle = screen === 'launcher' ? st.appIdx * 45 : screen === 'settings' ? st.setIdx * 60 : 40;
+      const pulse = screen === 'ai' ? AI_STATES[st.aiIdx].phase : (screen === 'music' && st.playing ? 2 : 1);
+      s += arcCore(coreCx, coreCy, 76, L, 2, coreAngle, pulse);
+      // Outer battery progress arc (84% G2)
+      s += `<path d="${arcPath(coreCx, coreCy, 90, 200, 340)}" fill="none" stroke="${L(3, -2)}" stroke-width="2"/>`;
+      s += `<path d="${arcPath(coreCx, coreCy, 90, 200, 318)}" fill="none" stroke="${L(11, -2)}" stroke-width="2.2"/>`;
+      s += `<text x="${coreCx}" y="270" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(8, -2)}">G2 84% · R1 72%</text>`;
+      s += `<text x="${coreCx}" y="30" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="16" fill="${L(15, -2)}">16:02</text>`;
+
+      // Vertical spine separator with connection node
+      s += `<line x1="234" y1="24" x2="234" y2="298" stroke="${L(3, -2)}" stroke-width="1"/>`;
+
+      if (screen === 'launcher') {
+        s += `<text x="122" y="155" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="20" fill="${L(15, 4)}">${APPS[st.appIdx].code}</text>`;
+        s += `<text x="122" y="172" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(10, 2)}">${APPS[st.appIdx].short}</text>`;
+        // Right 1D vertical command stack (shows 6 rows around selection)
+        s += `<text x="252" y="26" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(7, -2)}">COMMAND MATRIX // 08 MODULES</text>`;
+        const visible = APPS.slice(0, 7);
+        visible.forEach((a, i) => {
+          const y = 38 + i * 38;
+          const sel = i === st.appIdx || (st.appIdx >= 7 && i === 6);
+          const item = (st.appIdx >= 7 && i === 6) ? APPS[st.appIdx] : a;
+          if (sel) {
+            // Leader tick from Arc Core spine!
+            s += `<line x1="212" y1="${y+16}" x2="250" y2="${y+16}" stroke="${L(15, 4)}" stroke-width="1.5"/>`;
+            s += `<path d="${chamferPath(250, y, 310, 32, 7)}" fill="${L(15, 4)}"/>`;
+            s += icon(item.icon, 260, y + 8, 16, L(1, 4), 2.1);
+            s += `<text x="284" y="${y+20.5}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="13.5" fill="${L(1, 4)}">${item.name}</text>`;
+            s += `<text x="548" y="${y+20}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="9.5" fill="${L(2, 4)}">${item.status}</text>`;
+          } else {
+            s += icon(item.icon, 260, y + 8, 15, L(8, 0), 1.5);
+            s += `<text x="284" y="${y+20}" font-family="Space Grotesk, sans-serif" font-size="13" fill="${L(11, 0)}">${item.name}</text>`;
+            s += `<text x="548" y="${y+20}" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(6, 0)}">${item.status}</text>`;
+          }
+        });
+      } else if (screen === 'ai') {
+        const ai = AI_STATES[st.aiIdx];
+        s += `<text x="122" y="156" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="10" fill="${L(15, 4)}">J.A.R.V.I.S</text>`;
+        s += `<text x="122" y="171" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" fill="${L(11, 2)}">${ai.tag}</text>`;
+        s += `<line x1="212" y1="158" x2="252" y2="158" stroke="${L(15, 4)}" stroke-width="1.5"/>`;
+        s += `<text x="256" y="34" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(9, 2)}">NEURAL LINK // ${ai.tag}</text>`;
+        s += `<path d="${chamferPath(252, 48, 308, 224, 12)}" fill="${L(1, 2)}" stroke="${L(13, 2)}" stroke-width="1.3"/>`;
+        s += `<text x="268" y="76" font-family="Geist Mono, monospace" font-size="9" fill="${L(7, 2)}">QUERY</text>`;
+        s += `<text x="268" y="96" font-family="Inter, sans-serif" font-size="12" fill="${L(10, 2)}">${ai.prompt.slice(0, 38)}</text>`;
+        s += `<text x="268" y="113" font-family="Inter, sans-serif" font-size="12" fill="${L(10, 2)}">${ai.prompt.slice(38)}</text>`;
+        s += `<line x1="268" y1="130" x2="544" y2="130" stroke="${L(4, 2)}" stroke-width="1"/>`;
+        s += `<text x="268" y="152" font-family="Geist Mono, monospace" font-size="9" fill="${L(9, 4)}">RESPONSE</text>`;
+        s += `<text x="268" y="176" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14" fill="${L(15, 4)}">${ai.reply.slice(0, 34)}</text>`;
+        s += `<text x="268" y="196" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14" fill="${L(15, 4)}">${ai.reply.slice(34, 68)}</text>`;
+        s += `<text x="268" y="216" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14" fill="${L(15, 4)}">${ai.reply.slice(68)}</text>`;
+        s += `<path d="${chamferPath(268, 236, 174, 22, 5)}" fill="${L(15, 4)}"/>`;
+        s += `<text x="355" y="250.5" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="9.5" fill="${L(1, 4)}">${ai.tool}</text>`;
+      } else if (screen === 'music') {
+        s += `<text x="122" y="154" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="19" fill="${L(15, 4)}">0:16</text>`;
+        s += `<text x="122" y="172" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(9, 2)}">${st.playing ? 'PLAYING' : 'PAUSED'}</text>`;
+        s += `<text x="256" y="34" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(8, 0)}">AUDIO // SPOTIFY</text>`;
+        s += `<text x="256" y="66" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="19" fill="${L(15, 2)}">Machines of Loving Grace</text>`;
+        s += `<text x="256" y="88" font-family="Inter, sans-serif" font-size="12.5" fill="${L(10, 0)}">The Fooming Shoggoths  ·  3:53</text>`;
+        s += `<rect x="256" y="102" width="302" height="4" fill="${L(3, 0)}"/><rect x="256" y="102" width="44" height="4" fill="${L(15, 2)}"/>`;
+        const rows = [st.playing ? 'Pause Playback' : 'Resume Playback', 'Next Track', 'Previous Track', 'Volume  ·  60%', 'Queue (6 tracks)'];
+        rows.forEach((r, i) => {
+          const y = 124 + i * 34;
+          const sel = (st.musicIdx % 5) === i;
+          if (sel) {
+            s += `<path d="${chamferPath(252, y, 308, 28, 6)}" fill="${L(15, 4)}"/>`;
+            s += `<text x="266" y="${y+18.5}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="13" fill="${L(1, 4)}">▸ ${r}</text>`;
+          } else {
+            s += `<text x="266" y="${y+18.5}" font-family="Space Grotesk, sans-serif" font-size="12.5" fill="${L(10, 0)}">  ${r}</text>`;
+          }
+        });
+      } else if (screen === 'settings') {
+        s += `<text x="122" y="156" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="11" fill="${L(15, 4)}">CFG</text>`;
+        s += `<text x="122" y="172" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(9, 2)}">0${st.setIdx+1} / 06</text>`;
+        s += `<text x="256" y="34" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(8, 0)}">SYSTEM CONFIGURATION</text>`;
+        SETTINGS_ROWS.forEach((r, i) => {
+          const y = 48 + i * 40;
+          const sel = i === st.setIdx;
+          if (sel) {
+            s += `<line x1="212" y1="${y+16}" x2="252" y2="${y+16}" stroke="${L(15, 4)}" stroke-width="1.5"/>`;
+            s += `<path d="${chamferPath(252, y, 308, 32, 7)}" fill="${L(15, 4)}"/>`;
+            s += `<text x="266" y="${y+20.5}" font-family="Geist Mono, monospace" font-weight="600" font-size="11.5" fill="${L(1, 4)}">${r.key}</text>`;
+            s += `<text x="546" y="${y+20.5}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="11" fill="${L(2, 4)}">${r.vals[r.idx]}</text>`;
+          } else {
+            s += `<text x="266" y="${y+20.5}" font-family="Geist Mono, monospace" font-size="11" fill="${L(10, 0)}">${r.key}</text>`;
+            s += `<text x="546" y="${y+20.5}" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(8, 0)}">${r.vals[r.idx]}</text>`;
+          }
+        });
+      } else {
+        s += `<text x="122" y="156" text-anchor="middle" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="22" fill="${L(15, 4)}">21°</text>`;
+        s += `<text x="122" y="172" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(9, 2)}">048° NE</text>`;
+        s += `<text x="256" y="34" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(8, 0)}">LIVE TELEMETRY // SAT 03 OCT</text>`;
+        const cards = [
+          { k: 'NEXT EVENT · T-28M', v: 'Design Review (16:30 · Studio)', hi: true },
+          { k: 'SPOTIFY · PLAYING', v: 'Machines of Loving Grace · 0:16', hi: false },
+          { k: 'NIGHTSCOUT · BIO', v: '112 mg/dL → (+2 stable)', hi: false },
+          { k: 'COMMS · TERMINAL', v: '3 Unread · claude-code active', hi: false },
+        ];
+        cards.forEach((c, i) => {
+          const y = 48 + i * 60;
+          s += `<path d="${chamferPath(252, y, 308, 50, 8)}" fill="${L(1, c.hi?2:0)}" stroke="${L(c.hi?13:4, c.hi?2:0)}" stroke-width="${c.hi?1.3:1}"/>`;
+          s += `<text x="266" y="${y+18}" font-family="Geist Mono, monospace" font-size="9" letter-spacing="1" fill="${L(c.hi?10:7, c.hi?2:0)}">${c.k}</text>`;
+          s += `<text x="266" y="${y+38}" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13.5" fill="${L(c.hi?15:12, c.hi?2:0)}">${c.v}</text>`;
+        });
+      }
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${s}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // 04 · STARK WORKSHOP (Malibu Lab Holo-Table Schematic & CAD Grid)
+  // =========================================================================
+  {
+    id: 'workshop',
+    num: '04',
+    name: 'Stark Workshop',
+    shortName: 'Workshop',
+    inspo: 'Malibu Lab Holo-Workbench · Precision Schematic Panels',
+    vibe: 'Data-dense schematic · power-user cockpit',
+    safety: '0 Firmware Changes · Fast Font Atlas',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~7.6%', sub: 'High utility, controlled fill' },
+      { label: 'BLE / Tick', val: '~490 B', sub: 'Grid cached, highlight moves' },
+      { label: 'Stereo Depth', val: 'Grid 0 · Focus +2', sub: 'Crisp layered schematic' },
+      { label: 'Ring 1D Fit', val: '2-Col Index', sub: 'All 8 apps visible at once' },
+    ],
+    notes: '<strong>Best for heavy multitasking (Terminal / Claude Code / Settings):</strong> Channels Tony’s holographic lab bench with precision <code>+</code> grid registration nodes, chamfered section tabs, and live per-app telemetry tiles—all built from <code>drawLine</code>, <code>ROUNDED_RECT</code>, and cached <code>Geist Mono</code> / <code>Space Grotesk</code> glyphs.',
+    render(screen, mode, st) {
+      const L = makePalette(mode);
+      let s = '';
+      // Lab schematic top header bar + corner registration crosses
+      s += `<path d="${chamferPath(10, 6, 156, 22, 6)}" fill="${L(14, -2)}"/>`;
+      s += `<text x="22" y="21" font-family="Geist Mono, monospace" font-weight="600" font-size="10.5" letter-spacing="1" fill="${L(1, -2)}">STARK // LAB OS</text>`;
+      s += `<line x1="172" y1="17" x2="380" y2="17" stroke="${L(4, -2)}" stroke-width="1"/>`;
+      s += `<text x="566" y="21" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(12, -2)}">G2:84%  R1:72%  16:02</text>`;
+      // Schematic bottom diagnostic strip
+      s += `<line x1="10" y1="296" x2="568" y2="296" stroke="${L(4, -2)}" stroke-width="1"/>`;
+      s += `<text x="14" y="313" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(8, -2)}">BLE: OK  ·  FOV: 576×288  ·  STEREO: +62</text>`;
+      s += `<text x="564" y="313" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(11, -2)}">SAT 03 OCT · 048° NE</text>`;
+
+      if (screen === 'launcher') {
+        // 2x4 schematic module blocks with live telemetry readouts
+        APPS.forEach((a, i) => {
+          const col = i % 2, row = Math.floor(i / 2);
+          const x = 14 + col * 278, y = 40 + row * 62;
+          const sel = i === st.appIdx;
+          if (sel) {
+            s += `<path d="${chamferPath(x, y, 270, 54, 9)}" fill="${L(2, 2)}" stroke="${L(15, 2)}" stroke-width="1.6"/>`;
+            s += `<rect x="${x}" y="${y+10}" width="5" height="34" fill="${L(15, 4)}"/>`;
+            s += icon(a.icon, x + 16, y + 15, 22, L(15, 4), 1.9);
+            s += `<text x="${x+48}" y="${y+23}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="14.5" fill="${L(15, 4)}">${a.name}</text>`;
+            s += `<text x="${x+48}" y="${y+41}" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(11, 2)}">${a.status}</text>`;
+            s += `<path d="${chamferPath(x+212, y+15, 46, 22, 4)}" fill="${L(15, 4)}"/>`;
+            s += `<text x="${x+235}" y="${y+30}" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="9.5" fill="${L(1, 4)}">OPEN</text>`;
+          } else {
+            s += `<path d="${chamferPath(x, y, 270, 54, 8)}" fill="none" stroke="${L(3, 0)}" stroke-width="1"/>`;
+            s += `<text x="${x+10}" y="${y+14}" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(5, 0)}">${a.code}</text>`;
+            s += icon(a.icon, x + 26, y + 16, 20, L(9, 0), 1.5);
+            s += `<text x="${x+56}" y="${y+26}" font-family="Space Grotesk, sans-serif" font-weight="500" font-size="13.5" fill="${L(12, 0)}">${a.name}</text>`;
+            s += `<text x="${x+56}" y="${y+42}" font-family="Geist Mono, monospace" font-size="9" fill="${L(6, 0)}">${a.status}</text>`;
+          }
+        });
+      } else if (screen === 'ai') {
+        const ai = AI_STATES[st.aiIdx];
+        s += `<path d="${chamferPath(14, 40, 550, 244, 12)}" fill="${L(1, 2)}" stroke="${L(12, 2)}" stroke-width="1.3"/>`;
+        s += `<text x="30" y="64" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1.2" fill="${L(11, 2)}">SCHEMATIC // J.A.R.V.I.S. ASSISTANT  [${ai.tag}]</text>`;
+        s += `<line x1="30" y1="76" x2="548" y2="76" stroke="${L(4, 2)}" stroke-width="1"/>`;
+        // Left oscilloscope waveform box
+        s += `<rect x="30" y="90" width="150" height="128" fill="none" stroke="${L(5, 2)}" stroke-width="1"/>`;
+        let wave = 'M36 154 ';
+        for (let i = 0; i <= 22; i++) {
+          const amp = ai.phase === 2 ? Math.sin(i * 0.9) * 34 : Math.sin(i * 0.7) * 12;
+          wave += `L${36 + i * 6.2} ${(154 + amp).toFixed(1)} `;
+        }
+        s += `<line x1="30" y1="154" x2="180" y2="154" stroke="${L(3, 0)}" stroke-width="1" stroke-dasharray="3 3"/>`;
+        s += `<path d="${wave}" fill="none" stroke="${L(15, 4)}" stroke-width="1.8"/>`;
+        s += `<text x="105" y="210" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(9, 2)}">${ai.tool}</text>`;
+        // Right transcript & response
+        s += `<text x="198" y="106" font-family="Geist Mono, monospace" font-size="9" fill="${L(7, 2)}">INPUT STREAM</text>`;
+        s += `<text x="198" y="126" font-family="Inter, sans-serif" font-size="12" fill="${L(10, 2)}">${ai.prompt.slice(0, 46)}</text>`;
+        s += `<text x="198" y="143" font-family="Inter, sans-serif" font-size="12" fill="${L(10, 2)}">${ai.prompt.slice(46)}</text>`;
+        s += `<line x1="198" y1="158" x2="544" y2="158" stroke="${L(4, 2)}" stroke-width="1"/>`;
+        s += `<text x="198" y="178" font-family="Geist Mono, monospace" font-size="9" fill="${L(10, 4)}">EXECUTION OUTPUT</text>`;
+        s += `<text x="198" y="202" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14" fill="${L(15, 4)}">${ai.reply.slice(0, 42)}</text>`;
+        s += `<text x="198" y="222" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14" fill="${L(15, 4)}">${ai.reply.slice(42)}</text>`;
+        s += `<text x="30" y="266" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(8, 2)}">CLICK: NEXT STAGE  ·  DBL-CLICK: RETURN TO BENCH</text>`;
+      } else if (screen === 'music') {
+        s += `<path d="${chamferPath(14, 40, 550, 98, 10)}" fill="${L(1, 0)}" stroke="${L(8, 0)}" stroke-width="1.2"/>`;
+        s += `<text x="30" y="62" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(8, 0)}">AUDIO ANALYZER // SPOTIFY · ${st.playing ? 'PLAY' : 'HOLD'}</text>`;
+        s += `<text x="30" y="88" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="19" fill="${L(15, 2)}">Machines of Loving Grace</text>`;
+        s += `<text x="30" y="108" font-family="Geist Mono, monospace" font-size="11" fill="${L(10, 0)}">THE FOOMING SHOGGOTHS   ·   00:16 / 03:53</text>`;
+        s += `<rect x="30" y="120" width="516" height="5" fill="${L(3, 0)}"/><rect x="30" y="120" width="76" height="5" fill="${L(15, 2)}"/>`;
+        // Split schematic below
+        s += `<path d="${chamferPath(14, 148, 184, 138, 8)}" fill="none" stroke="${L(4, 0)}" stroke-width="1"/>`;
+        s += `<path d="${chamferPath(208, 148, 356, 138, 8)}" fill="none" stroke="${L(4, 0)}" stroke-width="1"/>`;
+        [st.playing ? '❚❚ PAUSE' : '▶ PLAY', 'NEXT TRACK', 'PREV TRACK', 'VOL 60%'].forEach((c, i) => {
+          const y = 160 + i * 30;
+          const sel = (st.musicIdx % 4) === i;
+          if (sel) {
+            s += `<rect x="22" y="${y}" width="168" height="24" fill="${L(15, 4)}"/>`;
+            s += `<text x="32" y="${y+16}" font-family="Geist Mono, monospace" font-weight="600" font-size="10.5" fill="${L(1, 4)}">▸ ${c}</text>`;
+          } else {
+            s += `<text x="32" y="${y+16}" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(10, 0)}">  ${c}</text>`;
+          }
+        });
+        s += `<text x="222" y="168" font-family="Geist Mono, monospace" font-size="9" fill="${L(7, 0)}">PLAYLIST QUEUE</text>`;
+        ['01  Machines of Loving Grace', '02  You Have Not Been A Good User', '03  Truth Won\'t Treat You Kind', '04  Station 4'].forEach((t, i) => {
+          s += `<text x="222" y="${192 + i * 24}" font-family="Inter, sans-serif" font-size="12" fill="${L(i===0?15:10, 0)}">${t}</text>`;
+        });
+      } else if (screen === 'settings') {
+        SETTINGS_ROWS.forEach((r, i) => {
+          const col = i % 2, row = Math.floor(i / 2);
+          const x = 14 + col * 278, y = 42 + row * 80;
+          const sel = i === st.setIdx;
+          s += `<path d="${chamferPath(x, y, 270, 68, 9)}" fill="${L(sel?2:0, sel?2:0)}" stroke="${L(sel?15:4, sel?2:0)}" stroke-width="${sel?1.6:1}"/>`;
+          s += `<text x="${x+14}" y="${y+22}" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(sel?11:7, sel?2:0)}">PARAM 0${i+1} // ${r.key}</text>`;
+          s += `<text x="${x+14}" y="${y+50}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="18" fill="${L(sel?15:12, sel?4:0)}">${r.vals[r.idx]}</text>`;
+          if (sel) {
+            s += `<rect x="${x+212}" y="${y+34}" width="44" height="20" fill="${L(15, 4)}"/>`;
+            s += `<text x="${x+234}" y="${y+47.5}" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="9" fill="${L(1, 4)}">EDIT</text>`;
+          }
+        });
+      } else {
+        // Structured 3-panel schematic dashboard
+        s += `<path d="${chamferPath(14, 40, 178, 244, 10)}" fill="${L(1, 0)}" stroke="${L(6, 0)}" stroke-width="1"/>`;
+        s += `<text x="28" y="64" font-family="Geist Mono, monospace" font-size="9" fill="${L(7, 0)}">CHRONO // ENV</text>`;
+        s += `<text x="28" y="114" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="42" fill="${L(15, 2)}">16:02</text>`;
+        s += `<text x="28" y="138" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(10, 0)}">SAT 03 OCT</text>`;
+        s += `<line x1="28" y1="158" x2="178" y2="158" stroke="${L(3, 0)}" stroke-width="1"/>`;
+        s += `<text x="28" y="192" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="28" fill="${L(15, 2)}">21°C</text>`;
+        s += `<text x="28" y="214" font-family="Geist Mono, monospace" font-size="10" fill="${L(9, 0)}">CLOUDY · 048° NE</text>`;
+        s += `<text x="28" y="258" font-family="Geist Mono, monospace" font-weight="600" font-size="12" fill="${L(13, 0)}">BG: 112 mg/dL →</text>`;
+        // Right top: Agenda
+        s += `<path d="${chamferPath(204, 40, 360, 116, 10)}" fill="${L(1, 2)}" stroke="${L(10, 2)}" stroke-width="1.2"/>`;
+        s += `<text x="220" y="62" font-family="Geist Mono, monospace" font-size="9" fill="${L(9, 2)}">SCHEDULE // NEXT IN 28M</text>`;
+        s += `<text x="220" y="92" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="18" fill="${L(15, 2)}">16:30  Design Review</text>`;
+        s += `<text x="220" y="114" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(10, 0)}">STUDIO  ·  FOLLOWED BY: 18:00 GYM SESSION</text>`;
+        // Right bottom: Media + Terminal
+        s += `<path d="${chamferPath(204, 168, 360, 116, 10)}" fill="${L(1, 0)}" stroke="${L(5, 0)}" stroke-width="1"/>`;
+        s += `<text x="220" y="190" font-family="Geist Mono, monospace" font-size="9" fill="${L(8, 0)}">ACTIVE PROCESSES</text>`;
+        s += `<text x="220" y="218" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14.5" fill="${L(15, 0)}">▶ Machines of Loving Grace</text>`;
+        s += `<text x="220" y="242" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(10, 0)}">▸ TERMINAL: claude-code (2 sessions)</text>`;
+        s += `<text x="220" y="264" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(9, 0)}">● COMMS: 3 unread (Slack, Mail)</text>`;
+      }
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${s}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // 05 · MARK 50 NANOTECH (Endgame — Minimal Peripheral Arcs + Stereo Float)
+  // =========================================================================
+  {
+    id: 'mk50',
+    num: '05',
+    name: 'Mark 50 Nanotech',
+    shortName: 'Mark 50',
+    inspo: 'Endgame Nanotech HUD · Minimal Curved Gauges & Stereo Depth',
+    vibe: 'Zero clutter · ultra-sleek · effortless',
+    safety: '0 Firmware Changes · 4.4% Lit (Lowest)',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~4.4%', sub: 'Zero eye strain all day' },
+      { label: 'BLE / Tick', val: '~390 B', sub: 'Minimalist delta per scroll' },
+      { label: 'Stereo Depth', val: 'Arcs -2 · Hero +4', sub: 'Dramatic 3D floating card' },
+      { label: 'Ring 1D Fit', val: 'Arc + Hero Card', sub: 'Left arc tracks ring index' },
+    ],
+    notes: '<strong>The "wear it 8 hours a day" Iron Man UI:</strong> Strips away sci-fi noise to leave only two razor-thin curved peripheral arcs (left = live scroll/volume gauge, right = G2 & R1 battery arcs, both recessed at <code>depth: -2</code>) framing a single calm, high-contrast stereo-floating focus card (<code>depth: +4</code>).',
+    render(screen, mode, st) {
+      const L = makePalette(mode);
+      let s = '';
+      // Left & right sleek curved nanotech gauges (z -2)
+      // Left scroll / progress arc
+      const frac = screen === 'launcher' ? (st.appIdx + 0.5) / APPS.length : screen === 'settings' ? (st.setIdx + 0.5) / SETTINGS_ROWS.length : 0.28;
+      const aStart = 216, aEnd = 324;
+      const aCur = aStart + frac * (aEnd - aStart);
+      s += `<path d="${arcPath(220, 162, 198, aStart, aEnd)}" fill="none" stroke="${L(3, -2)}" stroke-width="1.5"/>`;
+      s += `<path d="${arcPath(220, 162, 198, Math.max(aStart, aCur - 9), Math.min(aEnd, aCur + 9))}" fill="none" stroke="${L(15, 0)}" stroke-width="3"/>`;
+      // Right battery arc (84% G2)
+      s += `<path d="${arcPath(358, 162, 198, 36, 144)}" fill="none" stroke="${L(3, -2)}" stroke-width="1.5"/>`;
+      s += `<path d="${arcPath(358, 162, 198, 52, 144)}" fill="none" stroke="${L(10, -2)}" stroke-width="2.2"/>`;
+      s += `<text x="546" y="54" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(9, -2)}">84%</text>`;
+      s += `<text x="32" y="54" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(9, -2)}">16:02</text>`;
+
+      if (screen === 'launcher') {
+        const app = APPS[st.appIdx];
+        const prev = APPS[(st.appIdx + APPS.length - 1) % APPS.length];
+        const next = APPS[(st.appIdx + 1) % APPS.length];
+        // Subtle ghosted previous/next titles above & below
+        s += `<text x="289" y="84" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13" fill="${L(5, 0)}">${prev.name}</text>`;
+        s += `<text x="289" y="256" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13" fill="${L(5, 0)}">${next.name}</text>`;
+        // Floating stereo hero pill-chamfer card (z +4)
+        s += `<path d="${chamferPath(112, 104, 354, 118, 16)}" fill="${L(1, 4)}" stroke="${L(15, 4)}" stroke-width="1.5"/>`;
+        s += `<circle cx="158" cy="163" r="24" fill="${L(15, 4)}"/>`;
+        s += icon(app.icon, 146, 151, 24, L(1, 4), 2.1);
+        s += `<text x="198" y="144" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.4" fill="${L(9, 4)}">${app.code} // ${app.status}</text>`;
+        s += `<text x="198" y="172" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="24" fill="${L(15, 4)}">${app.name}</text>`;
+        s += `<text x="198" y="196" font-family="Inter, sans-serif" font-size="11.5" fill="${L(10, 4)}">${app.detail.slice(0, 36)}</text>`;
+      } else if (screen === 'ai') {
+        const ai = AI_STATES[st.aiIdx];
+        // Ultra-clean floating waveform + typographic reply
+        s += `<text x="289" y="64" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" letter-spacing="2" fill="${L(11, 2)}">J.A.R.V.I.S. // ${ai.tag}</text>`;
+        // Minimalist symmetric nanotech pulse bars
+        for (let i = -9; i <= 9; i++) {
+          const dist = Math.abs(i);
+          const h = ai.phase === 2 ? Math.max(3, 28 - dist * 2.4 + ((dist * 5) % 8)) : Math.max(2, 10 - dist * 0.8);
+          s += `<rect x="${289 + i * 9 - 2}" y="${108 - h/2}" width="3.5" height="${h}" rx="1.5" fill="${L(dist < 4 ? 15 : 8, 4)}"/>`;
+        }
+        s += `<text x="289" y="160" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="${L(8, 0)}">${ai.prompt.slice(0, 56)}</text>`;
+        s += `<text x="289" y="194" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="16" fill="${L(15, 4)}">${ai.reply.slice(0, 46)}</text>`;
+        s += `<text x="289" y="216" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="16" fill="${L(15, 4)}">${ai.reply.slice(46)}</text>`;
+        s += `<text x="289" y="264" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.2" fill="${L(10, 2)}">${ai.tool}</text>`;
+      } else if (screen === 'music') {
+        s += `<text x="289" y="80" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.8" fill="${L(8, 0)}">SPOTIFY  ·  ${st.playing ? 'PLAYING' : 'PAUSED'}</text>`;
+        s += `<text x="289" y="118" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="24" fill="${L(15, 4)}">Machines of Loving Grace</text>`;
+        s += `<text x="289" y="144" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" fill="${L(10, 0)}">The Fooming Shoggoths</text>`;
+        s += `<line x1="124" y1="176" x2="454" y2="176" stroke="${L(3, 0)}" stroke-width="2"/>`;
+        s += `<line x1="124" y1="176" x2="176" y2="176" stroke="${L(15, 2)}" stroke-width="2.5"/>`;
+        s += `<text x="124" y="196" font-family="Geist Mono, monospace" font-size="10" fill="${L(11, 0)}">0:16</text>`;
+        s += `<text x="454" y="196" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="${L(7, 0)}">3:53</text>`;
+        const acts = ['PREV', st.playing ? 'PAUSE' : 'PLAY', 'NEXT'];
+        acts.forEach((a, i) => {
+          const cx = 166 + i * 123;
+          const sel = (st.musicIdx % 3) === i;
+          s += `<path d="${chamferPath(cx - 46, 224, 92, 32, 8)}" fill="${sel ? L(15, 4) : 'none'}" stroke="${L(sel ? 15 : 5, sel ? 4 : 0)}" stroke-width="1.2"/>`;
+          s += `<text x="${cx}" y="244" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="11" fill="${L(sel ? 1 : 11, sel ? 4 : 0)}">${a}</text>`;
+        });
+      } else if (screen === 'settings') {
+        const cur = SETTINGS_ROWS[st.setIdx];
+        const prev = SETTINGS_ROWS[(st.setIdx + SETTINGS_ROWS.length - 1) % SETTINGS_ROWS.length];
+        const next = SETTINGS_ROWS[(st.setIdx + 1) % SETTINGS_ROWS.length];
+        s += `<text x="289" y="88" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(5, 0)}">${prev.key} · ${prev.vals[prev.idx]}</text>`;
+        s += `<path d="${chamferPath(96, 114, 386, 94, 14)}" fill="${L(1, 4)}" stroke="${L(15, 4)}" stroke-width="1.5"/>`;
+        s += `<text x="289" y="144" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1.6" fill="${L(9, 4)}">${cur.key}</text>`;
+        s += `<text x="289" y="182" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="26" fill="${L(15, 4)}">${cur.vals[cur.idx]}</text>`;
+        s += `<text x="289" y="248" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(5, 0)}">${next.key} · ${next.vals[next.idx]}</text>`;
+      } else {
+        // Pure calm ambient view with giant floating time + single upcoming cue
+        s += `<text x="289" y="142" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="52" letter-spacing="-1.5" fill="${L(15, 2)}">16:02</text>`;
+        s += `<text x="289" y="168" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11" letter-spacing="1.2" fill="${L(9, 0)}">SAT 03 OCT  ·  21°C  ·  048° NE</text>`;
+        s += `<path d="${chamferPath(142, 198, 294, 48, 10)}" fill="${L(1, 4)}" stroke="${L(8, 4)}" stroke-width="1.1"/>`;
+        s += `<text x="289" y="218" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="${L(8, 4)}">NEXT IN 28 MIN</text>`;
+        s += `<text x="289" y="236" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14.5" fill="${L(15, 4)}">Design Review · Studio</text>`;
+        s += `<text x="289" y="284" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="${L(8, 0)}">BG 112 →  ·  ▶ Machines of Loving Grace  ·  3 ALERTS</text>`;
+      }
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${s}</svg>`;
+    }
+  }
+];
+
+// =========================================================================
+// STATE & INTERACTION
+// =========================================================================
+const state = {
+  conceptId: 'mk7',
+  screen: 'launcher',
+  mode: 'green',
+  appIdx: 0,
+  musicIdx: 0,
+  playing: true,
+  setIdx: 0,
+  aiIdx: 2,
+};
+
+const conceptStrip = document.getElementById('conceptStrip');
+const screenTabs = document.getElementById('screenTabs');
+const modeTabs = document.getElementById('modeTabs');
+const heroLens = document.getElementById('heroLens');
+const heroSvgWrap = document.getElementById('heroSvgWrap');
+const stageTitle = document.getElementById('stageTitle');
+const stageInspo = document.getElementById('stageInspo');
+const stageSafety = document.getElementById('stageSafety');
+const metricsGrid = document.getElementById('metricsGrid');
+const conceptNotes = document.getElementById('conceptNotes');
+const galleryGrid = document.getElementById('galleryGrid');
+const galleryScreenLabel = document.getElementById('galleryScreenLabel');
+
+function stepScroll(dir) {
+  if (state.screen === 'launcher') {
+    state.appIdx = (state.appIdx + dir + APPS.length) % APPS.length;
+  } else if (state.screen === 'music') {
+    state.musicIdx = (state.musicIdx + dir + 20) % 20;
+  } else if (state.screen === 'settings') {
+    state.setIdx = (state.setIdx + dir + SETTINGS_ROWS.length) % SETTINGS_ROWS.length;
+  } else if (state.screen === 'ai') {
+    state.aiIdx = (state.aiIdx + dir + AI_STATES.length) % AI_STATES.length;
+  }
+  renderAll();
+}
+
+function handleClick() {
+  if (state.screen === 'launcher') {
+    state.screen = APPS[state.appIdx].screen;
+    syncTabs();
+  } else if (state.screen === 'music') {
+    if ((state.musicIdx % 4) === 0 || state.conceptId === 'mk50' && (state.musicIdx % 3) === 1) {
+      state.playing = !state.playing;
+    } else {
+      state.playing = !state.playing;
+    }
+  } else if (state.screen === 'settings') {
+    const r = SETTINGS_ROWS[state.setIdx];
+    r.idx = (r.idx + 1) % r.vals.length;
+  } else if (state.screen === 'ai') {
+    state.aiIdx = (state.aiIdx + 1) % AI_STATES.length;
+  } else if (state.screen === 'ambient') {
+    state.screen = 'launcher';
+    syncTabs();
+  }
+  renderAll();
+}
+
+function handleBack() {
+  state.screen = state.screen === 'launcher' ? 'ambient' : 'launcher';
+  syncTabs();
+  renderAll();
+}
+
+function syncTabs() {
+  screenTabs.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.screen === state.screen));
+  modeTabs.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === state.mode));
+}
+
+function renderAll() {
+  // Pills
+  conceptStrip.innerHTML = CONCEPTS.map(c => `
+    <button class="pill-btn ${c.id === state.conceptId ? 'active' : ''}" data-id="${c.id}">
+      <span class="num">${c.num}</span>${c.shortName}
+    </button>
+  `).join('');
+  conceptStrip.querySelectorAll('.pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.conceptId = btn.dataset.id;
+      renderAll();
+    });
+  });
+
+  // Hero
+  const c = CONCEPTS.find(x => x.id === state.conceptId) || CONCEPTS[0];
+  stageTitle.textContent = `${c.num} · ${c.name}`;
+  stageInspo.textContent = c.inspo;
+  stageSafety.textContent = c.safety;
+
+  heroLens.className = `lens-shell mode-${state.mode}`;
+  heroSvgWrap.innerHTML = c.render(state.screen, state.mode, state);
+
+  metricsGrid.innerHTML = c.metrics.map(m => `
+    <div class="metric-box">
+      <div class="metric-label">${m.label}</div>
+      <div class="metric-val">${m.val}</div>
+      <div class="metric-sub">${m.sub}</div>
+    </div>
+  `).join('');
+  conceptNotes.innerHTML = c.notes;
+
+  // Gallery
+  const screenName = state.screen === 'ai' ? 'J.A.R.V.I.S. AI' : state.screen.toUpperCase();
+  galleryScreenLabel.textContent = `${screenName} · 578×324 · 4-BIT`;
+  const thumbMode = state.mode === 'world' ? 'green' : state.mode;
+  galleryGrid.innerHTML = CONCEPTS.map(item => `
+    <button class="gallery-card ${item.id === state.conceptId ? 'active' : ''}" data-id="${item.id}">
+      <div class="thumb-lens mode-${thumbMode}">
+        ${item.render(state.screen, thumbMode, state)}
+      </div>
+      <div class="gallery-name">${item.num} · ${item.shortName}</div>
+      <div class="gallery-sub">${item.metrics[0].val} lit · ${item.metrics[1].val}</div>
+    </button>
+  `).join('');
+  galleryGrid.querySelectorAll('.gallery-card').forEach(card => {
+    card.addEventListener('click', () => {
+      state.conceptId = card.dataset.id;
+      renderAll();
+    });
+  });
+}
+
+screenTabs.querySelectorAll('.seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.screen = btn.dataset.screen;
+    syncTabs();
+    renderAll();
+  });
+});
+
+modeTabs.querySelectorAll('.seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.mode = btn.dataset.mode;
+    syncTabs();
+    renderAll();
+  });
+});
+
+document.getElementById('btnPrev').addEventListener('click', () => stepScroll(-1));
+document.getElementById('btnNext').addEventListener('click', () => stepScroll(1));
+document.getElementById('btnClick').addEventListener('click', handleClick);
+document.getElementById('btnBack').addEventListener('click', handleBack);
+document.getElementById('btnAi').addEventListener('click', () => {
+  if (state.screen === 'ai') {
+    state.aiIdx = (state.aiIdx + 1) % AI_STATES.length;
+  } else {
+    state.screen = 'ai';
+    state.aiIdx = 0;
+  }
+  syncTabs();
+  renderAll();
+});
+
+heroLens.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); stepScroll(-1); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); stepScroll(1); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); }
+  else if (e.key === 'Escape') { e.preventDefault(); handleBack(); }
+});
+
+renderAll();
+</script>
+</body>
+</html>

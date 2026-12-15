@@ -1,0 +1,1755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Faceclaw Glasses UI Redesign Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@600;800&family=Geist+Mono:wght@400;500;600&family=Inter:wght@300;400;500;600;700&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", sans-serif);
+    color: var(--foreground, #ececec);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .root {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+  }
+
+  /* Controls */
+  .controls-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .concept-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .pill-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--muted-foreground, #a0a0a0);
+    font-family: var(--font-sans, inherit);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: calc(var(--radius, 8px) * 0.75);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .pill-btn:hover {
+    color: var(--foreground, #fff);
+    border-color: var(--ring, rgba(255,255,255,0.3));
+  }
+
+  .pill-btn.active {
+    background: var(--primary, #e5e5e5);
+    color: var(--primary-foreground, #111);
+    border-color: var(--primary, #e5e5e5);
+    font-weight: 600;
+  }
+
+  .pill-btn .num {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    opacity: 0.7;
+  }
+
+  .toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    background: var(--secondary, rgba(255,255,255,0.06));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: calc(var(--radius, 8px) * 0.75);
+    padding: 2px;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #a0a0a0);
+    font-family: var(--font-sans, inherit);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: calc(var(--radius, 8px) * 0.55);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .seg-btn:hover { color: var(--foreground, #fff); }
+  .seg-btn.active {
+    background: var(--card, rgba(255,255,255,0.14));
+    color: var(--foreground, #fff);
+    font-weight: 600;
+  }
+
+  .depth-toggle {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--muted-foreground, #a0a0a0);
+    font-family: var(--font-mono, monospace);
+    font-size: 10.5px;
+    padding: 4px 8px;
+    border-radius: calc(var(--radius, 8px) * 0.65);
+    cursor: pointer;
+  }
+  .depth-toggle.active {
+    border-color: var(--info, #38bdf8);
+    color: var(--info, #38bdf8);
+    background: var(--accent-surface, rgba(56,189,248,0.12));
+  }
+
+  /* Hero Stage Card */
+  .stage-card {
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .stage-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-title-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .stage-title {
+    font-size: 15px;
+    font-weight: 650;
+    color: var(--foreground, #fff);
+    letter-spacing: -0.01em;
+  }
+
+  .stage-inspo {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #999);
+  }
+
+  .safety-badge {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border, rgba(255,255,255,0.16));
+    color: var(--success, #4ade80);
+    background: rgba(74, 222, 128, 0.08);
+    white-space: nowrap;
+  }
+  .safety-badge.baseline {
+    color: var(--muted-foreground, #aaa);
+    background: var(--secondary, rgba(255,255,255,0.06));
+  }
+
+  /* Optical Lens Frame */
+  .lens-shell {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 578 / 324;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #020503;
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: inset 0 0 24px rgba(0,0,0,0.85);
+  }
+
+  .lens-shell.mode-mirror {
+    background: #000000;
+  }
+
+  .lens-shell.mode-world {
+    background: #0b1015;
+  }
+
+  /* Simulated real-world optical passthrough backdrop (street/office dusk) */
+  .world-bg {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+    background:
+      radial-gradient(circle at 78% 24%, rgba(255, 198, 130, 0.34) 0%, transparent 22%),
+      radial-gradient(circle at 22% 32%, rgba(130, 185, 255, 0.25) 0%, transparent 28%),
+      radial-gradient(ellipse at 52% 88%, rgba(80, 95, 115, 0.45) 0%, transparent 55%),
+      linear-gradient(180deg, #1b2735 0%, #263342 42%, #192028 65%, #11151a 100%);
+  }
+  .lens-shell.mode-world .world-bg {
+    opacity: 1;
+  }
+
+  .world-shapes {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.42;
+    filter: blur(2.5px);
+  }
+
+  .lens-svg-wrap {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+  }
+
+  .lens-shell.mode-world .lens-svg-wrap {
+    mix-blend-mode: screen;
+  }
+
+  .lens-shell svg.hud-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .lens-shell.mode-green svg.hud-svg,
+  .lens-shell.mode-world svg.hud-svg {
+    filter: drop-shadow(0 0 1.4px rgba(68, 255, 122, 0.38));
+  }
+
+  /* Subtle waveguide scan/optical vignette */
+  .lens-vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 68%, rgba(0,0,0,0.38) 100%);
+  }
+  .lens-shell.mode-mirror .lens-vignette { display: none; }
+
+  /* Hardware telemetry grid */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @media (max-width: 540px) {
+    .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .metric-box {
+    background: var(--secondary, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: calc(var(--radius, 8px) * 0.75);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .metric-label {
+    font-family: var(--font-mono, monospace);
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground, #8c8c8c);
+  }
+
+  .metric-val {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground, #f0f0f0);
+  }
+
+  .metric-sub {
+    font-size: 10.5px;
+    color: var(--muted-foreground, #999);
+  }
+
+  .concept-notes {
+    font-size: 12px;
+    color: var(--muted-foreground, #b0b0b0);
+    line-height: 1.5;
+    border-top: 1px solid var(--border, rgba(255,255,255,0.1));
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .concept-notes strong { color: var(--foreground, #fff); font-weight: 600; }
+
+  /* Gallery */
+  .gallery-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .gallery-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-family: var(--font-mono, monospace);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground, #999);
+    padding: 0 2px;
+  }
+
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 540px) {
+    .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .gallery-card {
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 8px);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 120ms ease, transform 120ms ease;
+  }
+
+  .gallery-card:hover {
+    border-color: var(--ring, rgba(255,255,255,0.35));
+    transform: translateY(-1px);
+  }
+
+  .gallery-card.active {
+    border-color: var(--primary, #fff);
+    box-shadow: 0 0 0 1px var(--primary, #fff);
+  }
+
+  .thumb-lens {
+    width: 100%;
+    aspect-ratio: 578 / 324;
+    border-radius: 5px;
+    overflow: hidden;
+    background: #020503;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .thumb-lens.mode-mirror { background: #000; }
+  .thumb-lens svg { display: block; width: 100%; height: 100%; }
+
+  .gallery-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .gallery-name {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--foreground, #fff);
+  }
+
+  .gallery-lit {
+    font-family: var(--font-mono, monospace);
+    font-size: 9.5px;
+    color: var(--muted-foreground, #999);
+  }
+
+  .gallery-tag {
+    font-size: 10.5px;
+    color: var(--muted-foreground, #999);
+    line-height: 1.3;
+  }
+</style>
+</head>
+<body>
+<div class="root">
+  <!-- Controls -->
+  <div class="controls-stack">
+    <div class="concept-strip" id="conceptStrip"></div>
+    <div class="toolbar-row">
+      <div class="seg-group" id="screenTabs">
+        <button class="seg-btn active" data-screen="launcher">Launcher</button>
+        <button class="seg-btn" data-screen="music">Music</button>
+        <button class="seg-btn" data-screen="settings">Settings</button>
+        <button class="seg-btn" data-screen="glanceboard">Glanceboard</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <div class="seg-group" id="modeTabs">
+          <button class="seg-btn active" data-mode="green">G2 Green</button>
+          <button class="seg-btn" data-mode="world">Passthrough</button>
+          <button class="seg-btn" data-mode="mirror">4bpp Mirror</button>
+        </div>
+        <button class="depth-toggle" id="depthToggle" title="Show binocular stereo depth planes (z)">z-Depth</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Stage -->
+  <div class="stage-card">
+    <div class="stage-header">
+      <div class="stage-title-wrap">
+        <span class="stage-title" id="stageTitle"></span>
+        <span class="stage-inspo" id="stageInspo"></span>
+      </div>
+      <span class="safety-badge" id="stageSafety"></span>
+    </div>
+
+    <div class="lens-shell mode-green" id="heroLens">
+      <div class="world-bg">
+        <svg class="world-shapes" viewBox="0 0 578 324" preserveAspectRatio="xMidYMid slice">
+          <!-- Subtle out-of-focus street/desk depth scene -->
+          <rect x="0" y="196" width="578" height="128" fill="#182028"/>
+          <polygon points="0,210 180,150 390,150 578,210 578,324 0,324" fill="#1f2933"/>
+          <rect x="44" y="42" width="110" height="150" rx="4" fill="#2a3846"/>
+          <rect x="64" y="66" width="22" height="32" fill="#e9c89b" opacity="0.55"/>
+          <rect x="102" y="66" width="22" height="32" fill="#9bc5e9" opacity="0.45"/>
+          <rect x="410" y="28" width="128" height="168" rx="4" fill="#24313d"/>
+          <rect x="434" y="54" width="32" height="44" fill="#ffd9a8" opacity="0.48"/>
+          <rect x="480" y="54" width="32" height="44" fill="#a8d1ff" opacity="0.35"/>
+          <line x1="289" y1="168" x2="289" y2="324" stroke="#64748b" stroke-width="3" stroke-dasharray="16 14" opacity="0.35"/>
+        </svg>
+      </div>
+      <div class="lens-svg-wrap" id="heroSvgWrap"></div>
+      <div class="lens-vignette"></div>
+    </div>
+
+    <div class="metrics-grid" id="metricsGrid"></div>
+    <div class="concept-notes" id="conceptNotes"></div>
+  </div>
+
+  <!-- All 6 Redesigns Comparison Gallery -->
+  <div class="gallery-section">
+    <div class="gallery-header">
+      <span>All 6 Redesign Directions — click any to inspect</span>
+      <span id="galleryScreenLabel">LAUNCHER · 578×324 · 4-BIT</span>
+    </div>
+    <div class="gallery-grid" id="galleryGrid"></div>
+  </div>
+</div>
+
+<script>
+// Exact 4-bit (16-level, 0..15) hardware luminance LUT with G2 micro-LED perceptual gamma (~2.2)
+// Level 0 is transparent/off on the waveguide. Levels 1..15 map to authentic micro-LED steps.
+function levelColor(level, mode) {
+  const n = Math.max(0, Math.min(15, Math.round(level)));
+  if (n === 0) return 'transparent';
+  // Perceptual curve: on waveguide even level 1 is faintly visible; level 15 is full peak brightness
+  const norm = Math.pow(n / 15, 0.72);
+  if (mode === 'mirror') {
+    const v = Math.round((n / 15) * 255);
+    return `rgb(${v},${v},${v})`;
+  }
+  // G2 phosphor monochrome green (525nm peak micro-LED)
+  const r = Math.round(norm * 88);
+  const g = Math.round(40 + norm * 215);
+  const b = Math.round(norm * 124);
+  if (mode === 'world') {
+    const a = (0.16 + norm * 0.84).toFixed(3);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  return `rgb(${r},${g},${b})`;
+}
+
+// Reusable crisp SVG icon paths (24x24 viewBox, designed for 1.5–2px waveguide strokes)
+const ICONS = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5Z"/>',
+  eye: '<path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  music: '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  map: '<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>',
+  drop: '<path d="M12 2.8C12 2.8 5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.8 12 2.8Z"/><circle cx="12" cy="14.5" r="2"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/>',
+  scroll: '<path d="M8 4h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="12" y2="17"/>',
+  term: '<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 10 10.5 12.5 7 15"/><line x1="12.5" y1="15" x2="17" y2="15"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 14.5"/><line x1="9" y1="2.5" x2="15" y2="2.5"/>',
+  mic: '<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17" x2="12" y2="21.5"/>',
+  cloud: '<path d="M7.5 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.4 9.2 4 4 0 0 0 7.5 18.5Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="21"/><line x1="3" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="21" y2="12"/><line x1="5.6" y1="5.6" x2="7.4" y2="7.4"/><line x1="16.6" y1="16.6" x2="18.4" y2="18.4"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/>',
+  spark: '<path d="M12 3l2.2 6.2L20.5 11.5l-6.3 2.3L12 20l-2.2-6.2L3.5 11.5l6.3-2.3Z"/>',
+  play: '<polygon points="7 5 19 12 7 19"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+};
+
+function icon(name, x, y, size, color, strokeWidth = 1.8, fill = 'none') {
+  const s = size / 24;
+  return `<g transform="translate(${x},${y}) scale(${s.toFixed(4)})" fill="${fill}" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.grid}</g>`;
+}
+
+// Dithered 4bpp mini album artwork (pure procedural SVG pixels simulating cached 4bpp album bitmap)
+function albumArt(x, y, size, mode, radius = 0) {
+  const L = (n) => levelColor(n, mode);
+  const clipId = `alb_${x}_${y}_${size}`;
+  // Stylized geometric kraken/synthwave vinyl emblem in 4bpp shades
+  const s = size / 80;
+  return `
+    <defs><clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${radius}"/></clipPath></defs>
+    <g clip-path="url(#${clipId})">
+      <rect x="${x}" y="${y}" width="${size}" height="${size}" fill="${L(2)}"/>
+      <g transform="translate(${x},${y}) scale(${s.toFixed(4)})">
+        <rect x="0" y="0" width="80" height="80" fill="${L(2)}"/>
+        <circle cx="40" cy="40" r="34" fill="${L(3)}" stroke="${L(6)}" stroke-width="1"/>
+        <circle cx="40" cy="40" r="24" fill="${L(5)}" stroke="${L(9)}" stroke-width="1"/>
+        <circle cx="40" cy="36" r="14" fill="${L(13)}"/>
+        <circle cx="35" cy="35" r="2" fill="${L(1)}"/>
+        <circle cx="45" cy="35" r="2" fill="${L(1)}"/>
+        <path d="M16 62 Q28 46 40 52 Q52 58 64 44" fill="none" stroke="${L(11)}" stroke-width="3"/>
+        <path d="M10 70 Q32 54 44 64 Q56 72 72 56" fill="none" stroke="${L(8)}" stroke-width="2.5"/>
+        <rect x="6" y="6" width="18" height="3" fill="${L(12)}"/>
+        <rect x="6" y="12" width="11" height="2" fill="${L(7)}"/>
+      </g>
+      <rect x="${x+0.5}" y="${y+0.5}" width="${size-1}" height="${size-1}" rx="${radius}" fill="none" stroke="${L(5)}" stroke-width="1"/>
+    </g>
+  `;
+}
+
+// Stereo Depth X-Ray annotation overlay
+function depthTag(x, y, label, showDepth) {
+  if (!showDepth) return '';
+  return `<g>
+    <rect x="${x}" y="${y}" width="32" height="13" rx="3" fill="rgba(14,165,233,0.9)"/>
+    <text x="${x+16}" y="${y+9.5}" text-anchor="middle" font-family="Geist Mono, monospace" font-size="8.5" font-weight="600" fill="#00131f">${label}</text>
+  </g>`;
+}
+
+// App metadata shared across concepts
+const APPS = [
+  { id: 'glanceboard', name: 'Glanceboard', short: 'Glance', icon: 'eye', meta: '21° · 2 events', badge: 'LIVE' },
+  { id: 'music', name: 'Music', short: 'Music', icon: 'music', meta: 'Machines of Loving...', badge: 'PLAY' },
+  { id: 'terminal', name: 'Terminal', short: 'Terminal', icon: 'term', meta: 'claude-code · active', badge: '2 SES' },
+  { id: 'navigate', name: 'Navigate', short: 'Navigate', icon: 'map', meta: 'Home · 14 min', badge: 'GPS' },
+  { id: 'notifications', name: 'Notifications', short: 'Alerts', icon: 'bell', meta: '3 unread · Slack, Mail', badge: '3 NEW' },
+  { id: 'settings', name: 'Settings', short: 'Settings', icon: 'gear', meta: 'Display, Ring, AI', badge: '' },
+  { id: 'nightscout', name: 'Nightscout', short: 'Glucose', icon: 'drop', meta: '112 mg/dL →', badge: '112' },
+  { id: 'timers', name: 'Timers', short: 'Timers', icon: 'timer', meta: '04:12 remaining', badge: '04:12' },
+  { id: 'transcribe', name: 'Transcribe', short: 'Voice', icon: 'mic', meta: 'Whisper · Ready', badge: '' },
+  { id: 'weather', name: 'Weather', short: 'Weather', icon: 'cloud', meta: '21° Partly Cloudy', badge: '21°' },
+  { id: 'teleprompter', name: 'Teleprompter', short: 'Prompt', icon: 'scroll', meta: '3 scripts', badge: '' },
+  { id: 'compass', name: 'Compass', short: 'Compass', icon: 'compass', meta: '48° NE True', badge: '48°NE' },
+];
+
+// =========================================================================
+// CONCEPT DEFINITIONS
+// =========================================================================
+const CONCEPTS = [
+  {
+    id: 'current',
+    num: '00',
+    name: 'Current Faceclaw',
+    shortName: 'Current',
+    inspo: 'Baseline today · Roboto-Light 16 + full wireframe border',
+    vibe: 'Current baseline for comparison',
+    safety: 'Baseline (Today)',
+    isBaseline: true,
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~11.4%', sub: 'Heavy 44px strokes + box' },
+      { label: 'BLE & Atlas Cost', val: 'Medium', sub: '15× 44px icons + chrome' },
+      { label: 'Stereo Depth', val: 'Bar -2 · Win 0', sub: 'Minimal depth hierarchy' },
+      { label: 'Ring / Watch UX', val: '2-Stage Grid', sub: 'Row select → item select' },
+    ],
+    notes: '<strong>Why it feels dated:</strong> Spindly <code>Roboto-Light 16</code> everywhere with flat luminance contrast, thick 44px icon strokes next to thin text, a full outer wireframe box, solid white folder blobs, and a cramped bottom switcher bar with U-shaped tab cutouts.',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Outer rounded wireframe border + bottom bar (exact match to launcher.png / music-player.png)
+      const chrome = `
+        <rect x="1" y="1" width="576" height="287" rx="10" fill="none" stroke="${L(4)}" stroke-width="1"/>
+        <!-- Bottom switcher bar -->
+        ${icon('grid', 6, 294, 24, L(15), 2.1)}
+        <path d="M37 288 L37 318 Q37 323 42 323 L66 323 Q71 323 71 318 L71 288" fill="none" stroke="${L(8)}" stroke-width="1"/>
+        ${icon('gear', 42, 294, 24, L(15), 2.1)}
+        ${icon('term', 78, 294, 24, L(14), 2.1)}
+        <!-- Cluttered right status -->
+        <circle cx="326" cy="306" r="8" fill="none" stroke="${L(14)}" stroke-width="3"/>
+        <circle cx="350" cy="300" r="2.2" fill="${L(14)}"/><circle cx="358" cy="300" r="2.2" fill="${L(14)}"/><circle cx="366" cy="300" r="2.2" fill="${L(14)}"/>
+        <circle cx="350" cy="308" r="2.2" fill="${L(14)}"/><circle cx="358" cy="308" r="2.2" fill="${L(14)}"/><circle cx="366" cy="308" r="2.2" fill="${L(14)}"/>
+        <rect x="380" y="294" width="22" height="10" rx="1" fill="none" stroke="${L(11)}" stroke-width="1.2"/>
+        <rect x="382" y="296" width="14" height="6" fill="${L(11)}"/>
+        <rect x="380" y="308" width="22" height="10" rx="1" fill="none" stroke="${L(11)}" stroke-width="1.2"/>
+        <rect x="382" y="310" width="10" height="6" fill="${L(11)}"/>
+        <rect x="412" y="294" width="22" height="10" rx="1" fill="none" stroke="${L(11)}" stroke-width="1.2"/>
+        <rect x="414" y="296" width="16" height="6" fill="${L(11)}"/>
+        <rect x="412" y="308" width="22" height="10" rx="1" fill="none" stroke="${L(11)}" stroke-width="1.2"/>
+        <rect x="414" y="310" width="18" height="6" fill="${L(11)}"/>
+        <text x="570" y="311" text-anchor="end" font-family="Inter, sans-serif" font-weight="300" font-size="16" fill="${L(13)}">Sat 3 Oct 16:02</text>
+        ${depthTag(440, 290, 'z -2', depth)}
+      `;
+
+      if (screen === 'launcher') {
+        const items = [
+          { n: 'EvenHub Apps', ic: 'folder', fill: true }, { n: 'Files', ic: 'folder' }, { n: 'Games', ic: 'folder', fill: true },
+          { n: 'Glanceboard', ic: 'eye' }, { n: 'Music', ic: 'music' },
+          { n: 'Navigate', ic: 'map' }, { n: 'Nightscout', ic: 'drop' }, { n: 'Notifications', ic: 'bell' },
+          { n: 'Prototypes', ic: 'folder', fill: true }, { n: 'Roam', ic: 'compass' },
+          { n: 'Settings', ic: 'gear' }, { n: 'Teleprompter', ic: 'scroll' }, { n: 'Terminal', ic: 'term' },
+          { n: 'Timers', ic: 'timer' }, { n: 'Transcribe', ic: 'mic' },
+        ];
+        body += `<rect x="6" y="152" width="566" height="68" rx="6" fill="${L(1)}" stroke="${L(5)}" stroke-width="1"/>`;
+        items.forEach((it, i) => {
+          const col = i % 5, row = Math.floor(i / 5);
+          const cx = 58 + col * 114, cy = 12 + row * 72;
+          body += icon(it.ic, cx - 20, cy, 40, L(15), 2.3, it.fill ? L(15) : 'none');
+          body += `<text x="${cx}" y="${cy + 56}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="300" font-size="13.5" fill="${L(13)}">${it.n}</text>`;
+        });
+        body += icon('cloud', 38, 228, 36, L(15), 2.3);
+        body += `<text x="58" y="280" text-anchor="middle" font-family="Inter, sans-serif" font-weight="300" font-size="13.5" fill="${L(13)}">Weather</text>`;
+      } else if (screen === 'music') {
+        body += albumArt(12, 10, 104, mode, 0);
+        body += `<text x="130" y="27" font-family="Inter, sans-serif" font-weight="300" font-size="17" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="130" y="51" font-family="Inter, sans-serif" font-weight="300" font-size="15.5" fill="${L(10)}">The Fooming Shoggoths</text>`;
+        body += `<text x="130" y="73" font-family="Inter, sans-serif" font-weight="300" font-size="15" fill="${L(8)}">You Have Not Been A Good User</text>`;
+        body += `<text x="130" y="94" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${L(6)}">Spotify</text>`;
+        body += `<text x="130" y="114" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${L(10)}">0:16</text>`;
+        body += `<text x="556" y="114" text-anchor="end" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${L(10)}">3:53</text>`;
+        body += `<rect x="130" y="119" width="426" height="4" rx="2" fill="${L(2)}" stroke="${L(5)}" stroke-width="0.8"/>`;
+        body += `<rect x="130" y="119" width="32" height="4" rx="2" fill="${L(13)}"/>`;
+        body += `<line x1="190" y1="136" x2="190" y2="278" stroke="${L(4)}" stroke-width="1"/>`;
+        body += `<rect x="18" y="136" width="160" height="24" rx="5" fill="${L(1)}" stroke="${L(5)}" stroke-width="1"/>`;
+        ['Pause', 'Playlist', 'Browse library', 'Volume (0)', 'Next track', 'Previous track'].forEach((t, i) => {
+          body += `<text x="26" y="${153 + i * 24}" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${i===0?L(15):L(12)}">${t}</text>`;
+        });
+        body += `<rect x="200" y="136" width="356" height="24" rx="5" fill="none" stroke="${L(5)}" stroke-width="1"/>`;
+        ['> Machines of Loving Grace', 'You Have Not Been A Good User', 'Truth Won\'t Treat You Kind', 'I Knew the Name Before It Had One', 'Station 4', 'Feather Fall'].forEach((t, i) => {
+          body += `<text x="208" y="${153 + i * 24}" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${i===0?L(15):L(12)}">${t}</text>`;
+        });
+      } else if (screen === 'settings') {
+        body += `<line x1="164" y1="10" x2="164" y2="278" stroke="${L(4)}" stroke-width="1"/>`;
+        body += `<rect x="8" y="34" width="148" height="24" rx="5" fill="${L(1)}" stroke="${L(5)}" stroke-width="1"/>`;
+        ['Display', 'Customization', 'Voice', 'Assistant', 'API Keys', 'Phone display', 'Watch', 'Developer', 'About', 'Quit'].forEach((t, i) => {
+          body += `<text x="16" y="${26 + i * 25}" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${i===1?L(15):L(12)}">${t}</text>`;
+        });
+        [['Font', 'Roboto Light 16'], ['App switcher position', 'Bottom'], ['Depth', '+62 (nearer)'], ['Status bar position', 'With app switcher'], ['Battery indicators', 'Dense'], ['Animations', '▶'], ['Time format', '24-hour']].forEach(([k, v], i) => {
+          body += `<text x="184" y="${26 + i * 27}" font-family="Inter, sans-serif" font-weight="300" font-size="14.5" fill="${L(13)}">${k}</text>`;
+          body += `<text x="560" y="${26 + i * 27}" text-anchor="end" font-family="Inter, sans-serif" font-weight="300" font-size="14.5" fill="${L(14)}">${v}</text>`;
+        });
+      } else {
+        // Glanceboard 4 quadrants
+        body += `<line x1="289" y1="10" x2="289" y2="278" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<line x1="10" y1="144" x2="568" y2="144" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<text x="20" y="34" font-family="Inter, sans-serif" font-weight="300" font-size="13" fill="${L(8)}">Calendar</text>`;
+        body += `<text x="20" y="60" font-family="Inter, sans-serif" font-weight="300" font-size="15" fill="${L(14)}">16:30 Design Review</text>`;
+        body += `<text x="20" y="82" font-family="Inter, sans-serif" font-weight="300" font-size="13.5" fill="${L(10)}">18:00 Gym Session</text>`;
+        body += `<text x="304" y="34" font-family="Inter, sans-serif" font-weight="300" font-size="13" fill="${L(8)}">Weather</text>`;
+        body += `<text x="304" y="72" font-family="Inter, sans-serif" font-weight="300" font-size="28" fill="${L(15)}">21°C</text>`;
+        body += `<text x="380" y="70" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${L(10)}">Partly Cloudy</text>`;
+        body += `<text x="20" y="170" font-family="Inter, sans-serif" font-weight="300" font-size="13" fill="${L(8)}">Music</text>`;
+        body += `<text x="20" y="198" font-family="Inter, sans-serif" font-weight="300" font-size="15" fill="${L(14)}">Machines of Loving Grace</text>`;
+        body += `<text x="20" y="220" font-family="Inter, sans-serif" font-weight="300" font-size="13.5" fill="${L(9)}">The Fooming Shoggoths</text>`;
+        body += `<text x="304" y="170" font-family="Inter, sans-serif" font-weight="300" font-size="13" fill="${L(8)}">System</text>`;
+        body += `<text x="304" y="198" font-family="Inter, sans-serif" font-weight="300" font-size="14.5" fill="${L(13)}">G2 84% · R1 72% · Phone 91%</text>`;
+        body += `<text x="304" y="224" font-family="Inter, sans-serif" font-weight="300" font-size="14" fill="${L(10)}">Glucose: 112 mg/dL →</text>`;
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${body}${chrome}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // CONCEPT 1: LENS MATRIX (Nothing OS × Teenage Engineering × Faceclaw Lens)
+  // =========================================================================
+  {
+    id: 'lens',
+    num: '01',
+    name: 'Lens Matrix',
+    shortName: 'Lens Matrix',
+    inspo: 'Nothing OS × Teenage Engineering × Faceclaw Lens phone UI',
+    vibe: 'Dot-matrix industrial · 0px sharp',
+    safety: '0 Firmware Changes · Fonts Already in Repo',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~6.8%', sub: '40% less glare than today' },
+      { label: 'BLE & Atlas Cost', val: 'Very Low', sub: 'Doto + Geist Mono glyphs' },
+      { label: 'Stereo Depth', val: 'Bar -2 · Focus +2', sub: 'Inverted focus tag pops' },
+      { label: 'Ring / Watch UX', val: '1D + 2D Native', sub: 'High-contrast [ ] cursor' },
+    ],
+    notes: '<strong>Hardware match:</strong> Unifies the glasses with your existing <code>design/lens-redesign/</code> phone UI! Uses <code>Doto-Black.ttf</code> and <code>GeistMono</code> (already in <code>app/fonts/</code>), <code>radius: 0</code> crisp geometry, corner registration ticks instead of a perimeter box, and 5-dot battery pips that stay legible outdoors.',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Corner registration ticks (zero full perimeter box -> ultra transparent)
+      const ticks = `
+        <path d="M2 14 V2 H14 M564 2 H576 V14 M2 280 V292 H14 M564 292 H576 V280" fill="none" stroke="${L(5)}" stroke-width="1"/>
+      `;
+      // Crisp top telemetry strip (recessed z -2)
+      const topBar = (section) => `
+        <text x="14" y="18" font-family="Geist Mono, monospace" font-size="10.5" font-weight="600" letter-spacing="1.4" fill="${L(9)}">01 // ${section}</text>
+        <line x1="14" y1="26" x2="564" y2="26" stroke="${L(3)}" stroke-width="1"/>
+        <!-- Dot-matrix battery pips (G2 & R1) -->
+        <text x="366" y="18" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">G2</text>
+        ${[0,1,2,3,4].map(i=>`<rect x="${384+i*6}" y="12" width="4" height="4" fill="${i<4?L(13):L(3)}"/>`).join('')}
+        <text x="422" y="18" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">R1</text>
+        ${[0,1,2,3,4].map(i=>`<rect x="${440+i*6}" y="12" width="4" height="4" fill="${i<3?L(12):L(3)}"/>`).join('')}
+        <!-- Notification dot counter -->
+        <rect x="478" y="8" width="22" height="13" fill="${L(14)}"/>
+        <text x="489" y="17.5" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9.5" font-weight="600" fill="${L(1)}">3</text>
+        <!-- Dot-matrix clock -->
+        <text x="564" y="19" text-anchor="end" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="16" letter-spacing="1" fill="${L(15)}">16:02</text>
+        ${depthTag(322, 6, 'z -2', depth)}
+      `;
+      // Bottom minimal switcher strip
+      const dock = (activeIdx) => {
+        const tabs = ['LAUNCH', 'MUSIC', 'TERM', 'SET'];
+        return `
+          <line x1="14" y1="296" x2="564" y2="296" stroke="${L(3)}" stroke-width="1"/>
+          ${tabs.map((t, i) => {
+            const tx = 14 + i * 74;
+            const act = i === activeIdx;
+            return act
+              ? `<rect x="${tx}" y="301" width="66" height="19" fill="${L(15)}"/><text x="${tx+33}" y="314" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" font-weight="600" letter-spacing="0.8" fill="${L(1)}">${t}</text>`
+              : `<rect x="${tx}" y="301" width="66" height="19" fill="none" stroke="${L(3)}" stroke-width="1"/><text x="${tx+33}" y="314" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" letter-spacing="0.8" fill="${L(8)}">${t}</text>`;
+          }).join('')}
+          <text x="564" y="314" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="0.8" fill="${L(6)}">SAT 03 OCT · RING SCROLL</text>
+        `;
+      };
+
+      if (screen === 'launcher') {
+        body += topBar('APPS');
+        // Clean 4x3 technical grid with sharp square focus cell + corner brackets
+        const gridApps = APPS.slice(0, 12);
+        gridApps.forEach((app, i) => {
+          const col = i % 4, row = Math.floor(i / 4);
+          const x = 18 + col * 138, y = 38 + row * 82;
+          const sel = i === 2; // Terminal selected
+          if (sel) {
+            body += `<rect x="${x}" y="${y}" width="130" height="74" fill="${L(2)}" stroke="${L(14)}" stroke-width="1.4"/>`;
+            body += `<rect x="${x}" y="${y}" width="130" height="16" fill="${L(15)}"/>`;
+            body += `<text x="${x+6}" y="${y+11.5}" font-family="Geist Mono, monospace" font-size="9.5" font-weight="600" fill="${L(1)}">03 · ACTIVE</text>`;
+            body += icon(app.icon, x + 10, y + 26, 22, L(15), 1.8);
+            body += `<text x="${x+40}" y="${y+41}" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13.5" fill="${L(15)}">${app.short}</text>`;
+            body += `<text x="${x+40}" y="${y+56}" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(10)}">${app.badge || 'OPEN'}</text>`;
+            body += depthTag(x + 94, y + 54, 'z +2', depth);
+          } else {
+            body += `<rect x="${x}" y="${y}" width="130" height="74" fill="none" stroke="${L(2)}" stroke-width="1"/>`;
+            body += `<text x="${x+8}" y="${y+15}" font-family="Geist Mono, monospace" font-size="9" fill="${L(5)}">${String(i+1).padStart(2,'0')}</text>`;
+            if (app.badge) body += `<text x="${x+122}" y="${y+15}" text-anchor="end" font-family="Geist Mono, monospace" font-size="8.5" fill="${L(7)}">${app.badge}</text>`;
+            body += icon(app.icon, x + 10, y + 28, 22, L(11), 1.6);
+            body += `<text x="${x+40}" y="${y+43}" font-family="Space Grotesk, sans-serif" font-weight="500" font-size="13" fill="${L(12)}">${app.short}</text>`;
+          }
+        });
+        body += dock(0);
+      } else if (screen === 'music') {
+        body += topBar('AUDIO // SPOTIFY');
+        body += albumArt(18, 40, 108, mode, 0);
+        body += `<text x="142" y="54" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(7)}">NOW PLAYING · 01 / 06</text>`;
+        body += `<text x="142" y="78" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="19" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="142" y="99" font-family="Geist Mono, monospace" font-size="12" fill="${L(10)}">THE FOOMING SHOGGOTHS</text>`;
+        // Segmented dot-matrix scrubber (Teenage Engineering vibe)
+        body += `<text x="142" y="130" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="17" fill="${L(15)}">0:16</text>`;
+        body += `<text x="560" y="130" text-anchor="end" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="17" fill="${L(7)}">3:53</text>`;
+        for (let i = 0; i < 48; i++) {
+          const lit = i < 7;
+          body += `<rect x="${142 + i * 8.7}" y="139" width="5.5" height="${i===6?10:6}" fill="${lit ? L(15) : L(3)}"/>`;
+        }
+        // Bottom split: transport actions + queue
+        body += `<line x1="18" y1="162" x2="560" y2="162" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<line x1="186" y1="162" x2="186" y2="286" stroke="${L(3)}" stroke-width="1"/>`;
+        ['PAUSE', 'NEXT TRACK', 'PREV TRACK', 'VOLUME  60%', 'QUEUE'].forEach((t, i) => {
+          const y = 172 + i * 22;
+          if (i === 0) {
+            body += `<rect x="18" y="${y}" width="156" height="19" fill="${L(15)}"/>`;
+            body += `<text x="26" y="${y+13}" font-family="Geist Mono, monospace" font-size="10.5" font-weight="600" fill="${L(1)}">▸ ${t}</text>`;
+            body += depthTag(138, y+3, 'z +2', depth);
+          } else {
+            body += `<text x="26" y="${y+13}" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(10)}">  ${t}</text>`;
+          }
+        });
+        body += `<text x="200" y="182" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(6)}">UP NEXT</text>`;
+        ['01  Machines of Loving Grace', '02  You Have Not Been A Good User', '03  Truth Won\'t Treat You Kind', '04  Station 4'].forEach((t, i) => {
+          body += `<text x="200" y="${204 + i * 21}" font-family="Space Grotesk, sans-serif" font-size="12.5" fill="${i===0?L(15):L(9)}">${t}</text>`;
+        });
+        body += dock(1);
+      } else if (screen === 'settings') {
+        body += topBar('SYSTEM // CUSTOMIZATION');
+        body += `<line x1="168" y1="26" x2="168" y2="296" stroke="${L(3)}" stroke-width="1"/>`;
+        ['DISPLAY', 'CUSTOMIZE', 'VOICE', 'ASSISTANT', 'WATCH / RING', 'DEVELOPER'].forEach((t, i) => {
+          const y = 42 + i * 38;
+          if (i === 1) {
+            body += `<rect x="14" y="${y}" width="144" height="28" fill="${L(15)}"/>`;
+            body += `<text x="24" y="${y+18}" font-family="Geist Mono, monospace" font-size="11" font-weight="600" letter-spacing="0.8" fill="${L(1)}">${t}</text>`;
+            body += depthTag(122, y+7, 'z +2', depth);
+          } else {
+            body += `<text x="24" y="${y+18}" font-family="Geist Mono, monospace" font-size="11" letter-spacing="0.8" fill="${L(9)}">${t}</text>`;
+          }
+        });
+        const rows = [
+          ['FONT FACE', 'GEIST MONO 16'],
+          ['SWITCHER', 'BOTTOM DOCK'],
+          ['STEREO DEPTH', '+62 NEAR'],
+          ['WINDOW FRAME', 'CORNER TICKS'],
+          ['BATTERY STYLE', 'DOT MATRIX'],
+          ['TIME FORMAT', '24H'],
+        ];
+        rows.forEach(([k, v], i) => {
+          const y = 46 + i * 40;
+          body += `<text x="186" y="${y+14}" font-family="Geist Mono, monospace" font-size="10.5" letter-spacing="0.8" fill="${L(8)}">${k}</text>`;
+          body += `<text x="560" y="${y+14}" text-anchor="end" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13.5" fill="${L(15)}">${v}</text>`;
+          body += `<line x1="186" y1="${y+27}" x2="560" y2="${y+27}" stroke="${L(2)}" stroke-width="1"/>`;
+        });
+        body += dock(3);
+      } else {
+        body += topBar('GLANCEBOARD');
+        body += `<line x1="289" y1="36" x2="289" y2="286" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<line x1="14" y1="162" x2="564" y2="162" stroke="${L(3)}" stroke-width="1"/>`;
+        // Q1: Giant Doto clock + date
+        body += `<text x="18" y="50" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(7)}">LOCAL TIME</text>`;
+        body += `<text x="18" y="114" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="56" letter-spacing="2" fill="${L(15)}">16:02</text>`;
+        body += `<text x="18" y="142" font-family="Geist Mono, monospace" font-size="11" fill="${L(9)}">SAT 03 OCT · 21°C PARTLY CLOUDY</text>`;
+        // Q2: Next Event
+        body += `<text x="304" y="50" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(7)}">NEXT UP · IN 28M</text>`;
+        body += `<rect x="304" y="64" width="4" height="44" fill="${L(15)}"/>`;
+        body += `<text x="318" y="82" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="16" fill="${L(15)}">Design Review</text>`;
+        body += `<text x="318" y="102" font-family="Geist Mono, monospace" font-size="11" fill="${L(9)}">16:30 – 17:15 · STUDIO</text>`;
+        body += `<text x="304" y="142" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(6)}">18:00  GYM SESSION</text>`;
+        // Q3: Now Playing
+        body += `<text x="18" y="182" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(7)}">SPOTIFY · PLAYING</text>`;
+        body += `<text x="18" y="210" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="15.5" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="18" y="232" font-family="Geist Mono, monospace" font-size="11" fill="${L(9)}">THE FOOMING SHOGGOTHS</text>`;
+        for (let i = 0; i < 26; i++) body += `<rect x="${18+i*9.5}" y="252" width="6" height="5" fill="${i<6?L(14):L(3)}"/>`;
+        // Q4: Telemetry (Nightscout + Devices)
+        body += `<text x="304" y="182" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(7)}">BIOMETRICS // LINK</text>`;
+        body += `<text x="304" y="226" font-family="Doto, Geist Mono, monospace" font-weight="800" font-size="36" fill="${L(15)}">112</text>`;
+        body += `<text x="382" y="212" font-family="Geist Mono, monospace" font-size="11" fill="${L(10)}">mg/dL →</text>`;
+        body += `<text x="382" y="228" font-family="Geist Mono, monospace" font-size="10" fill="${L(7)}">+2 · 3M AGO</text>`;
+        body += `<text x="304" y="264" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(9)}">G2 84% · R1 72% · PH 91%</text>`;
+        body += dock(0);
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${ticks}${body}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // CONCEPT 2: AERO HUD (Aviation / Fighter-Jet Optical Sight Minimalism)
+  // =========================================================================
+  {
+    id: 'aero',
+    num: '02',
+    name: 'Aero HUD',
+    shortName: 'Aero HUD',
+    inspo: 'Aviation HUD × ArduPilot OSD × Optical Waveguide',
+    vibe: 'Frameless · lowest visual obstruction',
+    safety: '0 Firmware Changes · Lowest Power',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~4.9%', sub: 'Maximum real-world clarity' },
+      { label: 'BLE & Atlas Cost', val: 'Minimal', sub: '1px lines + cached glyphs' },
+      { label: 'Stereo Depth', val: 'HUD -2 · Reticle +4', sub: 'True optical sight layers' },
+      { label: 'Ring / Watch UX', val: 'Tactical Ladder', sub: 'Right-edge scroll tape' },
+    ],
+    notes: '<strong>Best for walking & outdoors:</strong> Removes all enclosing borders and boxes so ~95% of your lens stays pure transparent glass. Uses aviation-style <strong>corner brackets, a recessed top horizon tape, and a right-side scroll ladder</strong> with a stereo-elevated focus reticle.',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Open optical horizon top strip (no enclosing frame!)
+      const horizon = (modeLabel) => `
+        <line x1="24" y1="26" x2="180" y2="26" stroke="${L(4)}" stroke-width="1"/>
+        <line x1="398" y1="26" x2="554" y2="26" stroke="${L(4)}" stroke-width="1"/>
+        <path d="M24 31 V26 M554 31 V26 M289 10 V15" stroke="${L(6)}" stroke-width="1"/>
+        <text x="289" y="28" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11" font-weight="600" letter-spacing="2" fill="${L(14)}">${modeLabel}</text>
+        <text x="24" y="19" font-family="Geist Mono, monospace" font-size="11" fill="${L(11)}">16:02</text>
+        <text x="72" y="19" font-family="Geist Mono, monospace" font-size="10" fill="${L(7)}">048° NE</text>
+        <text x="554" y="19" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(11)}">G2 84%  R1 72%  ●3</text>
+        ${depthTag(420, 4, 'z -2', depth)}
+      `;
+      // Right-edge aviation vertical scroll ladder (replaces chunky scrollbar)
+      const ladder = (posFrac) => {
+        const py = Math.round(64 + posFrac * 180);
+        let ticks = '';
+        for (let y = 56; y <= 264; y += 16) {
+          const maj = (y - 56) % 48 === 0;
+          ticks += `<line x1="${maj?550:556}" y1="${y}" x2="564" y2="${y}" stroke="${L(maj?6:3)}" stroke-width="1"/>`;
+        }
+        return `${ticks}<polygon points="544,${py} 551,${py-4} 551,${py+4}" fill="${L(15)}"/>`;
+      };
+      // Minimal bottom waypoint dock
+      const navFooter = (active) => `
+        <line x1="164" y1="302" x2="414" y2="302" stroke="${L(3)}" stroke-width="1"/>
+        <text x="289" y="316" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1.6" fill="${L(8)}">${active}</text>
+      `;
+
+      if (screen === 'launcher') {
+        body += horizon('SYS // LAUNCH');
+        body += ladder(0.25);
+        // Airy 3x3 floating optical grid with corner reticle brackets on focused item
+        const items = APPS.slice(0, 9);
+        items.forEach((app, i) => {
+          const col = i % 3, row = Math.floor(i / 3);
+          const x = 34 + col * 168, y = 54 + row * 78;
+          const sel = i === 3; // Navigate focused
+          if (sel) {
+            body += `<path d="M${x} ${y+12} V${y} H${x+14} M${x+140} ${y} H${x+154} V${y+12} M${x} ${y+52} V${y+64} H${x+14} M${x+140} ${y+64} H${x+154} V${y+52}" fill="none" stroke="${L(15)}" stroke-width="1.5"/>`;
+            body += `<rect x="${x+3}" y="${y+3}" width="148" height="58" fill="${L(1)}"/>`;
+            body += icon(app.icon, x + 14, y + 19, 24, L(15), 1.8);
+            body += `<text x="${x+48}" y="${y+30}" font-family="Geist Mono, monospace" font-weight="600" font-size="13" fill="${L(15)}">${app.short.toUpperCase()}</text>`;
+            body += `<text x="${x+48}" y="${y+47}" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(10)}">${app.meta}</text>`;
+            body += depthTag(x + 118, y - 6, 'z +4', depth);
+          } else {
+            body += icon(app.icon, x + 14, y + 19, 22, L(9), 1.5);
+            body += `<text x="${x+46}" y="${y+32}" font-family="Geist Mono, monospace" font-size="12" fill="${L(10)}">${app.short.toUpperCase()}</text>`;
+            body += `<text x="${x+46}" y="${y+47}" font-family="Geist Mono, monospace" font-size="9" fill="${L(5)}">${app.badge || 'READY'}</text>`;
+          }
+        });
+        body += navFooter('[ LAUNCH ]   MUSIC   TERMINAL   SETTINGS');
+      } else if (screen === 'music') {
+        body += horizon('AUDIO // DECK');
+        body += ladder(0.15);
+        // Floating minimal reticle around track info
+        body += `<path d="M28 60 V48 H44 M524 48 H540 V60" fill="none" stroke="${L(6)}" stroke-width="1"/>`;
+        body += albumArt(36, 58, 72, mode, 0);
+        body += `<text x="124" y="76" font-family="Geist Mono, monospace" font-weight="600" font-size="16" fill="${L(15)}">MACHINES OF LOVING GRACE</text>`;
+        body += `<text x="124" y="96" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(9)}">THE FOOMING SHOGGOTHS · SPOTIFY</text>`;
+        // Precision aviation tape progress bar
+        body += `<text x="124" y="122" font-family="Geist Mono, monospace" font-size="11" fill="${L(14)}">00:16</text>`;
+        body += `<line x1="170" y1="118" x2="480" y2="118" stroke="${L(4)}" stroke-width="1"/>`;
+        body += `<line x1="170" y1="118" x2="212" y2="118" stroke="${L(15)}" stroke-width="2.2"/>`;
+        body += `<polygon points="212,113 216,118 212,123 208,118" fill="${L(15)}"/>`;
+        body += `<text x="536" y="122" text-anchor="end" font-family="Geist Mono, monospace" font-size="11" fill="${L(8)}">03:53</text>`;
+        // Clean command list
+        ['PAUSE PLAYBACK', 'NEXT TRACK  ›', 'PREV TRACK  ‹', 'VOLUME  [||||||----] 60%', 'QUEUE (6)'].forEach((t, i) => {
+          const y = 160 + i * 26;
+          if (i === 0) {
+            body += `<rect x="34" y="${y-14}" width="3" height="18" fill="${L(15)}"/>`;
+            body += `<text x="48" y="${y}" font-family="Geist Mono, monospace" font-weight="600" font-size="12.5" fill="${L(15)}">›  ${t}</text>`;
+            body += depthTag(220, y-12, 'z +2', depth);
+          } else {
+            body += `<text x="48" y="${y}" font-family="Geist Mono, monospace" font-size="12" fill="${L(9)}">   ${t}</text>`;
+          }
+        });
+        body += navFooter('LAUNCH   [ MUSIC ]   TERMINAL   SETTINGS');
+      } else if (screen === 'settings') {
+        body += horizon('CONFIG // DISPLAY');
+        body += ladder(0.4);
+        const rows = [
+          ['OPTICAL FONT', 'GEIST MONO 16'],
+          ['SWITCHER MODE', 'MINIMAL TAPE'],
+          ['STEREO DEPTH', '+62 NEAR'],
+          ['PERIMETER FRAME', 'OFF (OPEN)'],
+          ['BRIGHTNESS CURVE', 'AUTO · 42%'],
+          ['SCROLL LADDER', 'ENABLED'],
+          ['TIME FORMAT', '24H ZULU'],
+        ];
+        rows.forEach(([k, v], i) => {
+          const y = 66 + i * 32;
+          const sel = i === 2;
+          if (sel) {
+            body += `<path d="M28 ${y-14} H36 M28 ${y-14} V${y+8} H36 M532 ${y-14} H524 M532 ${y-14} V${y+8} H524" fill="none" stroke="${L(15)}" stroke-width="1.4"/>`;
+            body += `<text x="46" y="${y}" font-family="Geist Mono, monospace" font-weight="600" font-size="12.5" fill="${L(15)}">${k}</text>`;
+            body += `<text x="514" y="${y}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="12.5" fill="${L(15)}">[ ${v} ]</text>`;
+            body += depthTag(254, y-12, 'z +2', depth);
+          } else {
+            body += `<text x="46" y="${y}" font-family="Geist Mono, monospace" font-size="12" fill="${L(9)}">${k}</text>`;
+            body += `<text x="514" y="${y}" text-anchor="end" font-family="Geist Mono, monospace" font-size="12" fill="${L(11)}">${v}</text>`;
+          }
+        });
+        body += navFooter('LAUNCH   MUSIC   TERMINAL   [ SETTINGS ]');
+      } else {
+        body += horizon('HUD // AMBIENT');
+        // Completely open center so user sees the real world! Telemetry anchored to corners
+        // Top-left: Heading + Weather
+        body += `<text x="28" y="64" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">WX // HDG</text>`;
+        body += `<text x="28" y="92" font-family="Geist Mono, monospace" font-weight="600" font-size="24" fill="${L(15)}">21°C</text>`;
+        body += `<text x="28" y="110" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(9)}">CLOUDY · 048° NE</text>`;
+        // Top-right: Next Calendar
+        body += `<text x="550" y="64" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">T-00:28 // CAL</text>`;
+        body += `<text x="550" y="88" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="14" fill="${L(15)}">DESIGN REVIEW</text>`;
+        body += `<text x="550" y="106" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(9)}">16:30 · STUDIO</text>`;
+        // Subtle center optical reticle (open center = clear real-world vision!)
+        body += `<path d="M276 162 H284 M294 162 H302 M289 150 V157" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<text x="289" y="178" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" letter-spacing="1.5" fill="${L(4)}">CLEAR FOV ZONE</text>`;
+        // Bottom-left: Audio
+        body += `<text x="28" y="246" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">AUDIO // ▶</text>`;
+        body += `<text x="28" y="266" font-family="Geist Mono, monospace" font-size="12" fill="${L(13)}">Machines of Loving Grace</text>`;
+        body += `<line x1="28" y1="276" x2="210" y2="276" stroke="${L(3)}" stroke-width="1"/><line x1="28" y1="276" x2="68" y2="276" stroke="${L(14)}" stroke-width="2"/>`;
+        // Bottom-right: Glucose / System
+        body += `<text x="550" y="246" text-anchor="end" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">BIO // NIGHTSCOUT</text>`;
+        body += `<text x="550" y="272" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="20" fill="${L(15)}">112 →</text>`;
+        body += navFooter('HUD ACTIVE · DOUBLE-TAP TO SLEEP');
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${body}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // CONCEPT 3: EVEN AIR (Even Realities Native × WatchOS × Dieter Rams)
+  // =========================================================================
+  {
+    id: 'air',
+    num: '03',
+    name: 'Even Air',
+    shortName: 'Even Air',
+    inspo: 'Even Realities × WatchOS × Dieter Rams minimalism',
+    vibe: 'Refined pills · calm optical hierarchy',
+    safety: '0 Firmware Changes · Native ROUNDED_RECT',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~7.2%', sub: 'Soft dim fills, crisp focus' },
+      { label: 'BLE & Atlas Cost', val: 'Low', sub: 'Inter TTF + ROUNDED_RECT' },
+      { label: 'Stereo Depth', val: 'Pill +2 · Bar -2', sub: 'Focused pill floats forward' },
+      { label: 'Ring / Watch UX', val: 'Silky Pill Slide', sub: 'Uses MenuHighlightMotion' },
+    ],
+    notes: '<strong>Closest to a luxury consumer OS:</strong> Keeps Faceclaw\'s familiar layout ergonomics, but upgrades <code>Roboto-Light</code> to <strong>Inter SemiBold + Regular weight hierarchy</strong>, ditches the clunky outer wireframe box for a floating low-luminance pill status bar, and uses hardware-accelerated smooth sliding capsules (<code>ROUNDED_RECT</code> radius 12–16).',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Floating minimal top pill bar (no full-width line)
+      const topPill = (title) => `
+        <text x="20" y="24" font-family="Inter, sans-serif" font-weight="600" font-size="14" fill="${L(14)}">${title}</text>
+        <rect x="380" y="7" width="180" height="24" rx="12" fill="${L(1)}" stroke="${L(3)}" stroke-width="1"/>
+        <circle cx="396" cy="19" r="3.5" fill="${L(13)}"/>
+        <text x="405" y="23" font-family="Inter, sans-serif" font-weight="500" font-size="11" fill="${L(11)}">3</text>
+        <line x1="422" y1="13" x2="422" y2="25" stroke="${L(3)}" stroke-width="1"/>
+        <text x="432" y="23" font-family="Inter, sans-serif" font-weight="500" font-size="11" fill="${L(10)}">84%</text>
+        <line x1="466" y1="13" x2="466" y2="25" stroke="${L(3)}" stroke-width="1"/>
+        <text x="548" y="23" text-anchor="end" font-family="Inter, sans-serif" font-weight="600" font-size="12" fill="${L(15)}">16:02</text>
+        ${depthTag(344, 12, 'z -2', depth)}
+      `;
+      // Floating centered bottom dock pill (replaces bottom-left U-tab strip)
+      const dockPill = (activeIdx) => {
+        const icons = ['grid', 'music', 'term', 'gear'];
+        return `
+          <rect x="194" y="286" width="190" height="32" rx="16" fill="${L(1)}" stroke="${L(4)}" stroke-width="1"/>
+          ${icons.map((ic, i) => {
+            const cx = 212 + i * 44;
+            const act = i === activeIdx;
+            return act
+              ? `<rect x="${cx-10}" y="290" width="38" height="24" rx="12" fill="${L(15)}"/>${icon(ic, cx, 293, 18, L(1), 2.1)}`
+              : icon(ic, cx, 293, 18, L(9), 1.6);
+          }).join('')}
+        `;
+      };
+
+      if (screen === 'launcher') {
+        body += topPill('Apps');
+        // Airy 4x2 refined icon grid with generous whitespace + subtle pill focus
+        const items = APPS.slice(0, 8);
+        items.forEach((app, i) => {
+          const col = i % 4, row = Math.floor(i / 4);
+          const x = 22 + col * 136, y = 50 + row * 108;
+          const sel = i === 1; // Music selected
+          if (sel) {
+            body += `<rect x="${x}" y="${y}" width="124" height="94" rx="16" fill="${L(2)}" stroke="${L(14)}" stroke-width="1.5"/>`;
+            body += `<circle cx="${x+62}" cy="${y+36}" r="20" fill="${L(15)}"/>`;
+            body += icon(app.icon, x + 51, y + 25, 22, L(1), 2);
+            body += `<text x="${x+62}" y="${y+76}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600" font-size="13" fill="${L(15)}">${app.short}</text>`;
+            body += depthTag(x + 86, y + 6, 'z +2', depth);
+          } else {
+            body += `<circle cx="${x+62}" cy="${y+36}" r="20" fill="${L(1)}" stroke="${L(4)}" stroke-width="1"/>`;
+            body += icon(app.icon, x + 51, y + 25, 22, L(12), 1.6);
+            body += `<text x="${x+62}" y="${y+76}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="400" font-size="12.5" fill="${L(10)}">${app.short}</text>`;
+          }
+        });
+        // Subtle page dots
+        body += `<circle cx="281" cy="272" r="2.5" fill="${L(14)}"/><circle cx="295" cy="272" r="2.5" fill="${L(4)}"/>`;
+        body += dockPill(0);
+      } else if (screen === 'music') {
+        body += topPill('Now Playing');
+        body += albumArt(24, 52, 112, mode, 14);
+        body += `<text x="156" y="76" font-family="Inter, sans-serif" font-weight="600" font-size="19" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="156" y="100" font-family="Inter, sans-serif" font-weight="400" font-size="14" fill="${L(10)}">The Fooming Shoggoths</text>`;
+        body += `<text x="156" y="120" font-family="Inter, sans-serif" font-weight="400" font-size="12" fill="${L(6)}">Spotify · Playing</text>`;
+        // Clean rounded progress bar
+        body += `<rect x="156" y="138" width="398" height="5" rx="2.5" fill="${L(2)}"/>`;
+        body += `<rect x="156" y="138" width="46" height="5" rx="2.5" fill="${L(15)}"/>`;
+        body += `<text x="156" y="159" font-family="Inter, sans-serif" font-size="11" fill="${L(8)}">0:16</text>`;
+        body += `<text x="554" y="159" text-anchor="end" font-family="Inter, sans-serif" font-size="11" fill="${L(8)}">3:53</text>`;
+        // Pill transport controls row
+        const ctrls = ['Previous', 'Pause', 'Next', 'Queue'];
+        ctrls.forEach((c, i) => {
+          const cx = 24 + i * 134;
+          const act = i === 1;
+          body += `<rect x="${cx}" y="186" width="122" height="36" rx="18" fill="${act?L(15):L(1)}" stroke="${act?L(15):L(4)}" stroke-width="1"/>`;
+          body += `<text x="${cx+61}" y="209" text-anchor="middle" font-family="Inter, sans-serif" font-weight="${act?600:500}" font-size="13" fill="${act?L(1):L(12)}">${c}</text>`;
+          if (act) body += depthTag(cx + 82, 176, 'z +2', depth);
+        });
+        body += `<text x="26" y="252" font-family="Inter, sans-serif" font-size="12" fill="${L(7)}">Up Next</text>`;
+        body += `<text x="88" y="252" font-family="Inter, sans-serif" font-weight="500" font-size="12.5" fill="${L(12)}">You Have Not Been A Good User  ·  4:12</text>`;
+        body += dockPill(1);
+      } else if (screen === 'settings') {
+        body += topPill('Settings');
+        // Clean left rail pills + spacious right detail sheet
+        ['Display', 'Style', 'Voice', 'Assistant', 'Watch'].forEach((t, i) => {
+          const y = 48 + i * 42;
+          const sel = i === 1;
+          if (sel) {
+            body += `<rect x="20" y="${y}" width="136" height="34" rx="17" fill="${L(15)}"/>`;
+            body += `<text x="38" y="${y+22}" font-family="Inter, sans-serif" font-weight="600" font-size="13.5" fill="${L(1)}">${t}</text>`;
+            body += depthTag(118, y-6, 'z +2', depth);
+          } else {
+            body += `<text x="38" y="${y+22}" font-family="Inter, sans-serif" font-weight="400" font-size="13.5" fill="${L(10)}">${t}</text>`;
+          }
+        });
+        const items = [
+          { k: 'Typography', v: 'Inter Medium' },
+          { k: 'Dock Style', v: 'Floating Pill' },
+          { k: 'Stereo Depth', v: '+62 Near' },
+          { k: 'Auto-hide Status', toggle: true },
+          { k: 'Smooth Animations', toggle: true },
+        ];
+        items.forEach((it, i) => {
+          const y = 50 + i * 44;
+          body += `<rect x="176" y="${y}" width="382" height="36" rx="10" fill="${i===0?L(1):'none'}" stroke="${i===0?L(5):L(2)}" stroke-width="1"/>`;
+          body += `<text x="192" y="${y+23}" font-family="Inter, sans-serif" font-weight="500" font-size="13.5" fill="${L(14)}">${it.k}</text>`;
+          if (it.toggle) {
+            body += `<rect x="506" y="${y+9}" width="36" height="18" rx="9" fill="${L(13)}"/>`;
+            body += `<circle cx="533" cy="${y+18}" r="6.5" fill="${L(1)}"/>`;
+          } else {
+            body += `<text x="542" y="${y+23}" text-anchor="end" font-family="Inter, sans-serif" font-weight="400" font-size="13" fill="${L(10)}">${it.v}</text>`;
+          }
+        });
+        body += dockPill(3);
+      } else {
+        body += topPill('Glanceboard');
+        // Softly rounded modular cards with breathing room (no hard intersecting crosshairs)
+        const cards = [
+          { x: 20, y: 46, w: 262, h: 108 },
+          { x: 296, y: 46, w: 262, h: 108 },
+          { x: 20, y: 166, w: 262, h: 106 },
+          { x: 296, y: 166, w: 262, h: 106 },
+        ];
+        cards.forEach(c => {
+          body += `<rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="14" fill="${L(1)}" stroke="${L(3)}" stroke-width="1"/>`;
+        });
+        // Card 1: Weather
+        body += icon('sun', 36, 62, 24, L(14), 1.7);
+        body += `<text x="72" y="84" font-family="Inter, sans-serif" font-weight="600" font-size="28" fill="${L(15)}">21°</text>`;
+        body += `<text x="132" y="76" font-family="Inter, sans-serif" font-weight="500" font-size="13" fill="${L(12)}">Partly Cloudy</text>`;
+        body += `<text x="132" y="93" font-family="Inter, sans-serif" font-size="11.5" fill="${L(7)}">H: 24° · L: 16°</text>`;
+        body += `<text x="36" y="136" font-family="Inter, sans-serif" font-size="12" fill="${L(8)}">Saturday, Oct 3</text>`;
+        // Card 2: Calendar
+        body += `<text x="312" y="69" font-family="Inter, sans-serif" font-weight="600" font-size="11" fill="${L(8)}">IN 28 MIN</text>`;
+        body += `<text x="312" y="96" font-family="Inter, sans-serif" font-weight="600" font-size="16" fill="${L(15)}">Design Review</text>`;
+        body += `<text x="312" y="118" font-family="Inter, sans-serif" font-size="12.5" fill="${L(9)}">16:30 – 17:15 · Studio</text>`;
+        body += `<text x="312" y="140" font-family="Inter, sans-serif" font-size="11.5" fill="${L(6)}">Next: Gym at 18:00</text>`;
+        // Card 3: Music
+        body += icon('music', 36, 184, 18, L(13), 1.8);
+        body += `<text x="62" y="198" font-family="Inter, sans-serif" font-weight="600" font-size="14" fill="${L(15)}">Machines of Loving...</text>`;
+        body += `<text x="36" y="220" font-family="Inter, sans-serif" font-size="12" fill="${L(9)}">The Fooming Shoggoths</text>`;
+        body += `<rect x="36" y="242" width="228" height="4" rx="2" fill="${L(3)}"/><rect x="36" y="242" width="52" height="4" rx="2" fill="${L(14)}"/>`;
+        // Card 4: Glucose + Devices
+        body += `<text x="312" y="188" font-family="Inter, sans-serif" font-weight="600" font-size="11" fill="${L(8)}">NIGHTSCOUT</text>`;
+        body += `<text x="312" y="226" font-family="Inter, sans-serif" font-weight="700" font-size="28" fill="${L(15)}">112</text>`;
+        body += `<text x="372" y="224" font-family="Inter, sans-serif" font-size="13" fill="${L(10)}">mg/dL →</text>`;
+        body += `<text x="312" y="254" font-family="Inter, sans-serif" font-size="11.5" fill="${L(8)}">G2 84%  ·  Ring 72%  ·  Phone 91%</text>`;
+        body += dockPill(0);
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${body}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // CONCEPT 4: PEBBLE / PLAYDATE MICRO (Playdate 1-bit × Pebble OS)
+  // =========================================================================
+  {
+    id: 'pebble',
+    num: '04',
+    name: 'Pebble / Playdate',
+    shortName: 'Pebble / 1-Bit',
+    inspo: 'Panic Playdate × Pebble OS × Casio LCD punch',
+    vibe: 'Bold graphic contrast · daylight-proof',
+    safety: '0 Firmware Changes · Pebble Icons in Repo',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~9.6%', sub: 'High contrast, zero washout' },
+      { label: 'BLE & Atlas Cost', val: 'Low', sub: '1-bit/2-bit tiles compress great' },
+      { label: 'Stereo Depth', val: 'Card +2 · Shadow 0', sub: 'Hard offset drop-borders' },
+      { label: 'Ring / Watch UX', val: 'Snappy Detents', sub: 'Instant unmistakable focus' },
+    ],
+    notes: '<strong>Daylight king:</strong> Inspired by Playdate and Pebble OS (note Faceclaw already bundles Pebble icons in <code>app/graphics/pebble-icons.ts</code>!). Uses <strong>bold inverted title ribbons, crisp 2px borders, hard +3px offset shadows (no blur!), and binary contrast</strong> so nothing ever washes out in bright sun.',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Iconic Pebble/Playdate inverted header bar
+      const header = (title) => `
+        <rect x="10" y="8" width="558" height="28" rx="4" fill="${L(15)}"/>
+        <text x="22" y="27" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="14" fill="${L(1)}">${title}</text>
+        <text x="556" y="27" text-anchor="end" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="14" fill="${L(1)}">16:02</text>
+        <rect x="434" y="14" width="46" height="16" rx="2" fill="none" stroke="${L(1)}" stroke-width="1.8"/>
+        <rect x="437" y="17" width="32" height="10" fill="${L(1)}"/>
+        <rect x="480" y="18" width="3" height="8" fill="${L(1)}"/>
+        ${depthTag(386, 15, 'z -2', depth)}
+      `;
+      // Chunky bottom bar
+      const footer = (active) => `
+        <line x1="10" y1="286" x2="568" y2="286" stroke="${L(14)}" stroke-width="2"/>
+        ${['APPS', 'MUSIC', 'TERM', 'SET'].map((t, i) => {
+          const x = 14 + i * 82;
+          const act = i === active;
+          return act
+            ? `<rect x="${x}" y="292" width="74" height="24" rx="3" fill="${L(15)}"/><text x="${x+37}" y="308" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="11" fill="${L(1)}">${t}</text>`
+            : `<rect x="${x}" y="292" width="74" height="24" rx="3" fill="none" stroke="${L(6)}" stroke-width="1.5"/><text x="${x+37}" y="308" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-size="11" fill="${L(11)}">${t}</text>`;
+        }).join('')}
+        <text x="564" y="308" text-anchor="end" font-family="Silkscreen, Geist Mono, monospace" font-size="10.5" fill="${L(12)}">SAT 3 OCT · 3 MSG</text>
+      `;
+
+      if (screen === 'launcher') {
+        body += header('FACECLAW // APPS');
+        const items = APPS.slice(0, 8);
+        items.forEach((app, i) => {
+          const col = i % 4, row = Math.floor(i / 4);
+          const x = 16 + col * 138, y = 50 + row * 114;
+          const sel = i === 0; // Glanceboard selected
+          if (sel) {
+            // Hard Playdate offset shadow!
+            body += `<rect x="${x+4}" y="${y+4}" width="126" height="98" rx="6" fill="${L(5)}"/>`;
+            body += `<rect x="${x}" y="${y}" width="126" height="98" rx="6" fill="${L(15)}"/>`;
+            body += icon(app.icon, x + 47, y + 18, 32, L(1), 2.4);
+            body += `<text x="${x+63}" y="${y+74}" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="11.5" fill="${L(1)}">${app.short.toUpperCase()}</text>`;
+            body += `<text x="${x+63}" y="${y+90}" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="9.5" fill="${L(3)}">● OPEN</text>`;
+            body += depthTag(x + 90, y - 6, 'z +2', depth);
+          } else {
+            body += `<rect x="${x}" y="${y}" width="126" height="98" rx="6" fill="none" stroke="${L(7)}" stroke-width="1.8"/>`;
+            body += icon(app.icon, x + 47, y + 18, 32, L(14), 2.1);
+            body += `<text x="${x+63}" y="${y+76}" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-size="11" fill="${L(13)}">${app.short.toUpperCase()}</text>`;
+          }
+        });
+        body += footer(0);
+      } else if (screen === 'music') {
+        body += header('NOW PLAYING');
+        // Playdate offset card for track
+        body += `<rect x="20" y="54" width="542" height="114" rx="6" fill="${L(4)}"/>`;
+        body += `<rect x="16" y="50" width="542" height="114" rx="6" fill="${L(1)}" stroke="${L(15)}" stroke-width="2"/>`;
+        body += albumArt(28, 62, 90, mode, 4);
+        body += `<text x="134" y="82" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="19" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="134" y="104" font-family="Geist Mono, monospace" font-weight="600" font-size="12" fill="${L(10)}">THE FOOMING SHOGGOTHS</text>`;
+        // Chunky block progress bar
+        body += `<rect x="134" y="122" width="406" height="14" rx="3" fill="none" stroke="${L(13)}" stroke-width="1.8"/>`;
+        body += `<rect x="137" y="125" width="58" height="8" fill="${L(15)}"/>`;
+        body += `<text x="134" y="152" font-family="Silkscreen, Geist Mono, monospace" font-size="10.5" fill="${L(14)}">0:16</text>`;
+        body += `<text x="540" y="152" text-anchor="end" font-family="Silkscreen, Geist Mono, monospace" font-size="10.5" fill="${L(9)}">3:53</text>`;
+        // Big chunky buttons
+        ['« PREV', '❚❚ PAUSE', 'NEXT »', 'VOL 60%'].forEach((b, i) => {
+          const bx = 16 + i * 138;
+          const act = i === 1;
+          if (act) body += `<rect x="${bx+3}" y="187" width="126" height="44" rx="5" fill="${L(5)}"/>`;
+          body += `<rect x="${bx}" y="184" width="126" height="44" rx="5" fill="${act?L(15):'none'}" stroke="${L(act?15:9)}" stroke-width="2"/>`;
+          body += `<text x="${bx+63}" y="211" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="12" fill="${act?L(1):L(14)}">${b}</text>`;
+          if (act) body += depthTag(bx + 88, 174, 'z +2', depth);
+        });
+        body += `<text x="18" y="264" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(10)}">NEXT UP ▸ You Have Not Been A Good User</text>`;
+        body += footer(1);
+      } else if (screen === 'settings') {
+        body += header('SETTINGS // STYLE');
+        const rows = [
+          ['FONT', 'TERMINUS / SILK'],
+          ['HIGH CONTRAST', 'ON'],
+          ['STEREO DEPTH', '+62'],
+          ['OFFSET SHADOWS', 'ON'],
+          ['TIME FORMAT', '24H'],
+        ];
+        rows.forEach(([k, v], i) => {
+          const y = 50 + i * 44;
+          const sel = i === 1;
+          if (sel) {
+            body += `<rect x="20" y="${y+3}" width="542" height="36" rx="4" fill="${L(5)}"/>`;
+            body += `<rect x="16" y="${y}" width="542" height="36" rx="4" fill="${L(15)}"/>`;
+            body += `<text x="30" y="${y+23}" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="12.5" fill="${L(1)}">▸ ${k}</text>`;
+            body += `<rect x="476" y="${y+7}" width="66" height="22" rx="3" fill="${L(1)}"/>`;
+            body += `<text x="509" y="${y+22}" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="11" fill="${L(15)}">${v}</text>`;
+            body += depthTag(270, y - 6, 'z +2', depth);
+          } else {
+            body += `<rect x="16" y="${y}" width="542" height="36" rx="4" fill="none" stroke="${L(5)}" stroke-width="1.5"/>`;
+            body += `<text x="30" y="${y+23}" font-family="Silkscreen, Geist Mono, monospace" font-size="12" fill="${L(13)}">  ${k}</text>`;
+            body += `<text x="542" y="${y+23}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="12" fill="${L(12)}">${v}</text>`;
+          }
+        });
+        body += footer(3);
+      } else {
+        body += header('TIMELINE // GLANCE');
+        // Pebble Timeline aesthetic: big bold clock left, upcoming cards right!
+        body += `<rect x="18" y="54" width="224" height="218" rx="6" fill="${L(4)}"/>`;
+        body += `<rect x="14" y="50" width="224" height="218" rx="6" fill="${L(1)}" stroke="${L(15)}" stroke-width="2"/>`;
+        body += `<text x="126" y="132" text-anchor="middle" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="52" fill="${L(15)}">16:02</text>`;
+        body += `<line x1="28" y1="154" x2="224" y2="154" stroke="${L(8)}" stroke-width="2"/>`;
+        body += icon('sun', 34, 172, 28, L(15), 2.2);
+        body += `<text x="74" y="194" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="22" fill="${L(15)}">21°C</text>`;
+        body += `<text x="34" y="232" font-family="Geist Mono, monospace" font-weight="600" font-size="11.5" fill="${L(11)}">SAT 03 OCT · CLOUDY</text>`;
+        body += `<text x="34" y="252" font-family="Geist Mono, monospace" font-weight="600" font-size="11.5" fill="${L(14)}">BG 112 mg/dL →</text>`;
+        // Right timeline stack (Pebble Timeline!)
+        const events = [
+          { t: '16:30', title: 'DESIGN REVIEW', sub: 'STUDIO · IN 28M', invert: true },
+          { t: 'NOW ▶', title: 'MACHINES OF LOVING', sub: 'FOOMING SHOGGOTHS', invert: false },
+          { t: '18:00', title: 'GYM SESSION', sub: 'DOWNTOWN CLUB', invert: false },
+        ];
+        events.forEach((ev, i) => {
+          const y = 50 + i * 76;
+          if (ev.invert) {
+            body += `<rect x="256" y="${y}" width="308" height="64" rx="5" fill="${L(15)}"/>`;
+            body += `<text x="270" y="${y+22}" font-family="Silkscreen, Geist Mono, monospace" font-weight="700" font-size="10.5" fill="${L(1)}">${ev.t}</text>`;
+            body += `<text x="270" y="${y+42}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="15.5" fill="${L(1)}">${ev.title}</text>`;
+            body += `<text x="270" y="${y+56}" font-family="Geist Mono, monospace" font-weight="600" font-size="10" fill="${L(3)}">${ev.sub}</text>`;
+            body += depthTag(526, y - 5, 'z +2', depth);
+          } else {
+            body += `<rect x="256" y="${y}" width="308" height="64" rx="5" fill="none" stroke="${L(9)}" stroke-width="1.8"/>`;
+            body += `<text x="270" y="${y+22}" font-family="Silkscreen, Geist Mono, monospace" font-size="10.5" fill="${L(10)}">${ev.t}</text>`;
+            body += `<text x="270" y="${y+42}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="14.5" fill="${L(15)}">${ev.title}</text>`;
+            body += `<text x="270" y="${y+56}" font-family="Geist Mono, monospace" font-size="10" fill="${L(9)}">${ev.sub}</text>`;
+          }
+        });
+        body += footer(0);
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${body}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // CONCEPT 5: ORBITAL DECK (Sony XMB × WatchOS Smart Stack — 1D Ring Native!)
+  // =========================================================================
+  {
+    id: 'orbital',
+    num: '05',
+    name: 'Orbital Deck',
+    shortName: 'Orbital Deck',
+    inspo: 'Sony XMB × WatchOS Smart Stack · 1D Ring-native',
+    vibe: 'Single-axis hero rail · live previews',
+    safety: '0 Firmware Changes · Rev35 DRAWS Slide',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~6.1%', sub: 'Single focal point = zero eye scan' },
+      { label: 'BLE & Atlas Cost', val: 'Low', sub: 'Only 5 icons visible at once' },
+      { label: 'Stereo Depth', val: 'Hero +4 · Rail 0', sub: 'Center hero card floats close' },
+      { label: 'Ring / Watch UX', val: '1-Stage Ring!', sub: 'Scroll rail → Click. No row mode!' },
+    ],
+    notes: '<strong>Rethinks the UX for the Even R1 Ring:</strong> Eliminates the awkward 2-stage row→item grid selection. Scrolling the ring glides a <strong>single horizontal/vertical focus deck</strong> where the centered hero app expands with <strong>live glanceable preview data</strong> (current song, next meeting, glucose, terminal status) before you even open it.',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Ultra-clean top breadcrumb bar
+      const topBar = (crumb) => `
+        <text x="22" y="22" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="12.5" letter-spacing="0.5" fill="${L(10)}">${crumb}</text>
+        <text x="556" y="22" text-anchor="end" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="13" fill="${L(14)}">84% · 16:02</text>
+        ${depthTag(434, 9, 'z -2', depth)}
+      `;
+      // Bottom subtle ring scroll indicator dots
+      const railDots = (activeIdx, count) => {
+        const startX = 289 - ((count - 1) * 14) / 2;
+        return Array.from({ length: count }, (_, i) =>
+          i === activeIdx
+            ? `<rect x="${startX + i * 14 - 8}" y="302" width="16" height="4" rx="2" fill="${L(15)}"/>`
+            : `<circle cx="${startX + i * 14}" cy="304" r="2.2" fill="${L(4)}"/>`
+        ).join('');
+      };
+
+      if (screen === 'launcher') {
+        body += topBar('DECK  /  2 OF 12');
+        // Left dimmed neighbors
+        body += `<rect x="16" y="106" width="84" height="112" rx="12" fill="none" stroke="${L(3)}" stroke-width="1"/>`;
+        body += icon('eye', 45, 134, 26, L(7), 1.5);
+        body += `<text x="58" y="186" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="11.5" fill="${L(7)}">Glance</text>`;
+        // Center-left HERO FOCUSED CARD with live preview!
+        body += `<rect x="116" y="64" width="256" height="196" rx="16" fill="${L(2)}" stroke="${L(15)}" stroke-width="1.8"/>`;
+        body += `<rect x="134" y="82" width="44" height="44" rx="12" fill="${L(15)}"/>`;
+        body += icon('music', 145, 93, 22, L(1), 2.1);
+        body += `<text x="192" y="102" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="20" fill="${L(15)}">Music</text>`;
+        body += `<text x="192" y="121" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(10)}">SPOTIFY · PLAYING</text>`;
+        body += `<line x1="134" y1="142" x2="354" y2="142" stroke="${L(4)}" stroke-width="1"/>`;
+        body += `<text x="134" y="168" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="14.5" fill="${L(14)}">Machines of Loving Grace</text>`;
+        body += `<text x="134" y="188" font-family="Inter, sans-serif" font-size="12" fill="${L(9)}">The Fooming Shoggoths</text>`;
+        body += `<rect x="134" y="206" width="220" height="4" rx="2" fill="${L(4)}"/><rect x="134" y="206" width="46" height="4" rx="2" fill="${L(15)}"/>`;
+        body += `<text x="134" y="240" font-family="Geist Mono, monospace" font-size="10" fill="${L(12)}">CLICK TO OPEN  ·  HOLD PAUSE</text>`;
+        body += depthTag(334, 56, 'z +4', depth);
+        // Right dimmed neighbors trailing off smoothly
+        body += `<rect x="388" y="96" width="102" height="132" rx="12" fill="${L(1)}" stroke="${L(5)}" stroke-width="1"/>`;
+        body += icon('term', 426, 128, 26, L(11), 1.6);
+        body += `<text x="439" y="178" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="500" font-size="12.5" fill="${L(11)}">Terminal</text>`;
+        body += `<text x="439" y="198" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9.5" fill="${L(7)}">2 ACTIVE</text>`;
+
+        body += `<rect x="504" y="112" width="64" height="100" rx="10" fill="none" stroke="${L(2)}" stroke-width="1"/>`;
+        body += icon('map', 524, 140, 22, L(5), 1.5);
+        body += `<text x="536" y="184" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="10.5" fill="${L(5)}">Nav</text>`;
+        body += railDots(1, 7);
+      } else if (screen === 'music') {
+        body += topBar('MUSIC  /  DECK');
+        // Hero centered vinyl card + single-axis action wheel on right
+        body += `<rect x="24" y="48" width="336" height="226" rx="16" fill="${L(1)}" stroke="${L(6)}" stroke-width="1.2"/>`;
+        body += albumArt(44, 66, 92, mode, 12);
+        body += `<text x="152" y="92" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="17" fill="${L(15)}">Machines of</text>`;
+        body += `<text x="152" y="114" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="17" fill="${L(15)}">Loving Grace</text>`;
+        body += `<text x="152" y="138" font-family="Inter, sans-serif" font-size="12" fill="${L(9)}">The Fooming Shoggoths</text>`;
+        body += `<rect x="44" y="182" width="296" height="5" rx="2.5" fill="${L(3)}"/><rect x="44" y="182" width="42" height="5" rx="2.5" fill="${L(15)}"/>`;
+        body += `<text x="44" y="206" font-family="Geist Mono, monospace" font-size="11" fill="${L(12)}">0:16</text>`;
+        body += `<text x="340" y="206" text-anchor="end" font-family="Geist Mono, monospace" font-size="11" fill="${L(7)}">3:53</text>`;
+        body += `<text x="44" y="246" font-family="Inter, sans-serif" font-size="11.5" fill="${L(7)}">Next: You Have Not Been A Good User</text>`;
+        // Right 1D scroll wheel (dimmed top/bottom, bright center!)
+        const wheel = [
+          { t: 'Previous', y: 78, lvl: 5, sz: 12 },
+          { t: 'Pause', y: 128, lvl: 15, sz: 15, sel: true },
+          { t: 'Next Track', y: 184, lvl: 9, sz: 13 },
+          { t: 'Volume 60%', y: 224, lvl: 6, sz: 12 },
+          { t: 'Queue', y: 260, lvl: 4, sz: 11 },
+        ];
+        wheel.forEach(w => {
+          if (w.sel) {
+            body += `<rect x="380" y="${w.y-24}" width="174" height="44" rx="12" fill="${L(15)}"/>`;
+            body += `<text x="467" y="${w.y+4}" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="${w.sz}" fill="${L(1)}">❚❚  ${w.t}</text>`;
+            body += depthTag(516, w.y - 30, 'z +4', depth);
+          } else {
+            body += `<text x="467" y="${w.y}" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="${w.sz}" fill="${L(w.lvl)}">${w.t}</text>`;
+          }
+        });
+        body += railDots(2, 5);
+      } else if (screen === 'settings') {
+        body += topBar('SETTINGS  /  WHEEL');
+        // Vertical 1D Focus Wheel (fisheye scale hierarchy — zero split-pane confusion on ring!)
+        const wheel = [
+          { k: 'Font Face', v: 'Space Grotesk 16', y: 66, lvl: 5, s: 12.5 },
+          { k: 'Switcher Style', v: 'Orbital Deck', y: 106, lvl: 9, s: 14 },
+          { k: 'Stereo Depth', v: '+62 (Nearer)', y: 162, lvl: 15, s: 17, sel: true },
+          { k: 'Battery Display', v: 'Compact %', y: 220, lvl: 9, s: 14 },
+          { k: 'Animations', v: 'Silky (Fast)', y: 260, lvl: 5, s: 12.5 },
+        ];
+        wheel.forEach(w => {
+          if (w.sel) {
+            body += `<rect x="34" y="${w.y-30}" width="510" height="52" rx="14" fill="${L(2)}" stroke="${L(15)}" stroke-width="1.6"/>`;
+            body += `<text x="54" y="${w.y+2}" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="${w.s}" fill="${L(15)}">${w.k}</text>`;
+            body += `<rect x="394" y="${w.y-17}" width="134" height="26" rx="13" fill="${L(15)}"/>`;
+            body += `<text x="461" y="${w.y}" text-anchor="middle" font-family="Geist Mono, monospace" font-weight="600" font-size="11" fill="${L(1)}">${w.v}</text>`;
+            body += depthTag(270, w.y - 36, 'z +4', depth);
+          } else {
+            body += `<text x="54" y="${w.y}" font-family="Space Grotesk, sans-serif" font-size="${w.s}" fill="${L(w.lvl)}">${w.k}</text>`;
+            body += `<text x="524" y="${w.y}" text-anchor="end" font-family="Geist Mono, monospace" font-size="${w.s-1.5}" fill="${L(w.lvl)}">${w.v}</text>`;
+          }
+        });
+        body += railDots(2, 6);
+      } else {
+        body += topBar('SMART STACK  /  1 OF 4');
+        // WatchOS Smart Stack style: large focused front card + peeking stacked cards beneath!
+        body += `<rect x="74" y="252" width="430" height="24" rx="12" fill="none" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<rect x="54" y="232" width="470" height="32" rx="14" fill="${L(1)}" stroke="${L(5)}" stroke-width="1"/>`;
+        body += `<text x="74" y="253" font-family="Inter, sans-serif" font-size="12" fill="${L(8)}">Next Card · Music: Machines of Loving Grace</text>`;
+        // Hero front Smart Stack card
+        body += `<rect x="34" y="48" width="510" height="176" rx="18" fill="${L(2)}" stroke="${L(15)}" stroke-width="1.6"/>`;
+        body += `<text x="58" y="82" font-family="Geist Mono, monospace" font-size="11" letter-spacing="1" fill="${L(9)}">SAT 03 OCT · NEXT IN 28 MIN</text>`;
+        body += `<text x="58" y="136" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="48" fill="${L(15)}">16:02</text>`;
+        body += `<line x1="234" y1="98" x2="234" y2="196" stroke="${L(4)}" stroke-width="1"/>`;
+        body += `<text x="256" y="114" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="18" fill="${L(15)}">Design Review</text>`;
+        body += `<text x="256" y="138" font-family="Inter, sans-serif" font-size="13" fill="${L(10)}">16:30 – 17:15 · Studio Room</text>`;
+        body += `<text x="256" y="178" font-family="Geist Mono, monospace" font-size="12" fill="${L(12)}">21°C Cloudy  ·  BG 112 →</text>`;
+        body += `<text x="58" y="180" font-family="Geist Mono, monospace" font-size="11.5" fill="${L(10)}">G2 84% · R1 72%</text>`;
+        body += depthTag(496, 42, 'z +4', depth);
+        body += railDots(0, 4);
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${body}</svg>`;
+    }
+  },
+
+  // =========================================================================
+  // CONCEPT 6: SWISS CODEX (Linear / Raycast × TRMNL E-Ink × Modern TUI)
+  // =========================================================================
+  {
+    id: 'codex',
+    num: '06',
+    name: 'Swiss Codex',
+    shortName: 'Swiss Codex',
+    inspo: 'Linear / Raycast × TRMNL E-Ink × Swiss Typography',
+    vibe: 'Command palette · ultra-fast BLE',
+    safety: '0 Firmware Changes · Fastest BLE Sync',
+    metrics: [
+      { label: 'Lit Pixels / Glare', val: '~5.8%', sub: 'Razor-sharp editorial density' },
+      { label: 'BLE & Atlas Cost', val: 'Ultra-Low', sub: '95% FontResourceAtlas glyphs!' },
+      { label: 'Stereo Depth', val: 'Index 0 · Row +2', sub: 'Focused row lifts subtly' },
+      { label: 'Ring / Watch UX', val: 'Direct List', sub: 'Scales to 540×220 RayNeo iO' },
+    ],
+    notes: '<strong>Fastest over Bluetooth & best for power users:</strong> Replaces heavy 44px icon grids with a <strong>Raycast / Linear-inspired 2-column command deck</strong> using tiny 16px cached icons + crisp live status pills. Because almost everything is text glyphs from the on-glasses atlas, screen transitions take a fraction of the BLE bandwidth and scale cleanly to RayNeo iO (<code>540×220</code>).',
+    render(screen, mode, depth) {
+      const L = (n) => levelColor(n, mode);
+      let body = '';
+      // Razor-thin single-line architectural header
+      const topRule = (left, right) => `
+        <text x="16" y="19" font-family="Inter, sans-serif" font-weight="600" font-size="12" fill="${L(15)}">${left}</text>
+        <text x="562" y="19" text-anchor="end" font-family="Geist Mono, monospace" font-size="11" fill="${L(10)}">${right}</text>
+        <line x1="16" y1="28" x2="562" y2="28" stroke="${L(5)}" stroke-width="1"/>
+        ${depthTag(354, 7, 'z -2', depth)}
+      `;
+      const bottomRule = (hint, right) => `
+        <line x1="16" y1="296" x2="562" y2="296" stroke="${L(3)}" stroke-width="1"/>
+        <text x="16" y="313" font-family="Geist Mono, monospace" font-size="10" fill="${L(8)}">${hint}</text>
+        <text x="562" y="313" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="${L(11)}">${right}</text>
+      `;
+
+      if (screen === 'launcher') {
+        body += topRule('FACECLAW / COMMAND INDEX', 'G2 84%  R1 72%  ·  16:02');
+        body += `<line x1="289" y1="36" x2="289" y2="288" stroke="${L(2)}" stroke-width="1"/>`;
+        // 2-column command palette list (12 apps at once with live status tags!)
+        APPS.forEach((app, i) => {
+          const col = i < 6 ? 0 : 1, row = i % 6;
+          const x = col === 0 ? 16 : 302;
+          const y = 38 + row * 41;
+          const sel = i === 2; // Terminal focused
+          if (sel) {
+            body += `<rect x="${x}" y="${y}" width="260" height="34" rx="4" fill="${L(15)}"/>`;
+            body += icon(app.icon, x + 10, y + 9, 16, L(1), 2);
+            body += `<text x="${x+34}" y="${y+21}" font-family="Inter, sans-serif" font-weight="600" font-size="13.5" fill="${L(1)}">${app.name}</text>`;
+            body += `<text x="${x+250}" y="${y+21}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="10" fill="${L(2)}">${app.badge || '↵'}</text>`;
+            body += depthTag(x + 172, y - 5, 'z +2', depth);
+          } else {
+            body += icon(app.icon, x + 10, y + 9, 16, L(10), 1.6);
+            body += `<text x="${x+34}" y="${y+21}" font-family="Inter, sans-serif" font-weight="400" font-size="13" fill="${L(13)}">${app.name}</text>`;
+            if (app.badge) {
+              body += `<rect x="${x+208}" y="${y+9}" width="44" height="16" rx="3" fill="${L(1)}" stroke="${L(4)}" stroke-width="1"/>`;
+              body += `<text x="${x+230}" y="${y+20.5}" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="${L(11)}">${app.badge}</text>`;
+            }
+            if (row < 5) body += `<line x1="${x+34}" y1="${y+37}" x2="${x+256}" y2="${y+37}" stroke="${L(1)}" stroke-width="1"/>`;
+          }
+        });
+        body += bottomRule('OPEN: [TERMINAL]  MUSIC  GLANCE  SETTINGS', '3 NOTIFS · SAT 03 OCT');
+      } else if (screen === 'music') {
+        body += topRule('MUSIC / SPOTIFY', '0:16 / 3:53  ·  16:02');
+        // Editorial top band
+        body += albumArt(16, 40, 74, mode, 3);
+        body += `<text x="104" y="60" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="104" y="81" font-family="Inter, sans-serif" font-size="13" fill="${L(10)}">The Fooming Shoggoths  —  You Have Not Been A Good User</text>`;
+        body += `<line x1="104" y1="102" x2="562" y2="102" stroke="${L(3)}" stroke-width="2"/>`;
+        body += `<line x1="104" y1="102" x2="152" y2="102" stroke="${L(15)}" stroke-width="2.5"/>`;
+        body += `<line x1="16" y1="126" x2="562" y2="126" stroke="${L(3)}" stroke-width="1"/>`;
+        // Structured Swiss columns: Actions | Queue
+        body += `<line x1="184" y1="126" x2="184" y2="296" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<text x="16" y="146" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(6)}">CONTROLS</text>`;
+        ['Pause', 'Next Track', 'Prev Track', 'Volume · 60%'].forEach((c, i) => {
+          const y = 158 + i * 31;
+          if (i === 0) {
+            body += `<rect x="16" y="${y}" width="154" height="25" rx="3" fill="${L(15)}"/>`;
+            body += `<text x="26" y="${y+16.5}" font-family="Inter, sans-serif" font-weight="600" font-size="12.5" fill="${L(1)}">${c}</text>`;
+            body += depthTag(134, y+6, 'z +2', depth);
+          } else {
+            body += `<text x="26" y="${y+16.5}" font-family="Inter, sans-serif" font-size="12.5" fill="${L(11)}">${c}</text>`;
+          }
+        });
+        body += `<text x="200" y="146" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(6)}">QUEUE (06)</text>`;
+        [['01', 'Machines of Loving Grace', '3:53'], ['02', 'You Have Not Been A Good User', '4:12'], ['03', 'Truth Won\'t Treat You Kind', '3:28'], ['04', 'Station 4', '5:01']].forEach(([n, t, d], i) => {
+          const y = 174 + i * 29;
+          body += `<text x="200" y="${y}" font-family="Geist Mono, monospace" font-size="10.5" fill="${i===0?L(15):L(6)}">${n}</text>`;
+          body += `<text x="226" y="${y}" font-family="Inter, sans-serif" font-weight="${i===0?600:400}" font-size="12.5" fill="${i===0?L(15):L(11)}">${t}</text>`;
+          body += `<text x="560" y="${y}" text-anchor="end" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(7)}">${d}</text>`;
+        });
+        body += bottomRule('CLICK: PAUSE  ·  DBL-CLICK: BACK', 'SPOTIFY CONNECT');
+      } else if (screen === 'settings') {
+        body += topRule('SETTINGS / CUSTOMIZATION', 'G2 640×480  ·  16:02');
+        body += `<line x1="156" y1="28" x2="156" y2="296" stroke="${L(3)}" stroke-width="1"/>`;
+        ['Display', 'Customization', 'Voice', 'Assistant', 'Watch', 'Developer'].forEach((t, i) => {
+          const y = 44 + i * 38;
+          if (i === 1) {
+            body += `<rect x="16" y="${y}" width="3" height="22" fill="${L(15)}"/>`;
+            body += `<text x="28" y="${y+16}" font-family="Inter, sans-serif" font-weight="600" font-size="13" fill="${L(15)}">${t}</text>`;
+          } else {
+            body += `<text x="28" y="${y+16}" font-family="Inter, sans-serif" font-size="12.5" fill="${L(8)}">${t}</text>`;
+          }
+        });
+        const rows = [
+          ['Typeface', 'Inter + Geist Mono'],
+          ['Launcher', 'Command Index'],
+          ['Stereo Depth', '+62 px'],
+          ['Chrome Style', 'Hairline Rules'],
+          ['Status Bar', 'Single Line'],
+          ['Clock', '24-Hour'],
+        ];
+        rows.forEach(([k, v], i) => {
+          const y = 40 + i * 40;
+          const sel = i === 1;
+          if (sel) {
+            body += `<rect x="170" y="${y}" width="392" height="32" rx="3" fill="${L(15)}"/>`;
+            body += `<text x="182" y="${y+20.5}" font-family="Inter, sans-serif" font-weight="600" font-size="13" fill="${L(1)}">${k}</text>`;
+            body += `<text x="550" y="${y+20.5}" text-anchor="end" font-family="Geist Mono, monospace" font-weight="600" font-size="12" fill="${L(1)}">${v}</text>`;
+            body += depthTag(352, y - 5, 'z +2', depth);
+          } else {
+            body += `<text x="182" y="${y+20.5}" font-family="Inter, sans-serif" font-size="13" fill="${L(12)}">${k}</text>`;
+            body += `<text x="550" y="${y+20.5}" text-anchor="end" font-family="Geist Mono, monospace" font-size="12" fill="${L(10)}">${v}</text>`;
+            body += `<line x1="182" y1="${y+35}" x2="554" y2="${y+35}" stroke="${L(1)}" stroke-width="1"/>`;
+          }
+        });
+        body += bottomRule('RING: SCROLL  ·  CLICK: EDIT  ·  HOLD: MENU', '6 ITEMS');
+      } else {
+        body += topRule('TRMNL // GLANCEBOARD', 'SAT 03 OCT  ·  G2 84%');
+        // Swiss asymmetric editorial grid (TRMNL e-ink dashboard style!)
+        body += `<line x1="210" y1="28" x2="210" y2="296" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<line x1="210" y1="158" x2="562" y2="158" stroke="${L(3)}" stroke-width="1"/>`;
+        // Left big typographic column
+        body += `<text x="16" y="106" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="56" letter-spacing="-2" fill="${L(15)}">16:02</text>`;
+        body += `<text x="16" y="132" font-family="Geist Mono, monospace" font-size="11" fill="${L(9)}">SATURDAY, OCT 03</text>`;
+        body += `<line x1="16" y1="158" x2="194" y2="158" stroke="${L(3)}" stroke-width="1"/>`;
+        body += `<text x="16" y="182" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(6)}">WEATHER</text>`;
+        body += `<text x="16" y="218" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="30" fill="${L(15)}">21°C</text>`;
+        body += `<text x="98" y="214" font-family="Inter, sans-serif" font-size="12" fill="${L(10)}">Cloudy</text>`;
+        body += `<text x="16" y="256" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(8)}">GLUCOSE</text>`;
+        body += `<text x="16" y="278" font-family="Geist Mono, monospace" font-weight="600" font-size="16" fill="${L(14)}">112 mg/dL →</text>`;
+        // Top-right: Agenda table
+        body += `<text x="226" y="50" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(6)}">AGENDA · TODAY</text>`;
+        [['16:30', 'Design Review', 'IN 28M', true], ['18:00', 'Gym Session', '1H 58M', false], ['20:30', 'Call Alex', '4H 28M', false]].forEach(([t, n, d, hi], i) => {
+          const y = 76 + i * 28;
+          body += `<text x="226" y="${y}" font-family="Geist Mono, monospace" font-size="11.5" fill="${hi?L(15):L(8)}">${t}</text>`;
+          body += `<text x="278" y="${y}" font-family="Inter, sans-serif" font-weight="${hi?600:400}" font-size="13" fill="${hi?L(15):L(11)}">${n}</text>`;
+          body += `<text x="560" y="${y}" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="${hi?L(13):L(6)}">${d}</text>`;
+        });
+        // Bottom-right: Active Session + Audio
+        body += `<text x="226" y="180" font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1" fill="${L(6)}">NOW PLAYING</text>`;
+        body += `<text x="226" y="204" font-family="Inter, sans-serif" font-weight="600" font-size="14" fill="${L(15)}">Machines of Loving Grace</text>`;
+        body += `<text x="226" y="222" font-family="Inter, sans-serif" font-size="12" fill="${L(9)}">The Fooming Shoggoths  ·  0:16 / 3:53</text>`;
+        body += `<line x1="226" y1="242" x2="560" y2="242" stroke="${L(2)}" stroke-width="1"/>`;
+        body += `<text x="226" y="266" font-family="Geist Mono, monospace" font-size="11" fill="${L(11)}">▸ TERMINAL: claude-code (idle)</text>`;
+        body += `<text x="226" y="284" font-family="Geist Mono, monospace" font-size="10.5" fill="${L(7)}">● 3 UNREAD: Slack (2), Mail (1)</text>`;
+        body += bottomRule('CLICK: OPEN LAUNCHER', 'R1 72% · PH 91%');
+      }
+
+      return `<svg class="hud-svg" viewBox="0 0 578 324">${body}</svg>`;
+    }
+  }
+];
+
+// =========================================================================
+// STATE & RENDERING
+// =========================================================================
+let activeConceptId = 'lens';
+let activeScreen = 'launcher';
+let activeMode = 'green'; // 'green' | 'world' | 'mirror'
+let showDepth = false;
+
+const conceptStrip = document.getElementById('conceptStrip');
+const screenTabs = document.getElementById('screenTabs');
+const modeTabs = document.getElementById('modeTabs');
+const depthToggle = document.getElementById('depthToggle');
+const heroLens = document.getElementById('heroLens');
+const heroSvgWrap = document.getElementById('heroSvgWrap');
+const stageTitle = document.getElementById('stageTitle');
+const stageInspo = document.getElementById('stageInspo');
+const stageSafety = document.getElementById('stageSafety');
+const metricsGrid = document.getElementById('metricsGrid');
+const conceptNotes = document.getElementById('conceptNotes');
+const galleryGrid = document.getElementById('galleryGrid');
+const galleryScreenLabel = document.getElementById('galleryScreenLabel');
+
+function renderConceptPills() {
+  conceptStrip.innerHTML = CONCEPTS.map(c => `
+    <button class="pill-btn ${c.id === activeConceptId ? 'active' : ''}" data-id="${c.id}">
+      <span class="num">${c.num}</span>${c.shortName}
+    </button>
+  `).join('');
+  conceptStrip.querySelectorAll('.pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeConceptId = btn.dataset.id;
+      renderAll();
+    });
+  });
+}
+
+function renderHero() {
+  const c = CONCEPTS.find(x => x.id === activeConceptId) || CONCEPTS[1];
+  stageTitle.textContent = `${c.num} · ${c.name}`;
+  stageInspo.textContent = c.inspo;
+  stageSafety.textContent = c.safety;
+  stageSafety.className = 'safety-badge' + (c.isBaseline ? ' baseline' : '');
+
+  heroLens.className = `lens-shell mode-${activeMode}`;
+  heroSvgWrap.innerHTML = c.render(activeScreen, activeMode, showDepth);
+
+  metricsGrid.innerHTML = c.metrics.map(m => `
+    <div class="metric-box">
+      <div class="metric-label">${m.label}</div>
+      <div class="metric-val">${m.val}</div>
+      <div class="metric-sub">${m.sub}</div>
+    </div>
+  `).join('');
+
+  conceptNotes.innerHTML = `<div>${c.notes}</div>`;
+}
+
+function renderGallery() {
+  const screenUpper = activeScreen.toUpperCase();
+  galleryScreenLabel.textContent = `${screenUpper} · 578×324 · 4-BIT`;
+  const redesigns = CONCEPTS.filter(c => !c.isBaseline);
+  const thumbMode = activeMode === 'world' ? 'green' : activeMode;
+
+  galleryGrid.innerHTML = redesigns.map(c => `
+    <button class="gallery-card ${c.id === activeConceptId ? 'active' : ''}" data-id="${c.id}">
+      <div class="thumb-lens mode-${thumbMode}">
+        ${c.render(activeScreen, thumbMode, false)}
+      </div>
+      <div class="gallery-meta">
+        <span class="gallery-name">${c.num} · ${c.shortName}</span>
+        <span class="gallery-lit">${c.metrics[0].val} lit</span>
+      </div>
+      <div class="gallery-tag">${c.vibe}</div>
+    </button>
+  `).join('');
+
+  galleryGrid.querySelectorAll('.gallery-card').forEach(card => {
+    card.addEventListener('click', () => {
+      activeConceptId = card.dataset.id;
+      renderAll();
+    });
+  });
+}
+
+function renderAll() {
+  renderConceptPills();
+  renderHero();
+  renderGallery();
+}
+
+screenTabs.querySelectorAll('.seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    screenTabs.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeScreen = btn.dataset.screen;
+    renderAll();
+  });
+});
+
+modeTabs.querySelectorAll('.seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    modeTabs.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeMode = btn.dataset.mode;
+    renderAll();
+  });
+});
+
+depthToggle.addEventListener('click', () => {
+  showDepth = !showDepth;
+  depthToggle.classList.toggle('active', showDepth);
+  renderHero();
+});
+
+renderAll();
+</script>
+</body>
+</html>
