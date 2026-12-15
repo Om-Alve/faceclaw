@@ -281,6 +281,10 @@ test('local fast path handles timers, brightness, music, navigation, and activit
   const actOutcome = await runLocalFastPath(matchLocalFastPath('show activity'), registry, host);
   assert.equal(actOutcome.handled, true);
   assert.equal(openedActivity, 1);
+  for (const phrase of ['show pending approvals', 'Open Hermes activity', 'view my approvals']) {
+    assert.equal(matchLocalFastPath(phrase).domain, 'activity');
+  }
+  assert.equal(matchLocalFastPath('Approve the order'), null);
 
   // Ambiguous / compound / contextual utterances MUST return null so the model handles them!
   for (const ambiguous of [
@@ -377,6 +381,8 @@ test('delegation guard classifies consequential tasks and surface taps honestly 
   for (const risky of [
     'Send an email to Alice saying I will be late',
     'Text Sam I am on my way',
+    'Invite Alex to dinner',
+    'Read my email and call Alex',
     'Send Sam my ETA',
     'Send it',
     'Book two tickets to Dune tonight',
@@ -389,6 +395,7 @@ test('delegation guard classifies consequential tasks and surface taps honestly 
 
   for (const safe of [
     'What is the address of my dentist?',
+    'Tell me the address of my dentist',
     'Check my unread emails from Alice',
     'Research flights to Seattle tonight',
     'Recommend a good book on distributed systems',
@@ -396,6 +403,10 @@ test('delegation guard classifies consequential tasks and surface taps honestly 
   ]) {
     assert.equal(guard.classifyHermesDelegation(safe).consequential, false, safe);
   }
+
+  assert.equal(guard.classifySurfaceTapInteraction({
+    kind: 'select', surfaceId: 'draft', title: 'Draft', itemId: 'okay', label: 'Approve', index: 0,
+  }).consequential, true);
 
   // Model-flagged confirm=true always gates
   assert.equal(guard.classifyHermesDelegation('Check account status', true).consequential, true);

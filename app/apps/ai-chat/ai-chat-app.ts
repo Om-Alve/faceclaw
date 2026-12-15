@@ -2,6 +2,7 @@ import { GrayImage, type UiFont } from "../../graphics/image";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import { truncateText, wrapText } from "../../graphics/textwrap";
 import { ASSISTANT_MODEL_CHOICES, assistantModelLabel, resolveAssistantModel } from "../../assistant/models";
+import { stripHudMarkdown } from "../../assistant/hud-text";
 import type { AssistantTranscriptEntry } from "../../assistant/session";
 import type { AssistantConversations, ReasoningLevel } from "../../assistant/conversations";
 import { anthropicApiKeySetting, assistantBackendSetting, assistantOpenAiCompatibleKeySetting, assistantOpenAiCompatibleModelSetting, assistantOpenAiCompatibleUrlSetting, openAiApiKeySetting } from "../../ui/dashboard-settings";
@@ -18,6 +19,8 @@ const SCROLLBAR_WIDTH = 2;
 const SCROLLBAR_GAP = 11;
 const STATUS_ACTIVE_VALUE = 235;
 const STATUS_IDLE_VALUE = 160;
+const FOOTER_TEXT_INSET = 5;
+const DRAFT_LINES = 2;
 
 class AiChatLayer implements Layer {
   readonly acceptsDirectional = true;
@@ -63,15 +66,18 @@ class AiChatLayer implements Layer {
     const record = this.conversations.current();
     if (this.selectedId !== record.id) { this.selectedId = record.id; this.firstLine = null; }
     const transcript = record.session?.transcript ?? record.history?.transcript ?? [];
-    const title = this.conversations.title();
+    const title = stripHudMarkdown(this.conversations.title());
     image.drawText(font, left, padding.top, truncateText(font, title, width), 180);
-    const label = assistantBackendSetting.get() === "external" ? "External agent" :
-      `${assistantModelLabel(record.model)} · ${record.reasoning === "default" ? "default reasoning" : record.reasoning}`;
+    const model = assistantModelLabel(record.model);
+    const label = assistantBackendSetting.get() === "external" ? "External agent"
+      : record.model === "hermes" || record.reasoning === "default" ? model : `${model} · ${record.reasoning}`;
+    const turnActive = Boolean(record.session?.isTurnActive());
     const footer = wrapText(font, `${label}   ${gestureHints([
-      [GESTURE_CLICK, "menu"], [GESTURE_DOUBLE_CLICK, "back"], [GESTURE_LONG_PRESS, "hold to talk"],
+      [GESTURE_CLICK, "menu"], [GESTURE_DOUBLE_CLICK, "back"],
+      ...(!turnActive ? [[GESTURE_LONG_PRESS, "hold to talk"] as [string, string]] : []),
     ])}`, width);
     const footerY = size.height - padding.bottom - font.lineHeight - step * (footer.length - 1);
-    const footerTop = footerY - step * 3 - 12;
+    const footerTop = footerY - step * (DRAFT_LINES + 1) - font.lineHeight;
     const historyTop = padding.top + step + 10;
     const visible = Math.max(1, Math.floor((footerTop - historyTop - 8) / step));
     const lines: { text: string; color: number }[] = [];
@@ -80,7 +86,7 @@ class AiChatLayer implements Layer {
       let wrapped = this.wrappedEntries.get(entry);
       if (!wrapped || wrapped.font !== font || wrapped.width !== width || wrapped.text !== entry.text) {
         wrapped = { font, width, text: entry.text,
-          lines: wrapText(font, `${entry.role === "user" ? "You" : "AI"}: ${entry.text}`, width - 8) };
+          lines: wrapText(font, `${entry.role === "user" ? "You" : "AI"}: ${stripHudMarkdown(entry.text)}`, width - 8) };
         this.wrappedEntries.set(entry, wrapped);
       }
       for (const text of wrapped.lines) {
@@ -102,15 +108,21 @@ class AiChatLayer implements Layer {
       image.fillRect(scrollbarX, historyTop + Math.floor((track - thumb) * first / this.maxFirstLine), SCROLLBAR_WIDTH, thumb, 110);
     }
     image.fillRect(left, footerTop, width, 1, 65);
-    const turnActive = Boolean(record.session?.isTurnActive());
-    const state = this.draft.active ? this.draft.status : record.session?.status || this.draft.status || this.activityStatusLine();
+    const activity = this.activityStatusLine();
+    const progress = record.session?.status ?? "";
+    const state = this.draft.active ? this.draft.status : turnActive ? progress : this.draft.status || progress || activity;
     if (state) {
-      const stateValue = turnActive || Boolean(this.activityStatusLine()) ? STATUS_ACTIVE_VALUE : STATUS_IDLE_VALUE;
-      image.drawText(font, left, footerTop + 5, truncateText(font, state, width), stateValue);
+      const stateValue = turnActive || activity ? STATUS_ACTIVE_VALUE : STATUS_IDLE_VALUE;
+      image.drawText(font, left, footerTop + FOOTER_TEXT_INSET, truncateText(font, stripHudMarkdown(state), width), stateValue);
     }
-    const idlePrompt = turnActive ? "Working… (click menu to cancel)" : "Hold to speak; release to send";
+    let idlePrompt = "Hold to speak, release to send";
+    if (turnActive) {
+      idlePrompt = record.session.canDetachToBackground() ? "Menu → Background or Cancel" : "Menu → Cancel response";
+    } else if (activity && activity !== state) {
+      idlePrompt = activity;
+    }
     const pending = wrapText(font, this.draft.text || (this.draft.active ? "Listening..." : idlePrompt), width);
-    pending.slice(-2).forEach((text, i) => image.drawText(font, left, footerTop + step * (i + 1) + 5, text, 220));
+    pending.slice(-DRAFT_LINES).forEach((text, i) => image.drawText(font, left, footerTop + step * (i + 1) + FOOTER_TEXT_INSET, text, 220));
     footer.forEach((text, i) => image.drawText(font, left + width - font.measureText(text), footerY + i * step, text, 120));
     return image;
   }
@@ -162,8 +174,15 @@ class AiChatLayer implements Layer {
     const external = assistantBackendSetting.get() === "external";
     const submenu = (ctx: LayerContext, title: string, items: MenuItem[]) => ctx.stack.push(new WindowMenuLayer(title, items));
     const tasks = shell.getBackgroundTasks?.();
-    const attention = tasks ? tasks.activeCount() + tasks.unreadCount() : 0;
+    const attention = tasks?.attentionCount() ?? 0;
     return [
+      ...(record.session?.canDetachToBackground() ? [{ label: "Background", onSelect: (ctx: LayerContext) => {
+        record.session?.detachToBackground();
+        ctx.stack.clearToBase();
+      } }] : []),
+      ...(record.session?.isTurnActive() ? [{ label: "Cancel response", onSelect: (ctx: LayerContext) => {
+        record.session?.cancel(); ctx.stack.clearToBase();
+      } }] : []),
       ...(external ? [{ label: "Sessions and model managed by bridge", disabled: true, onSelect: () => {} }] : []),
       ...(shell.openActivity ? [{
         label: attention > 0 ? `Activity (${attention})` : "Activity",
@@ -198,9 +217,6 @@ class AiChatLayer implements Layer {
         label: `${reasoning === record.reasoning ? "✓ " : ""}${reasoning === "default" ? "Model default" : reasoning}`,
         onSelect: (pickCtx) => { if (this.conversations.configure(record.model, reasoning)) pickCtx.stack.clearToBase(); },
       }))) },
-      ...(record.session?.isTurnActive() ? [{ label: "Cancel response", onSelect: (ctx: LayerContext) => {
-        record.session?.cancel(); ctx.stack.clearToBase();
-      } }] : []),
     ];
   }
 }

@@ -1186,7 +1186,7 @@ export const assistantConfirmDelegationSetting = new ConfigSettingBoolean({
   label: "Confirm sensitive tasks",
   storageKey: "assistant.confirmDelegation",
   defaultValue: true,
-  description: "Ask to confirm before sending consequential tasks (messaging, booking, buying, deleting) to Hermes. Once confirmed and sent, Hermes executes its own remote tools directly.",
+  description: "Review sensitive delegations and Hermes actions before sending. Direct Hermes prompts go straight to the agent, which runs its own tools.",
 });
 
 export const assistantBridgeHostSetting = new ConfigSettingString({

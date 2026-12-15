@@ -4,6 +4,7 @@ import {
   type AgentSurfaceInteraction,
   type CardSurface,
 } from "./agent-surface";
+import { stripHudMarkdown } from "./hud-text";
 import type { ConfirmationDecision } from "./background-tasks";
 
 /**
@@ -23,6 +24,7 @@ const HONEST_REMOTE_LIMIT_LINE = "Once sent, Hermes runs its own tools directly.
 const TASK_PREVIEW_LINE_CHARS = 44;
 const TASK_PREVIEW_MAX_LINES = 4;
 const ELLIPSIS = "…";
+const APPROVAL_LABEL = /^(?:confirm|approve)$/i;
 
 export type ConsequentialClassification = {
   consequential: boolean;
@@ -52,7 +54,7 @@ const RULES: ReadonlyArray<{
     category: "messaging",
     reason: "Sends a message or posts externally",
     pattern:
-      /\b(?:send|whatsapp\s+[a-z]|reply\b|email\s+[a-z0-9@]|text\s+[a-z]|dm\s+[a-z]|message\s+(?:the\s+|my\s+)?[a-z]|reply\s+to\b|forward\s+(?:the\s+|this\s+)?(?:email|message)|post\s+(?:on|to)\b|tweet\b|publish\b|call\s+(?:my\s+)?[a-z]|tell\s+(?:the\s+team|them|him|her|everyone|[A-Z][a-z]+)\b)/i,
+      /\b(?:send|whatsapp\s+[a-z]|reply\b|email\s+[a-z0-9@]|text\s+[a-z]|dm\s+[a-z]|message\s+(?:the\s+|my\s+)?[a-z]|reply\s+to\b|forward\s+(?:the\s+|this\s+)?(?:email|message)|post\s+(?:on|to)\b|tweet\b|publish\b|call\s+(?:my\s+)?[a-z]|tell\s+(?!me\b)(?:the\s+team|them|him|her|everyone|[A-Z][a-z]+)\b)/i,
   },
   {
     category: "destructive",
@@ -64,7 +66,7 @@ const RULES: ReadonlyArray<{
     category: "calendar_account",
     reason: "Changes calendar invites or account settings",
     pattern:
-      /\b(?:schedule\s+(?:a\s+|an\s+|the\s+)?(?:meeting|call|appointment|event|dinner|lunch)|reschedule\b|create\s+(?:a\s+|an\s+)?(?:meeting|event|invite)|invite\s+[a-z]|decline\s+(?:the\s+)?(?:invite|meeting)|accept\s+(?:the\s+)?(?:invite|meeting)|change\s+(?:my\s+)?(?:password|settings|permissions|billing))\b/i,
+      /\b(?:schedule\s+(?:a\s+|an\s+|the\s+)?(?:meeting|call|appointment|event|dinner|lunch)|reschedule\b|create\s+(?:a\s+|an\s+)?(?:meeting|event|invite)|invite\s+(?!(?:from|for|to|on|with)\b)[a-z]+|decline\s+(?:the\s+)?(?:invite|meeting)|accept\s+(?:the\s+)?(?:invite|meeting)|change\s+(?:my\s+)?(?:password|settings|permissions|billing))\b/i,
   },
 ];
 
@@ -100,7 +102,7 @@ function isReadOnlyFalsePositive(text: string, category: ConsequentialClassifica
   }
   if (category === "messaging") {
     // "check my text messages", "read email from Sam", "summarize Slack messages"
-    if (READ_ONLY_PREFIX.test(text) && !/\b(?:and|then)\s+(?:send|reply|text|email|message|post|tweet|publish|forward|tell)\b/i.test(text)) {
+    if (READ_ONLY_PREFIX.test(text) && !/\b(?:and|then)\s+(?:send|reply|text|email|message|post|tweet|publish|forward|tell|call|dm|whatsapp)\b/i.test(text)) {
       if (/\b(?:email|text|message|messages|dm|slack|whatsapp|mail)\b/i.test(text) &&
           !/\b(?:send|reply\s+to|forward|post\s+(?:on|to)|tweet|publish)\b/i.test(text)) {
         return true;
@@ -118,7 +120,7 @@ function isReadOnlyFalsePositive(text: string, category: ConsequentialClassifica
  */
 export function classifySurfaceTapInteraction(event: AgentSurfaceInteraction): ConsequentialClassification {
   if (event.kind === "checklist") return classifyHermesDelegation(event.title);
-  if (event.kind === "select") return classifyHermesDelegation(event.label);
+  if (event.kind === "select") return classifyHermesDelegation(event.label, APPROVAL_LABEL.test(event.label.trim()));
   // Avoid double-confirming generic benign navigation/cancel/dismiss buttons.
   if (/^(?:cancel|close|back|dismiss|details|more|next|previous|refresh|skip|view|open|show|check|read)$/i.test(event.label.trim())) {
     return { consequential: false };
@@ -134,7 +136,7 @@ export function classifySurfaceTapInteraction(event: AgentSurfaceInteraction): C
   if (/\b(?:delete|remove|erase|trash|cancel\s+(?:order|booking|flight|reservation|meeting)|unsubscribe|deploy|merge|revoke)\b/i.test(combined)) {
     return { consequential: true, category: "destructive", reason: `Tap action "${event.label}" modifies or deletes data` };
   }
-  return classifyHermesDelegation(`${event.label} (${event.title})`, /^confirm$/i.test(event.label.trim()));
+  return classifyHermesDelegation(`${event.label} (${event.title})`, APPROVAL_LABEL.test(event.label.trim()));
 }
 
 /** Build the glasses confirmation card shown before dispatching to Hermes. */
@@ -144,7 +146,7 @@ export function buildDelegationConfirmSurface(options: {
   reason?: string;
   defaultBackground?: boolean;
 }): CardSurface {
-  const previewLines = wrapPreviewLines(options.task, TASK_PREVIEW_LINE_CHARS, TASK_PREVIEW_MAX_LINES);
+  const previewLines = wrapPreviewLines(stripHudMarkdown(options.task), TASK_PREVIEW_LINE_CHARS, TASK_PREVIEW_MAX_LINES);
   const lines = [
     ...previewLines,
     ...(options.reason ? [`Reason: ${options.reason}`] : []),

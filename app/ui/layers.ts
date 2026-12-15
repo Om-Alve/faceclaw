@@ -236,6 +236,14 @@ export class LayerStack {
     return this.layers.length > 1 && predicate(this.layers[this.layers.length - 1]!);
   }
 
+  /** Restack an existing overlay without firing its removal/cleanup hooks. */
+  bringToFront(layer: Layer): void {
+    const index = this.layers.indexOf(layer);
+    if (index <= 0 || index === this.layers.length - 1) return;
+    this.layers.splice(index, 1);
+    this.layers.push(layer);
+  }
+
   /** Pop the top layer only if it matches; returns whether a layer was popped. */
   popIfTop(predicate: (layer: Layer) => boolean): boolean {
     if (this.layers.length > 1 && predicate(this.layers[this.layers.length - 1]!)) {

@@ -7,6 +7,7 @@ import {
   type AgentSurfaceSpec,
 } from "./agent-surface";
 import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
+import { stripHudMarkdown } from "./hud-text";
 import type { ToolSpec } from "./tool-registry";
 
 /**
@@ -136,7 +137,7 @@ export function parseHermesDelegateInput(input: unknown): HermesDelegateRequest 
 export type HermesTaskSink = {
   onTextDelta: (delta: string, textSoFar: string) => void;
   onToolActivity?: (label: string) => void;
-  onDone: (reply: string) => void;
+  onDone: (reply: string, stopReason?: string) => void;
   onError: (message: string) => void;
 };
 
@@ -216,7 +217,7 @@ export function startHermesTask(
       if (!finished) listener.onToolActivity?.(label);
     },
     onDone: (result) => {
-      if (finish()) listener.onDone(result.text);
+      if (finish()) listener.onDone(result.text, result.stopReason ?? "end_turn");
     },
     onError: (message) => {
       if (finish()) listener.onError(message);
@@ -255,7 +256,7 @@ export function startHermesTask(
       }
     },
     detach: () => {
-      if (finished) return;
+      if (finished || deadline !== null) return;
       const store = delegation.taskStore;
       if (store) {
         if (trackedTaskId) {
@@ -350,7 +351,7 @@ function backgroundSink(
 
 /** Word-wrap `text` into the card's few lines, ending in an ellipsis when cut. */
 export function wrapCardLines(text: string): string[] {
-  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const words = stripHudMarkdown(text).replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
   const lines: string[] = [];
   let line = "";
   for (const word of words) {

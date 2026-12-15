@@ -1,5 +1,4 @@
 import { streamAnthropicMessage } from "../native/anthropic";
-import { streamHermesChat } from "../native/hermes";
 import { streamLocalModel } from "../native/local-llm";
 import { streamOpenAiResponse } from "../native/openai";
 import { streamOpenAiCompatibleChat } from "../native/openai-chat";
@@ -49,11 +48,10 @@ export type DirectTurnOptions = {
   apiKey: string;
   model: string;
   effort?: "low" | "medium" | "high";
-  /** Hermes: the API root, and the server-side session this conversation maps to. */
+  /** API root for OpenAI-compatible models. */
   baseUrl?: string;
   /** Venice-only web search for this interactive turn. */
   webSearch?: boolean;
-  sessionId?: string;
   system: string;
   /** Owned by the session; this loop appends assistant + tool_result messages. */
   messages: LlmMessage[];
@@ -68,7 +66,7 @@ export type DirectTurnOptions = {
   /** Map an API tool name (as the model calls it) back to its registry name. */
   resolveToolName: (apiName: string) => string;
   callbacks: AssistantTurnCallbacks;
-  /** Set when the model may hand tasks to Hermes (see hermes-delegation.ts). */
+  /** Server session and background hooks for direct or delegated Hermes turns. */
   hermesDelegation?: HermesDelegation;
 };
 
@@ -80,9 +78,9 @@ export class DirectAssistantBackend {
     let priorText = "";
     let deadline: ReturnType<typeof setTimeout> | null = null;
     const clearDeadline = () => { if (deadline !== null) clearTimeout(deadline); deadline = null; };
-    // A foreground Hermes delegation in flight, and how to end the turn on its reply.
+    // Direct and delegated Hermes turns share the stream, timeout and detach path.
     let hermesTask: HermesTaskHandle | null = null;
-    let finishHandoff: ((toolResult: string, reply: string) => void) | null = null;
+    let recordToolResult: ((text: string) => void) | null = null;
 
     const finishError = (message: string) => {
       if (cancelled) return;
@@ -90,6 +88,45 @@ export class DirectAssistantBackend {
       clearDeadline(); streamHandle?.cancel(); streamHandle = null;
       hermesTask?.cancel(); hermesTask = null;
       options.callbacks.onError(message);
+    };
+
+    const finishHermes = (
+      toolResult: string,
+      reply: string,
+      display = reply,
+      surface: AgentSurfaceSpec | null = null,
+      sessionId?: string,
+      stopReason = "end_turn",
+    ) => {
+      hermesTask = null;
+      clearDeadline();
+      recordToolResult?.(toolResult);
+      options.messages.push({ role: "assistant", content: [{ type: "text", text: reply }] });
+      options.callbacks.onTextDelta("", priorText + display);
+      if (surface) options.callbacks.onSurface?.(surface, sessionId);
+      options.callbacks.onTurnDone({ stopReason });
+    };
+
+    const runHermes = (delegation: HermesDelegation, instruction: string) => {
+      const filter = new SurfaceStreamFilter();
+      hermesTask = startHermesTask(delegation, instruction, {
+        onTextDelta: (_delta, textSoFar) => {
+          if (!cancelled) filter.relay(textSoFar, options.callbacks, priorText);
+        },
+        onToolActivity: (label) => {
+          if (!cancelled) options.callbacks.onToolActivity(label);
+        },
+        onDone: (text, stopReason) => {
+          if (cancelled) return;
+          const reply = filter.finish(text);
+          finishHermes(reply.recordText, reply.recordText, reply.displayText, reply.surface, hermesTask?.sessionId, stopReason);
+        },
+        onError: (message) => {
+          hermesTask = null;
+          finishError(message);
+        },
+      });
+      if (deadline !== null && !cancelled) options.callbacks.onBackgroundAvailable?.();
     };
 
     /**
@@ -103,22 +140,9 @@ export class DirectAssistantBackend {
       request: { task: string; background: boolean; confirm?: boolean },
       delegation: HermesDelegation,
     ) => {
-      // reply is recorded; display (default reply) is what the glasses show.
-      const end = (
-        toolResult: string,
-        reply: string,
-        display = reply,
-        surface: AgentSurfaceSpec | null = null,
-        hermesSessionId?: string,
-      ) => {
-        hermesTask = null; finishHandoff = null;
-        toolResults.push({ type: "tool_result", tool_use_id: delegateCall.id, content: toolResult });
+      recordToolResult = (content) => {
+        toolResults.push({ type: "tool_result", tool_use_id: delegateCall.id, content });
         options.messages.push({ role: "user", content: toolResults });
-        options.messages.push({ role: "assistant", content: [{ type: "text", text: reply }] });
-        clearDeadline();
-        options.callbacks.onTextDelta("", priorText + display);
-        if (surface) options.callbacks.onSurface?.(surface, hermesSessionId);
-        options.callbacks.onTurnDone({ stopReason: "end_turn" });
       };
       if (delegation.confirmConsequential && delegation.onConfirmationRequired) {
         const classification = classifyHermesDelegation(request.task, request.confirm === true);
@@ -130,7 +154,7 @@ export class DirectAssistantBackend {
             sessionId: delegation.sessionId,
           });
           options.callbacks.onTurnMeta?.({ awaitingConfirmationTaskId: pending.taskId });
-          end(
+          finishHermes(
             "Awaiting user confirmation before sending to Hermes.",
             "Review and confirm before sending to Hermes.",
             "",
@@ -143,33 +167,13 @@ export class DirectAssistantBackend {
       if (request.background) {
         startHermesBackgroundTask(delegation, request.task);
         options.callbacks.onTurnMeta?.({ backgrounded: true });
-        end(HERMES_BACKGROUND_TOOL_RESULT, HERMES_BACKGROUND_REPLY);
+        finishHermes(HERMES_BACKGROUND_TOOL_RESULT, HERMES_BACKGROUND_REPLY);
         return;
       }
       options.callbacks.onToolActivity(HERMES_ACTIVITY_LABEL);
       clearDeadline();
       deadline = setTimeout(() => finishError("Assistant stopped: turn took too long"), MAX_TURN_MS_HERMES);
-      finishHandoff = end;
-      const filter = new SurfaceStreamFilter();
-      hermesTask = startHermesTask(delegation, request.task, {
-        onTextDelta: (_delta, textSoFar) => {
-          if (!cancelled) filter.relay(textSoFar, options.callbacks, priorText);
-        },
-        onToolActivity: (label) => {
-          if (!cancelled) options.callbacks.onToolActivity(label);
-        },
-        onDone: (text) => {
-          if (cancelled) return;
-          const reply = filter.finish(text);
-          const taskSessionId = hermesTask?.sessionId;
-          end(reply.recordText, reply.recordText, reply.displayText, reply.surface, taskSessionId);
-        },
-        onError: (message) => {
-          hermesTask = null;
-          finishError(message);
-        },
-      });
-      options.callbacks.onBackgroundAvailable?.();
+      runHermes(delegation, request.task);
     };
 
     const maxIterations = options.provider === "local" ? MAX_ITERATIONS_LOCAL : MAX_ITERATIONS;
@@ -185,9 +189,15 @@ export class DirectAssistantBackend {
         return;
       }
 
-      // Hermes may answer with a faceclaw-ui block, kept off the streamed text.
-      const surfaceFilter = options.provider === "hermes" ? new SurfaceStreamFilter() : null;
-      let surface: AgentSurfaceSpec | null = null;
+      if (options.provider === "hermes") {
+        const instruction = options.messages[options.messages.length - 1]?.content;
+        if (!options.hermesDelegation || typeof instruction !== "string") {
+          finishError("Hermes needs a server and a message.");
+          return;
+        }
+        runHermes(options.hermesDelegation, instruction);
+        return;
+      }
       const streamOptions: LlmStreamOptions & { webSearch?: boolean } = {
         apiKey: options.apiKey,
         model: options.model,
@@ -195,13 +205,9 @@ export class DirectAssistantBackend {
         effort: options.effort,
         webSearch: options.webSearch,
         messages: options.messages,
-        // Hermes runs its own tools; Faceclaw's are not offered to it.
-        tools: options.provider === "hermes" ? []
-          : options.hermesDelegation ? options.buildTools([HERMES_DELEGATE_TOOL_SPEC]) : options.buildTools(),
+        tools: options.hermesDelegation ? options.buildTools([HERMES_DELEGATE_TOOL_SPEC]) : options.buildTools(),
         onTextDelta: (delta, textSoFar) => {
-          if (cancelled) return;
-          if (surfaceFilter) surfaceFilter.relay(textSoFar, options.callbacks, priorText);
-          else options.callbacks.onTextDelta(delta, priorText + textSoFar);
+          if (!cancelled) options.callbacks.onTextDelta(delta, priorText + textSoFar);
         },
         onDone: (result) => {
           streamHandle = null;
@@ -210,15 +216,10 @@ export class DirectAssistantBackend {
             finishError("The assistant declined this request");
             return;
           }
-          const reply = surfaceFilter?.finish(result.text);
-          surface = reply?.surface ?? null;
-          const fullText = priorText + (reply ? reply.displayText : result.text);
+          const fullText = priorText + result.text;
           options.callbacks.onTextDelta("", fullText);
           priorText = fullText ? `${fullText}\n\n` : "";
-          // Record what the model produced this iteration (a surface as its summary).
-          const assistantContent: LlmContentBlock[] = reply && reply.recordText !== result.text
-            ? [{ type: "text", text: reply.recordText }]
-            : result.content.length
+          const assistantContent: LlmContentBlock[] = result.content.length
             ? result.content
             : [{ type: "text", text: result.text }];
           options.messages.push({ role: "assistant", content: assistantContent });
@@ -229,7 +230,6 @@ export class DirectAssistantBackend {
           );
           if (result.stopReason !== "tool_use" || toolUses.length === 0) {
             clearDeadline();
-            if (surface) options.callbacks.onSurface?.(surface, options.provider === "hermes" ? options.sessionId : undefined);
             options.callbacks.onTurnDone({ stopReason: result.stopReason });
             return;
           }
@@ -283,14 +283,7 @@ export class DirectAssistantBackend {
         },
       };
       streamHandle =
-        options.provider === "hermes"
-          ? streamHermesChat({
-              ...streamOptions,
-              baseUrl: options.baseUrl ?? "",
-              sessionId: options.sessionId ?? "",
-              onToolActivity: (label) => { if (!cancelled) options.callbacks.onToolActivity(label); },
-            })
-          : options.provider === "openai-compatible"
+        options.provider === "openai-compatible"
           ? streamOpenAiCompatibleChat({ ...streamOptions, baseUrl: options.baseUrl ?? "" })
           : options.provider === "openai"
           ? streamOpenAiResponse(streamOptions)
@@ -312,10 +305,10 @@ export class DirectAssistantBackend {
         hermesTask = null;
       },
       detachToBackground: () => {
-        if (cancelled || !hermesTask || !finishHandoff) return false;
+        if (cancelled || !hermesTask || deadline === null) return false;
         hermesTask.detach();
         options.callbacks.onTurnMeta?.({ backgrounded: true });
-        finishHandoff(HERMES_BACKGROUND_TOOL_RESULT, HERMES_DETACHED_REPLY);
+        finishHermes(HERMES_BACKGROUND_TOOL_RESULT, HERMES_DETACHED_REPLY);
         return true;
       },
     };

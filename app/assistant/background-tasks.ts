@@ -1,4 +1,4 @@
-import type { AgentSurfaceSpec } from "./agent-surface";
+import { isApprovalCardSurface, type AgentSurfaceSpec } from "./agent-surface";
 
 /**
  * Durable store for assistant background tasks and pre-dispatch Hermes
@@ -58,7 +58,7 @@ export type BackgroundTaskRecord = {
   resultText?: string;
   error?: string;
   surface?: AgentSurfaceSpec | null;
-  /** True until the user views Activity or opens/clears the item. */
+  /** Activity clears ordinary updates. Guarded cards stay unread until opened. */
   unread: boolean;
 };
 
@@ -100,6 +100,11 @@ export function summarizeTaskLabel(task: string, maxChars = SUMMARY_MAX_CHARS): 
   const singleLine = task.replace(/\s+/g, " ").trim();
   if (singleLine.length <= maxChars) return singleLine;
   return singleLine.slice(0, Math.max(1, maxChars - ELLIPSIS.length)).trimEnd() + ELLIPSIS;
+}
+
+export function needsApproval(task: BackgroundTaskRecord): boolean {
+  return task.status === "awaiting_confirmation" ||
+    (task.status === "completed" && task.unread && isApprovalCardSurface(task.surface));
 }
 
 export function isTerminalTaskStatus(status: BackgroundTaskStatus): boolean {
@@ -187,10 +192,10 @@ export class BackgroundTaskStore {
     return () => this.listeners.delete(listener);
   }
 
-  /** Ordered with awaiting_confirmation first, then running, then newest-first by update time. */
+  /** Approvals first, then running tasks and recent results, newest first within each group. */
   list(): readonly BackgroundTaskRecord[] {
     return [...this.tasks].sort((a, b) => {
-      const rankDiff = statusSortRank(a.status) - statusSortRank(b.status);
+      const rankDiff = statusSortRank(a) - statusSortRank(b);
       if (rankDiff !== 0) return rankDiff;
       return b.updatedAtMs - a.updatedAtMs;
     });
@@ -210,11 +215,11 @@ export class BackgroundTaskStore {
 
   /** Pending local confirmations plus unread completed tasks carrying a guarded approval card. */
   pendingApprovalCount(): number {
-    return this.tasks.filter((task) => {
-      if (task.status === "awaiting_confirmation") return true;
-      if (!task.unread || !task.surface || task.surface.kind !== "card") return false;
-      return Boolean(task.surface.draftId || task.surface.armDelayMs);
-    }).length;
+    return this.tasks.filter(needsApproval).length;
+  }
+
+  attentionCount(): number {
+    return this.tasks.filter((task) => task.unread || !isTerminalTaskStatus(task.status)).length;
   }
 
   unreadCount(): number {
@@ -227,7 +232,7 @@ export class BackgroundTaskStore {
 
   /** True when the glasses chrome or System menu should surface an unobtrusive Activity cue. */
   hasAttention(): boolean {
-    return this.activeCount() > 0 || this.unreadCount() > 0;
+    return this.attentionCount() > 0;
   }
 
   createTask(input: CreateBackgroundTaskInput): BackgroundTaskRecord {
@@ -265,6 +270,8 @@ export class BackgroundTaskStore {
     if (!task || !isTerminalTaskStatus(task.status) || task.status === "completed") return false;
     task.status = "awaiting_confirmation";
     task.confirmationReason = reason;
+    task.error = undefined;
+    task.startedAtMs = undefined;
     task.updatedAtMs = this.now();
     task.unread = true;
     task.finishedAtMs = undefined;
@@ -362,6 +369,22 @@ export class BackgroundTaskStore {
     return true;
   }
 
+  /** Called when the shell actually mounts a result, including after deferred capture. */
+  markSurfaceRead(surface: AgentSurfaceSpec): void {
+    const task = this.tasks.find((item) => item.surface === surface);
+    if (task) this.markRead(task.id);
+  }
+
+  /** Retire a single-use surface without removing the task or its transcript. */
+  retireApproval(surface: AgentSurfaceSpec): void {
+    if (!isApprovalCardSurface(surface)) return;
+    const task = this.tasks.find((item) => item.surface === surface);
+    if (!task) return;
+    task.surface = null;
+    task.unread = false;
+    this.changed();
+  }
+
   markRead(id: string): void {
     const task = this.get(id);
     if (!task || !task.unread) return;
@@ -372,7 +395,7 @@ export class BackgroundTaskStore {
   markAllRead(): void {
     let dirty = false;
     for (const task of this.tasks) {
-      if (task.unread && task.status !== "awaiting_confirmation") {
+      if (task.unread && !needsApproval(task)) {
         task.unread = false;
         dirty = true;
       }
@@ -443,15 +466,9 @@ export class BackgroundTaskStore {
   }
 }
 
-function statusSortRank(status: BackgroundTaskStatus): number {
-  switch (status) {
-    case "awaiting_confirmation":
-      return 0;
-    case "running":
-      return 1;
-    default:
-      return 2;
-  }
+function statusSortRank(task: BackgroundTaskRecord): number {
+  if (needsApproval(task)) return 0;
+  return task.status === "running" ? 1 : 2;
 }
 
 function sanitizeRecord(raw: unknown): BackgroundTaskRecord | null {

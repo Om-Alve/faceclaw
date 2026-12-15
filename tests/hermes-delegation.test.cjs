@@ -45,7 +45,9 @@ function harness({ provider = 'anthropic', delegation = true } = {}) {
     ? { selection: 'hermes', provider: 'hermes', model: 'hermes-agent', apiKey: 'hk', baseUrl: 'http://hermes-host:8642' }
     : { selection: 'hauku', provider, model: 'front-desk', apiKey: 'k', effort: 'low' };
   const config = { kind: 'direct', llm, ...(delegation ? { hermesDelegation: { baseUrl: 'http://hermes-host:8642', apiKey: 'hk' } } : {}) };
-  const session = new AssistantSession(config, registry);
+  const { BackgroundTaskStore } = load('app/assistant/background-tasks.ts');
+  const taskStore = new BackgroundTaskStore();
+  const session = new AssistantSession(config, registry, undefined, { taskStore, conversationId: 'conversation' });
   const turns = [];
   const send = text => {
     const turn = { deltas: [], tools: [], done: [], errors: [], backgroundable: 0 };
@@ -59,7 +61,7 @@ function harness({ provider = 'anthropic', delegation = true } = {}) {
     });
     return turn;
   };
-  return { session, send, llmCalls, hermes, toolCalls, cards, delays, prompts, delegation: delegationModule };
+  return { taskStore, session, send, llmCalls, hermes, toolCalls, cards, delays, prompts, delegation: delegationModule };
 }
 
 function reply(call, text) {
@@ -298,6 +300,54 @@ test('the Hermes model itself never gets hermes_delegate, even with delegation c
   assert.equal(h.hermes.length, 1);
   assert.deepEqual(h.hermes[0].body.messages.map(m => m.content), [h.prompts.HERMES_SYSTEM_PROMPT, 'Remember kiwi']);
   assert.equal(h.hermes[0].body.tools, undefined);
+});
+
+test('direct Hermes detaches its existing stream once and keeps follow-ups and approval results separate', () => {
+  const h = harness({ provider: 'hermes', delegation: false });
+  const turn = h.send('Prepare a draft');
+  const stream = h.hermes[0];
+  const sessionId = stream.headers['X-Hermes-Session-Id'];
+  stream.listener.onLine(chunk('Drafting'));
+  assert.equal(turn.backgroundable, 1);
+  assert.equal(h.session.canDetachToBackground(), true);
+  assert.equal(h.session.detachToBackground(), true);
+  assert.equal(h.session.detachToBackground(), false);
+  assert.equal(h.session.canDetachToBackground(), false);
+  assert.equal(h.hermes.length, 1);
+  assert.equal(stream.cancelled, false);
+  assert.equal(turn.done.length, 1);
+  assert.equal(turn.deltas.at(-1), h.delegation.HERMES_DETACHED_REPLY);
+  const [task] = h.taskStore.list();
+  assert.equal(task.conversationId, 'conversation');
+  assert.equal(task.hermesSessionId, sessionId);
+  assert.equal(task.status, 'running');
+  assert.equal(task.source, 'hermes-detached');
+  h.send('Another question');
+  assert.notEqual(h.hermes[1].headers['X-Hermes-Session-Id'], sessionId);
+  const card = { kind: 'card', title: '**Review**', draftId: 'd', lines: ['`Hi`'], actions: [{ id: 'send', label: 'Send' }] };
+  finishHermes(stream, '\n```faceclaw-ui\n' + JSON.stringify(card) + '\n```');
+  assert.equal(h.taskStore.pendingApprovalCount(), 1);
+  assert.equal(task.surface.draftId, 'd');
+  assert.equal(h.cards[0].title, 'Approval ready');
+  assert.doesNotMatch(h.cards[0].lines.join(' '), /[*`]|faceclaw-ui/);
+  assert.equal(h.session.transcript.at(-1).text, '');
+  finishHermes(h.hermes[1], 'Another answer');
+  assert.equal(h.session.transcript.at(-2).text, 'Another answer');
+  assert.match(h.session.transcript.at(-1).text, /Review/);
+  assert.doesNotMatch(JSON.stringify(h.session.history()), /faceclaw-ui|tool_result/);
+});
+
+test('direct Hermes cancellation from Activity aborts the stream and drops late events', () => {
+  const h = harness({ provider: 'hermes', delegation: false });
+  h.send('Research');
+  h.session.detachToBackground();
+  const [task] = h.taskStore.list();
+  h.taskStore.cancelTask(task.id);
+  assert.equal(h.hermes[0].cancelled, true);
+  finishHermes(h.hermes[0], 'Late');
+  assert.equal(task.status, 'cancelled');
+  assert.equal(h.cards.length, 0);
+  assert.equal(h.session.transcript.length, 2);
 });
 
 test('card lines wrap words and end in an ellipsis when cut', () => {

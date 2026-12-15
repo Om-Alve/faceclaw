@@ -1,3 +1,5 @@
+import { isApprovalCardSurface } from "../../assistant/agent-surface";
+import { stripHudMarkdown } from "../../assistant/hud-text";
 import {
   formatTaskDuration,
   formatTaskStatusLabel,
@@ -8,15 +10,14 @@ import {
   type ConfirmationDecision,
 } from "../../assistant/background-tasks";
 import type { GrayImage } from "../../graphics/image";
-import { truncateText } from "../../graphics/textwrap";
-import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_SCROLL, gestureHints, type InputEvent } from "../gestures";
 import type { Layer, LayerActions, LayerContext } from "../layers";
 import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
 
 /** How often running durations refresh while Activity is visible. */
 const RUNNING_TICK_MS = 1000;
-const LIST_ROW_CHARS = 42;
+const ERROR_VALUE = 200;
+const STATUS_VALUE = 130;
 const CLEAR_FINISHED_ROW_ID = "__clear_finished__";
 
 type ActivityListRow = InputDialogRow & {
@@ -43,6 +44,8 @@ export type ActivityLayerCallbacks = {
  * steps back or closes.
  */
 export class ActivityLayer implements Layer {
+  private pageIndex = 0;
+  private totalPages = 1;
   private selectedTaskId: string | null = null;
   private readonly listMenu = createInputDialogMenu<ActivityListRow>([]);
   private readonly actionMenu = createInputDialogMenu<ActivityActionRow>([]);
@@ -93,12 +96,11 @@ export class ActivityLayer implements Layer {
   }
 
   private paintList(image: GrayImage, tasks: readonly BackgroundTaskRecord[]): void {
-    const rows = this.buildListRows(tasks);
-    this.listMenu.setItems(rows);
+    const rows = this.syncListRows(tasks);
     const running = this.store.runningCount();
-    const pending = this.store.pendingConfirmationCount();
+    const pending = this.store.pendingApprovalCount();
     const statusParts: string[] = [];
-    if (pending > 0) statusParts.push(`${pending} confirm`);
+    if (pending > 0) statusParts.push(`! Approval (${pending})`);
     if (running > 0) statusParts.push(`${running} running`);
     if (!statusParts.length) statusParts.push(tasks.length ? `${tasks.length} recent` : "Idle");
 
@@ -106,7 +108,7 @@ export class ActivityLayer implements Layer {
       paintInputDialog(image, {
         title: "Activity",
         status: statusParts.join(" · "),
-        text: "No background tasks yet.\n\nDelegate tasks to Hermes or tap to move a running task to the background.",
+        text: "No background tasks.\nTap during a Hermes reply to background it.",
         menu: null,
         hint: `${GESTURE_DOUBLE_CLICK} close`,
       });
@@ -117,41 +119,50 @@ export class ActivityLayer implements Layer {
     const previewTask = highlighted && highlighted.taskId !== CLEAR_FINISHED_ROW_ID
       ? this.store.get(highlighted.taskId)
       : null;
-    const summaryText = previewTask ? previewSummary(previewTask) : "Remove completed, failed, cancelled, and interrupted tasks.";
+    const summaryText = previewTask ? previewSummary(previewTask) : "Clear finished tasks, including approval cards.";
     paintInputDialog(image, {
       title: "Activity",
       status: statusParts.join(" · "),
       headerRight: gestureHints([[GESTURE_SCROLL, "move"], [GESTURE_CLICK, "open"]]),
-      text: summaryText,
+      text: stripHudMarkdown(summaryText),
+      pageIndex: 0,
       menu: this.listMenu,
     });
   }
 
   private paintDetail(image: GrayImage, task: BackgroundTaskRecord): void {
     const actions = this.buildActionRows(task);
-    this.actionMenu.setItems(actions);
+    this.actionMenu.setItems(this.detailRows(actions));
     const duration = taskDurationText(task);
     const bodyLines = [
-      ...(task.confirmationReason && task.status === "awaiting_confirmation"
-        ? [`Reason: ${task.confirmationReason}`, "Once sent, Hermes runs its own tools directly."]
-        : []),
       task.task,
+      ...(task.confirmationReason && task.status === "awaiting_confirmation"
+        ? [task.confirmationReason, "Once sent, Hermes runs its own tools directly."]
+        : []),
       ...(task.resultText ? [task.resultText] : []),
       ...(task.error && task.status !== "awaiting_confirmation" ? [task.error] : []),
     ];
     paintInputDialog(image, {
-      title: `Task · ${formatTaskStatusLabel(task.status)}`,
+      title: isApprovalCardSurface(task.surface) ? "! Approval" : `Task · ${formatTaskStatusLabel(task.status)}`,
       status: duration,
-      statusValue: task.status === "failed" || task.status === "interrupted" ? 200 : 130,
-      text: bodyLines.join("\n"),
+      statusValue: task.status === "failed" || task.status === "interrupted" ? ERROR_VALUE : STATUS_VALUE,
+      headerRight: `${GESTURE_DOUBLE_CLICK} back`,
+      text: stripHudMarkdown(bodyLines.join("\n")),
+      pageIndex: this.pageIndex,
+      baseMenuRows: actions.length,
+      onPageInfo: ({ page, pages }) => {
+        if (this.pageIndex === page && this.totalPages === pages) return;
+        this.pageIndex = page;
+        this.totalPages = pages;
+        this.actionMenu.setItems(this.detailRows(actions));
+      },
       menu: this.actionMenu,
     });
   }
 
   private handleListInput(event: InputEvent): void {
     const tasks = this.store.list();
-    const rows = this.buildListRows(tasks);
-    this.listMenu.setItems(rows);
+    const rows = this.syncListRows(tasks);
     switch (event.type) {
       case "scroll-up":
       case "scroll-down":
@@ -173,7 +184,10 @@ export class ActivityLayer implements Layer {
           return;
         }
         this.selectedTaskId = selected.taskId;
-        this.store.markRead(selected.taskId);
+        this.pageIndex = 0;
+        this.totalPages = 1;
+        const task = this.store.get(selected.taskId);
+        if (task && isTerminalTaskStatus(task.status) && !isApprovalCardSurface(task.surface)) this.store.markRead(selected.taskId);
         this.actionMenu.select(0);
         this.actions.requestRender();
         return;
@@ -193,7 +207,7 @@ export class ActivityLayer implements Layer {
       this.actions.requestRender();
       return;
     }
-    this.actionMenu.setItems(this.buildActionRows(task));
+    this.actionMenu.setItems(this.detailRows(this.buildActionRows(task)));
     switch (event.type) {
       case "scroll-up":
       case "scroll-down":
@@ -212,25 +226,36 @@ export class ActivityLayer implements Layer {
     }
   }
 
-  private buildListRows(tasks: readonly BackgroundTaskRecord[]): ActivityListRow[] {
-    const font = getDefaultSmallFont();
+  private detailRows(actions: ActivityActionRow[]): ActivityActionRow[] {
+    if (this.totalPages <= 1) return actions;
+    const next: ActivityActionRow = {
+      label: `Next page (${this.pageIndex + 1}/${this.totalPages})`,
+      dim: false,
+      onSelect: () => {
+        this.pageIndex = (this.pageIndex + 1) % this.totalPages;
+        this.actions.requestRender();
+      },
+    };
+    return [actions[0]!, next, ...actions.slice(1)];
+  }
+
+  private syncListRows(tasks: readonly BackgroundTaskRecord[]): ActivityListRow[] {
+    const selected = this.listMenu.selectedItem?.taskId;
     const rows: ActivityListRow[] = tasks.map((task) => {
-      const glyph = statusGlyph(task.status);
-      const timing = taskDurationText(task);
+      const glyph = isApprovalCardSurface(task.surface) ? "[!]" : statusGlyph(task.status);
+      const timing = isApprovalCardSurface(task.surface) ? "" : taskDurationText(task);
       const suffix = timing ? ` (${timing})` : "";
-      const rawLabel = `${glyph} ${task.summary}${suffix}`;
-      const label = typeof font?.measureText === "function"
-        ? truncateText(font, rawLabel, LIST_ROW_CHARS * 8)
-        : rawLabel.slice(0, LIST_ROW_CHARS);
       return {
         taskId: task.id,
-        label,
+        label: `${glyph} ${stripHudMarkdown(task.summary)}${suffix}`,
         dim: task.status === "cancelled",
       };
     });
     if (tasks.some((task) => isTerminalTaskStatus(task.status))) {
       rows.push({ taskId: CLEAR_FINISHED_ROW_ID, label: "Clear finished", dim: false });
     }
+    const index = rows.findIndex((row) => row.taskId === selected);
+    this.listMenu.setItems(rows, index >= 0 ? index : 0);
     return rows;
   }
 
@@ -289,7 +314,7 @@ export class ActivityLayer implements Layer {
     const rows: ActivityActionRow[] = [];
     if (task.status === "completed" && task.surface) {
       rows.push({
-        label: "View result",
+        label: isApprovalCardSurface(task.surface) ? "Review & approve" : "View result",
         dim: false,
         onSelect: () => {
           this.callbacks.onClose();
@@ -355,13 +380,13 @@ function statusGlyph(status: BackgroundTaskStatus): string {
 }
 
 function taskDurationText(task: BackgroundTaskRecord): string {
-  if (task.status === "running" && task.startedAtMs) {
+  if (task.status === "running" && task.startedAtMs !== undefined) {
     return formatTaskDuration(Date.now() - task.startedAtMs);
   }
-  if (task.startedAtMs && task.finishedAtMs) {
+  if (task.startedAtMs !== undefined && task.finishedAtMs !== undefined) {
     return formatTaskDuration(task.finishedAtMs - task.startedAtMs);
   }
-  return formatTaskStatusLabel(task.status);
+  return "";
 }
 
 function previewSummary(task: BackgroundTaskRecord): string {
@@ -371,6 +396,7 @@ function previewSummary(task: BackgroundTaskRecord): string {
   if (task.status === "running") {
     return `Running: ${task.summary}`;
   }
+  if (isApprovalCardSurface(task.surface)) return `Approval ready: ${task.surface.title}`;
   if (task.resultText) return task.resultText;
   if (task.error) return task.error;
   return task.summary;

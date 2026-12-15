@@ -1,3 +1,4 @@
+import { stripHudMarkdown, paginateHudLines } from "../../assistant/hud-text";
 import type { GrayImage, UiFont } from "../../graphics/image";
 import { truncateText, wrapText } from "../../graphics/textwrap";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
@@ -10,8 +11,9 @@ import {
   type AgentSurfaceSpec,
   type AgentSurfaceState,
   type SurfaceAction,
+  type SurfaceBriefingPage,
 } from "../../assistant/agent-surface";
-import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_SCROLL, gestureHints, type InputEvent } from "../gestures";
+import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_LONG_PRESS, GESTURE_SCROLL, gestureHints, type InputEvent } from "../gestures";
 import type { Layer, LayerActions, LayerContext } from "../layers";
 import { Menu, type MenuDrawArgs } from "../menu-core";
 import { LIST_ROW_TEXT_INSET, lineStep, listRowHeight } from "../metrics";
@@ -63,6 +65,7 @@ const ROW_SUBMIT_VALUE = 220;
 /** How often an expiring approval card refreshes its countdown (ms). */
 const EXPIRY_TICK_MS = 1_000;
 const MS_PER_SECOND = 1_000;
+const ARM_TIMER_SLACK_MS = 5;
 const ARMING_LABEL = "Arming…";
 const CANCEL_ACTION_RE = /(?:^|:)cancel$/i;
 
@@ -91,6 +94,8 @@ export type AgentSurfaceLayerCallbacks = {
   onExpired?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
   /** The user long-pressed a voice-editable approval card to revise the draft. */
   onVoiceEdit?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
+  /** A guarded draft was used or expired and must not be reopened from Activity. */
+  onRetire?: (surface: AgentSurfaceSpec) => void;
   /** The last surface closed; the owner removes the layer. */
   onClose: () => void;
   /** The layer left the stack by any path. */
@@ -99,10 +104,17 @@ export type AgentSurfaceLayerCallbacks = {
   now?: () => number;
 };
 
+type CardLayout = { pages: string[][]; spark: boolean };
+type PageLayout = { totalPages: number; card?: CardLayout; briefing?: SurfaceBriefingPage[] };
+
 type Rect = { x: number; y: number; width: number; height: number };
 
 function surfaceId(spec: AgentSurfaceSpec): string {
   return spec.id ?? DEFAULT_SURFACE_ID;
+}
+
+function isCancel(row: SurfaceRow): boolean {
+  return CANCEL_ACTION_RE.test(row.id) || /^cancel$/i.test(stripHudMarkdown(row.label).trim());
 }
 
 function rowsFor(spec: AgentSurfaceSpec): SurfaceRow[] {
@@ -182,11 +194,19 @@ export class AgentSurfaceLayer implements Layer {
     this.syncTimers();
     for (const entry of expired) {
       const draftId = entry.spec.kind === "card" ? entry.spec.draftId : undefined;
+      this.callbacks.onRetire?.(entry.spec);
       this.callbacks.onExpired?.({ surfaceId: surfaceId(entry.spec), title: entry.spec.title, draftId }, entry.source);
     }
     if (!this.entries.length) this.callbacks.onClose();
     else this.actions.requestRender();
     return true;
+  }
+
+  isCurrentDraft(meta: AgentSurfaceDraftMeta): boolean {
+    const top = this.top();
+    return !!top && top.spec.kind === "card" && !top.consumedDraft &&
+      surfaceId(top.spec) === meta.surfaceId && top.spec.draftId === meta.draftId &&
+      (top.expiresAtMs === null || this.now() < top.expiresAtMs);
   }
 
   hasSurface(id: string): boolean {
@@ -272,7 +292,10 @@ export class AgentSurfaceLayer implements Layer {
     if (entry.spec.kind !== spec.kind) entry.pageIndex = 0;
     const prevDraft = entry.spec.kind === "card" ? entry.spec.draftId : undefined;
     const nextDraft = spec.kind === "card" ? spec.draftId : undefined;
-    if (nextDraft !== prevDraft) {
+    const previousExpiry = entry.spec.kind === "card" ? entry.spec.expiresInSec : undefined;
+    const nextExpiry = spec.kind === "card" ? spec.expiresInSec : undefined;
+    if (nextDraft !== prevDraft || (!nextDraft && previousExpiry !== nextExpiry)) {
+      entry.pageIndex = 0;
       entry.mountedAtMs = this.now();
       entry.consumedDraft = false;
       entry.expiresAtMs = spec.kind === "card" && typeof spec.expiresInSec === "number"
@@ -298,11 +321,12 @@ export class AgentSurfaceLayer implements Layer {
   private drawRow({ image, item, x, y, width, selected }: MenuDrawArgs<SurfaceRow>): void {
     const font = getDefaultSmallFont();
     const entry = this.top();
-    let label = item.label;
+    let label = stripHudMarkdown(item.label);
     if (entry?.spec.kind === "checklist" && item.kind === "item") {
       label = (entry.checked.get(item.id) ? CHECKED_PREFIX : UNCHECKED_PREFIX) + label;
     }
-    const value = selected ? ROW_SELECTED_VALUE : item.kind === "submit" ? ROW_SUBMIT_VALUE : ROW_VALUE;
+    const locked = entry && this.isArming(entry) && !isCancel(item);
+    const value = locked ? DIM_VALUE : selected ? ROW_SELECTED_VALUE : item.kind === "submit" ? ROW_SUBMIT_VALUE : ROW_VALUE;
     const inset = LIST_ROW_TEXT_INSET * 2;
     image.drawText(font, x + inset, y + LIST_ROW_TEXT_INSET, truncateText(font, label, width - 2 * inset), value);
   }
@@ -323,17 +347,19 @@ export class AgentSurfaceLayer implements Layer {
 
     const inner: Rect = { x: box.x + PAD_X, y: box.y + PAD_Y, width: box.width - 2 * PAD_X, height: box.height - 2 * PAD_Y };
     const spec = entry.spec;
-    const totalPages = this.pageCount(entry, font, inner);
+    const layout = this.pageLayout(entry, font);
+    const { totalPages } = layout;
     if (entry.pageIndex >= totalPages) entry.pageIndex = Math.max(0, totalPages - 1);
-    const pageHint = spec.kind === "metrics" && entry.menu ? `${GESTURE_SCROLL} ` : "";
-    const indicator = totalPages > 1
-      ? `${pageHint}${entry.pageIndex + 1}/${totalPages}`
-      : this.cardHeaderBadge(entry);
+    const pageHint = entry.menu ? `${GESTURE_SCROLL} ` : "";
+    const indicator = [
+      totalPages > 1 ? `${pageHint}${entry.pageIndex + 1}/${totalPages}` : "",
+      this.cardHeaderBadge(entry),
+    ].filter(Boolean).join(" · ");
     const indicatorWidth = indicator ? Math.ceil(font.measureText(indicator)) : 0;
-    image.drawText(font, inner.x, inner.y, truncateText(font, spec.title, inner.width - indicatorWidth - SECTION_GAP), TITLE_VALUE);
+    image.drawText(font, inner.x, inner.y, truncateText(font, stripHudMarkdown(spec.title), Math.max(0, inner.width - indicatorWidth - SECTION_GAP)), TITLE_VALUE);
     if (indicator) image.drawText(font, inner.x + inner.width - indicatorWidth, inner.y, indicator, DIM_VALUE);
 
-    const hint = this.hint(entry, totalPages);
+    const hint = this.hint(entry, totalPages, layout.briefing?.[entry.pageIndex]?.action);
     const hintHeight = hint ? font.lineHeight + SECTION_GAP : 0;
     if (hint) image.drawText(font, inner.x, inner.y + inner.height - font.lineHeight, truncateText(font, hint, inner.width), HINT_VALUE);
     const bodyTop = inner.y + font.lineHeight + HEADER_GAP;
@@ -341,7 +367,7 @@ export class AgentSurfaceLayer implements Layer {
 
     switch (spec.kind) {
       case "card":
-        this.paintCard(image, font, entry, body);
+        this.paintCard(image, font, entry, body, layout.card!);
         break;
       case "list":
         this.paintList(image, font, entry, body);
@@ -350,7 +376,7 @@ export class AgentSurfaceLayer implements Layer {
         entry.menu?.paint(image, body, true);
         break;
       case "briefing":
-        this.paintBriefing(image, font, entry, body);
+        this.paintBriefing(image, font, layout.briefing![entry.pageIndex], body);
         break;
       case "metrics":
         this.paintMetrics(image, font, entry, body);
@@ -375,39 +401,44 @@ export class AgentSurfaceLayer implements Layer {
     return { tilesPerPage, totalPages };
   }
 
-  private pageCount(entry: SurfaceStackEntry, font: UiFont, inner: Rect): number {
-    if (entry.spec.kind === "briefing") return entry.spec.pages.length;
-    if (entry.spec.kind === "metrics") {
-      const hintReserve = entry.menu ? 0 : font.lineHeight + SECTION_GAP;
-      const bodyHeight = Math.max(0, inner.height - (font.lineHeight + HEADER_GAP) - hintReserve);
-      return this.metricsLayout(entry, font, bodyHeight).totalPages;
+  private pageLayout(entry: SurfaceStackEntry, font: UiFont): PageLayout {
+    switch (entry.spec.kind) {
+      case "briefing": {
+        const briefing = this.briefingPages(entry.spec.pages, font);
+        return { totalPages: briefing.length, briefing };
+      }
+      case "card": {
+        const card = this.cardLayout(entry, font);
+        return { totalPages: card.pages.length, card };
+      }
+      case "metrics":
+        return this.metricsLayout(entry, font, this.textBodyHeight(font, !entry.menu));
+      default:
+        return { totalPages: 1 };
     }
-    return 1;
   }
 
   private currentPageCount(entry: SurfaceStackEntry): number {
-    const font = getDefaultSmallFont();
-    const inner: Rect = {
-      x: BOX_MARGIN_X + PAD_X,
-      y: minWindowTop() + BOX_MARGIN_Y + PAD_Y,
-      width: screenWidth() - 2 * (BOX_MARGIN_X + PAD_X),
-      height: minWindowHeight() - 2 * (BOX_MARGIN_Y + PAD_Y),
-    };
-    return this.pageCount(entry, font, inner);
+    return this.pageLayout(entry, getDefaultSmallFont()).totalPages;
   }
 
-  private hint(entry: SurfaceStackEntry, totalPages: number): string {
+  private hint(entry: SurfaceStackEntry, totalPages: number, action?: SurfaceAction): string {
     const back = this.entries.length > 1 ? "back" : "close";
     const spec = entry.spec;
     if (spec.kind === "briefing") {
-      const action = spec.pages[entry.pageIndex]?.action;
       return gestureHints([
         ...(totalPages > 1 ? [[GESTURE_SCROLL, "page"] as [string, string]] : []),
-        ...(action ? [[GESTURE_CLICK, action.label] as [string, string]] : []),
+        ...(action ? [[GESTURE_CLICK, stripHudMarkdown(action.label)] as [string, string]] : []),
         [GESTURE_DOUBLE_CLICK, back],
       ]);
     }
-    if (spec.kind === "metrics" && !entry.menu && totalPages > 1) {
+    if (spec.kind === "card" && spec.voiceEdit && this.callbacks.onVoiceEdit && !entry.consumedDraft) {
+      return gestureHints([
+        ...(!entry.menu && totalPages > 1 ? [[GESTURE_SCROLL, "page"] as [string, string]] : []),
+        [GESTURE_LONG_PRESS, "edit"], [GESTURE_DOUBLE_CLICK, back],
+      ]);
+    }
+    if (!entry.menu && totalPages > 1) {
       return gestureHints([[GESTURE_SCROLL, "page"], [GESTURE_DOUBLE_CLICK, back]]);
     }
     // A menu speaks for itself; without one, say how to leave.
@@ -436,15 +467,42 @@ export class AgentSurfaceLayer implements Layer {
     return { ...area, height: Math.max(0, area.height - total) };
   }
 
-  private paintCard(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
+  /** Reserve the same body height for measurement and painting on both headsets. */
+  private textBodyHeight(font: UiFont, hint: boolean): number {
+    return minWindowHeight() - 2 * (BOX_MARGIN_Y + PAD_Y) - font.lineHeight - HEADER_GAP
+      - (hint ? font.lineHeight + SECTION_GAP : 0);
+  }
+
+  private cardLayout(entry: SurfaceStackEntry, font: UiFont): CardLayout {
+    const spec = entry.spec;
+    if (spec.kind !== "card") return { pages: [[]], spark: false };
+    const height = this.textBodyHeight(font, Boolean(this.hint(entry, 1)));
+    const available = height - this.actionMenuHeight(entry, height);
+    const spark = Boolean(spec.sparkline && available >= SPARKLINE_HEIGHT + SECTION_GAP + font.lineHeight);
+    const textHeight = available - (spark ? SPARKLINE_HEIGHT + SECTION_GAP : 0);
+    const width = screenWidth() - 2 * (BOX_MARGIN_X + PAD_X);
+    const lines = spec.lines.flatMap((line) => wrapText(font, stripHudMarkdown(line), width));
+    return { pages: paginateHudLines(lines, linesThatFit(font, textHeight)), spark };
+  }
+
+  private briefingPages(pages: SurfaceBriefingPage[], font: UiFont): SurfaceBriefingPage[] {
+    const width = screenWidth() - 2 * (BOX_MARGIN_X + PAD_X);
+    return pages.flatMap((page) => {
+      const height = this.textBodyHeight(font, true) - (page.heading ? lineStep(font) + SECTION_GAP / 2 : 0);
+      const lines = page.lines.flatMap((line) => wrapText(font, stripHudMarkdown(line), width));
+      return paginateHudLines(lines, linesThatFit(font, height)).map((part) => ({ ...page, lines: part }));
+    });
+  }
+
+  private paintCard(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect, layout: CardLayout): void {
     if (entry.spec.kind !== "card") return;
     let text = this.paintActionMenu(image, entry, body);
     const series = entry.spec.sparkline;
-    if (series && text.height >= SPARKLINE_HEIGHT + lineStep(font)) {
+    if (series && layout.spark) {
       drawSparkline(image, series, { x: text.x, y: text.y + text.height - SPARKLINE_HEIGHT, width: text.width, height: SPARKLINE_HEIGHT });
       text = { ...text, height: text.height - SPARKLINE_HEIGHT - SECTION_GAP };
     }
-    drawLines(image, font, entry.spec.lines.flatMap((line) => wrapText(font, line, text.width)), text, TEXT_VALUE);
+    drawLines(image, font, layout.pages[entry.pageIndex] ?? [], text, TEXT_VALUE);
   }
 
   private paintList(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
@@ -459,22 +517,20 @@ export class AgentSurfaceLayer implements Layer {
     const dividerX = body.x + listWidth + SPLIT_GAP / 2;
     image.fillRect(dividerX, body.y, 1, body.height, DIVIDER_VALUE);
     const detailX = dividerX + SPLIT_GAP / 2 + 1;
-    const pane: Rect = { x: detailX, y: body.y + LIST_ROW_TEXT_INSET, width: body.x + body.width - detailX, height: body.height };
+    const pane: Rect = { x: detailX, y: body.y + LIST_ROW_TEXT_INSET, width: body.x + body.width - detailX, height: body.height - LIST_ROW_TEXT_INSET };
     const selected = items[entry.menu.selectedIndex ?? 0];
-    if (selected?.detail) drawLines(image, font, wrapText(font, selected.detail, pane.width), pane, TEXT_VALUE);
+    if (selected?.detail) drawLines(image, font, wrapText(font, stripHudMarkdown(selected.detail), pane.width), pane, TEXT_VALUE);
   }
 
-  private paintBriefing(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
-    if (entry.spec.kind !== "briefing") return;
-    const page = entry.spec.pages[entry.pageIndex];
+  private paintBriefing(image: GrayImage, font: UiFont, page: SurfaceBriefingPage | undefined, body: Rect): void {
     if (!page) return;
     let area = body;
     if (page.heading) {
-      image.drawText(font, area.x, area.y, truncateText(font, page.heading, area.width), METRIC_VALUE);
+      image.drawText(font, area.x, area.y, truncateText(font, stripHudMarkdown(page.heading), area.width), METRIC_VALUE);
       const used = lineStep(font) + SECTION_GAP / 2;
       area = { ...area, y: area.y + used, height: Math.max(0, area.height - used) };
     }
-    drawLines(image, font, page.lines.flatMap((line) => wrapText(font, line, area.width)), area, TEXT_VALUE);
+    drawLines(image, font, page.lines, area, TEXT_VALUE);
   }
 
   private paintMetrics(image: GrayImage, font: UiFont, entry: SurfaceStackEntry, body: Rect): void {
@@ -500,7 +556,7 @@ export class AgentSurfaceLayer implements Layer {
       let lineY = inner.y;
       for (const [text, value] of lines) {
         if (lineY + font.lineHeight > inner.y + inner.height) break;
-        image.drawText(font, inner.x, lineY, truncateText(font, text, inner.width), value);
+        image.drawText(font, inner.x, lineY, truncateText(font, stripHudMarkdown(text), inner.width), value);
         lineY += step;
       }
       const sparkHeight = inner.y + inner.height - lineY;
@@ -513,6 +569,11 @@ export class AgentSurfaceLayer implements Layer {
   handleInput(event: InputEvent, _ctx: LayerContext): void {
     const entry = this.top();
     if (!entry) return;
+    // A tap can land after the deadline but before the one-second ticker.
+    if (entry.expiresAtMs !== null && this.now() >= entry.expiresAtMs) {
+      this.checkExpiry();
+      return;
+    }
     if (event.type === "double-click") {
       this.back();
       return;
@@ -528,6 +589,16 @@ export class AgentSurfaceLayer implements Layer {
       this.handleBriefingInput(entry, event);
       return;
     }
+    const pageable = entry.spec.kind === "metrics" || entry.spec.kind === "card";
+    if (pageable && (event.type === "swipe-left" || event.type === "swipe-right")) {
+      const pages = this.currentPageCount(entry);
+      if (pages > 1) {
+        const delta = event.type === "swipe-left" ? 1 : -1;
+        entry.pageIndex = Math.max(0, Math.min(pages - 1, entry.pageIndex + delta));
+        this.actions.requestRender();
+        return;
+      }
+    }
     switch (event.type) {
       case "scroll-up":
       case "swipe-up":
@@ -535,8 +606,8 @@ export class AgentSurfaceLayer implements Layer {
       case "swipe-down": {
         const delta = event.type === "scroll-up" || event.type === "swipe-up" ? -1 : 1;
         const menu = entry.menu;
-        // Ring input has one scroll axis. Advance the tiles as the action list wraps.
-        if (entry.spec.kind === "metrics" && (!menu || menu.selectedIndex === (delta > 0 ? menu.items.length - 1 : 0))) {
+        // Ring input has one scroll axis. Advance the page as the action list wraps.
+        if (pageable && (!menu || menu.selectedIndex === (delta > 0 ? menu.items.length - 1 : 0))) {
           const pages = this.currentPageCount(entry);
           entry.pageIndex = menu
             ? (entry.pageIndex + delta + pages) % pages
@@ -560,7 +631,7 @@ export class AgentSurfaceLayer implements Layer {
 
   private handleBriefingInput(entry: SurfaceStackEntry, event: InputEvent): void {
     if (entry.spec.kind !== "briefing") return;
-    const pages = entry.spec.pages;
+    const pages = this.briefingPages(entry.spec.pages, getDefaultSmallFont());
     switch (event.type) {
       case "scroll-down":
       case "swipe-down":
@@ -602,10 +673,11 @@ export class AgentSurfaceLayer implements Layer {
         // Single-use draft guard: ignore replayed taps once acted on.
         if (spec.draftId && entry.consumedDraft) return;
         // Accidental-tap arming guard: block non-cancel actions until armDelayMs elapses.
-        const isCancel = CANCEL_ACTION_RE.test(row.id) || /^cancel$/i.test(row.label.trim());
-        if (!isCancel && this.isArming(entry)) return;
+        const cancelling = isCancel(row);
+        if (!cancelling && this.isArming(entry)) return;
         if (spec.draftId) entry.consumedDraft = true;
-        approvedDraft = !isCancel && Boolean(spec.draftId || spec.armDelayMs);
+        if (spec.draftId || spec.armDelayMs) this.callbacks.onRetire?.(spec);
+        approvedDraft = !cancelling && Boolean(spec.draftId || spec.armDelayMs);
       }
       this.emit(entry, {
         kind: "action",
@@ -674,7 +746,7 @@ export class AgentSurfaceLayer implements Layer {
         this.armTimer = setTimeout(() => {
           this.armTimer = null;
           this.actions.requestRender();
-        }, remaining + 5);
+        }, remaining + ARM_TIMER_SLACK_MS);
       }
     }
   }
@@ -700,10 +772,14 @@ export class AgentSurfaceLayer implements Layer {
   }
 }
 
+function linesThatFit(font: UiFont, height: number): number {
+  return Math.max(0, Math.floor((height - font.lineHeight) / lineStep(font)) + 1);
+}
+
 /** Draw as many whole lines as fit in `area`, ending the last with an ellipsis when some are cut. */
 function drawLines(image: GrayImage, font: UiFont, lines: readonly string[], area: Rect, value: number): void {
   const step = lineStep(font);
-  const fit = Math.max(0, Math.floor((area.height - font.lineHeight) / step) + 1);
+  const fit = linesThatFit(font, area.height);
   const shown = lines.slice(0, fit);
   if (lines.length > fit && shown.length) {
     shown[shown.length - 1] = truncateText(font, `${shown[shown.length - 1]!} …`, area.width);

@@ -808,4 +808,31 @@ test('shell layer stack: surface survives assistant overlay close and defers whi
   assert.equal(shell.agentSurfaceState().top.id, 'flights', 'surface must not lift over active voice dialog');
   voiceLayer.opts.dismiss();
   assert.equal(shell.agentSurfaceState().top.id, 'deferred', 'deferred surface shows once voice dialog closes');
+
+  shell.openVoiceDialog({ defaultTarget: 'assistant' });
+  await flush();
+  shell.showAgentSurface({ kind: 'card', id: 'obsolete', title: 'Obsolete', lines: [] });
+  assert.equal(shell.dismissAgentSurface('obsolete'), true);
+  voiceLayer.opts.dismiss();
+  assert.equal(shell.agentSurfaceState().top.id, 'deferred', 'dismissal also removes deferred surfaces');
+
+  const draft = { kind: 'card', id: 'edit', title: 'Review', draftId: 'v1', voiceEdit: true, lines: ['Original'] };
+  const source = { kind: 'hermes', sessionId: 'draft-session' };
+  shell.showAgentSurface(draft, source);
+  await shell.receiveInput(gestures.makeInputEvent({ type: 'long-press', source: 'ring' }));
+  await flush();
+  const target = voiceLayer.opts.sendTargets[0];
+  assert.equal(target.label, 'Apply edit');
+  assert.equal(voiceLayer.opts.releaseEndsCapture, false);
+  voiceLayer.opts.dismiss();
+  shell.showAgentSurface({ ...draft, draftId: 'v2' }, source);
+  const before = sessionCalls.length;
+  target.onSend('Old revision');
+  assert.equal(sessionCalls.length, before, 'a replaced draft cannot receive a stale edit');
+  await shell.receiveInput(gestures.makeInputEvent({ type: 'long-press', source: 'ring' }));
+  await flush();
+  voiceLayer.opts.dismiss();
+  voiceLayer.opts.sendTargets[0].onSend('New revision');
+  assert.equal(sessionCalls.at(-1).sessionId, 'draft-session');
+  assert.match(sessionCalls.at(-1).text, /v2.*New revision/);
 });

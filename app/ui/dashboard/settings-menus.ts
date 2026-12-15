@@ -193,6 +193,19 @@ function settingsSections(): SettingsSection[] {
       // Re-read on every paint: provider-specific rows follow the selected
       // model (and, for Venice, the compatible URL).
       get items() {
+        const bridgeRows = [
+          textSettingMenuItem(assistantBridgeHostSetting),
+          textSettingMenuItem(assistantBridgePortSetting),
+          textSettingMenuItem(assistantBridgeTokenSetting),
+          toggleSettingMenuItem(assistantAllowProactiveSetting),
+        ];
+        if (assistantBackendSetting.get() === "external") {
+          return [
+            enumSettingMenuItem(assistantBackendSetting),
+            ...bridgeRows,
+            toggleSettingMenuItem(assistantSkipConfirmationSetting),
+          ];
+        }
         const selectedModel = assistantModelSetting.get();
         const hermesServerRows = [
           textSettingMenuItem(assistantHermesUrlSetting),
@@ -216,7 +229,7 @@ function settingsSections(): SettingsSection[] {
               ? [toggleSettingMenuItem(veniceWebSearchSetting)] : []),
           ] : []),
           // Any other on-phone model can hand complex tasks to Hermes, through the same server.
-          ...(selectedModel === "hermes" || assistantBackendSetting.get() === "external" ? [] : [
+          ...(selectedModel === "hermes" ? [] : [
             toggleSettingMenuItem(assistantHermesDelegationSetting),
             ...(assistantHermesDelegationSetting.get() ? hermesServerRows : []),
           ]),
@@ -224,11 +237,9 @@ function settingsSections(): SettingsSection[] {
           global.isIOS ? systemModelMenuItem() : localModelMenuItem(),
           toggleSettingMenuItem(assistantSkipConfirmationSetting),
           toggleSettingMenuItem(assistantFastPathSetting),
-          toggleSettingMenuItem(assistantConfirmDelegationSetting),
-          textSettingMenuItem(assistantBridgeHostSetting),
-          textSettingMenuItem(assistantBridgePortSetting),
-          textSettingMenuItem(assistantBridgeTokenSetting),
-          toggleSettingMenuItem(assistantAllowProactiveSetting),
+          ...(selectedModel === "hermes" || assistantHermesDelegationSetting.get()
+            ? [toggleSettingMenuItem(assistantConfirmDelegationSetting)] : []),
+          ...bridgeRows,
         ];
       },
     },

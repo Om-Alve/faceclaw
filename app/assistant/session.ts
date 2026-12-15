@@ -7,6 +7,7 @@ import {
   describeAssistantContext,
   HERMES_SYSTEM_PROMPT,
 } from "../prompts";
+import { formatToolActivityLabel } from "./progress-labels";
 import { assistantBridge } from "./bridge-client";
 import { SurfaceStreamFilter, surfaceTranscriptText, type AgentSurfaceSpec } from "./agent-surface";
 import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
@@ -96,6 +97,8 @@ export class AssistantSession {
   private turnHandle: AssistantTurnHandle | null = null;
   readonly transcript: AssistantTranscriptEntry[] = [];
   status = "";
+  private backgroundAvailable = false;
+
   private readonly listeners = new Set<() => void>();
   private turnGeneration = 0;
   // API-safe tool name -> canonical registry name. Provider APIs restrict tool
@@ -174,6 +177,10 @@ export class AssistantSession {
       .map((entry) => ({ role: entry.role, content: entry.text })));
   }
 
+  canDetachToBackground(): boolean {
+    return this.backgroundAvailable && this.isTurnActive();
+  }
+
   isTurnActive(): boolean {
     return this.turnHandle !== null;
   }
@@ -194,6 +201,7 @@ export class AssistantSession {
       return null;
     }
     if (!text) return null;
+    this.backgroundAvailable = false;
     const generation = ++this.turnGeneration;
     const reply: AssistantTranscriptEntry = { role: "assistant", text: "" };
     this.transcript.push({ role: "user", text }, reply);
@@ -212,13 +220,13 @@ export class AssistantSession {
       onTextDelta: (delta, full) => {
         if (generation !== this.turnGeneration) return;
         reply.text = full;
-        this.status = "Thinking...";
+        this.status = full.trim() ? "Replying..." : "Thinking...";
         this.changed();
         callbacks.onTextDelta(delta, full);
       },
       onToolActivity: (label) => {
         if (generation !== this.turnGeneration) return;
-        this.status = `→ ${label}`;
+        this.status = formatToolActivityLabel(label);
         this.changed();
         callbacks.onToolActivity(label);
       },
@@ -236,6 +244,8 @@ export class AssistantSession {
       },
       onBackgroundAvailable: () => {
         if (generation !== this.turnGeneration) return;
+        this.backgroundAvailable = true;
+        this.changed();
         callbacks.onBackgroundAvailable?.();
       },
       onSurface: (surface, sessionId) => {
@@ -328,6 +338,9 @@ export class AssistantSession {
     // Work on a turn-local array: cancelled tools may finish later, and must
     // never append orphan results into a subsequent turn's context.
     const turnMessages = this.messages.slice();
+    // Direct Hermes can offer Background synchronously, before runTurn returns
+    // the handle that the button needs. Publish availability after installing it.
+    let pendingAvailability = false;
     const handle = this.directBackend.runTurn({
       provider: llm.provider,
       apiKey: llm.apiKey,
@@ -335,7 +348,6 @@ export class AssistantSession {
       effort: llm.effort,
       baseUrl: llm.baseUrl,
       webSearch: llm.webSearch,
-      sessionId: this.hermesSessionId,
       system: llm.provider === "hermes" ? HERMES_SYSTEM_PROMPT
         : isLocal ? (hermesDelegation ? assistantSystemPromptBase(true) : ASSISTANT_SYSTEM_PROMPT_BASE)
         : buildAssistantSystemPrompt(ctx, !!hermesDelegation),
@@ -346,6 +358,10 @@ export class AssistantSession {
       resolveToolName: (apiName) => this.toolNameMap.get(apiName) ?? apiName,
       callbacks: {
         ...wrappedCallbacks,
+        onBackgroundAvailable: () => {
+          if (this.turnHandle?.detachToBackground) wrappedCallbacks.onBackgroundAvailable?.();
+          else pendingAvailability = true;
+        },
         onTurnDone: (result) => {
           if (generation !== this.turnGeneration) return;
           this.messages.splice(0, this.messages.length, ...turnMessages);
@@ -359,7 +375,10 @@ export class AssistantSession {
         },
       },
     });
-    if (generation === this.turnGeneration && this.turnHandle) this.turnHandle = handle;
+    if (generation === this.turnGeneration && this.turnHandle) {
+      this.turnHandle = handle;
+      if (pendingAvailability) wrappedCallbacks.onBackgroundAvailable?.();
+    }
   }
 
   /**
@@ -443,8 +462,7 @@ export class AssistantSession {
   /**
    * Begin a turn that goes straight to Hermes, without the front-desk model:
    * the user acting on a surface Hermes drew, so its answer (often the next
-   * surface) arrives without an extra model hop. Hermes itself as the model,
-   * or no Hermes delegation, runs an ordinary turn.
+   * surface) arrives without an extra model hop on the exact drawing session.
    */
   sendHermesInteraction(
     text: string,
@@ -454,6 +472,10 @@ export class AssistantSession {
   ): void {
     const delegation = this.hermesDelegation(ctx, targetSessionId);
     if (!delegation) {
+      if (targetSessionId) {
+        callbacks.onError("Reconnect Hermes to continue this task.");
+        return;
+      }
       this.sendUtterance(text, ctx, callbacks);
       return;
     }
@@ -501,13 +523,14 @@ export class AssistantSession {
     wrappedCallbacks.onToolActivity(HERMES_ACTIVITY_LABEL);
     let task: HermesTaskHandle | null = null;
     deadline = setTimeout(() => {
-      task?.cancel();
       fail(TURN_TIMEOUT_MESSAGE);
+      task?.cancel();
     }, MAX_TURN_MS_HERMES);
     task = startHermesTask(delegation, text, {
       onTextDelta: (_delta, textSoFar) => {
         if (!finished) filter.relay(textSoFar, wrappedCallbacks);
       },
+      onToolActivity: (label) => wrappedCallbacks.onToolActivity(label),
       onDone: (raw) => {
         if (!end()) return;
         const result = filter.finish(raw);
@@ -600,25 +623,11 @@ export class AssistantSession {
     }
   }
 
-  /** The delegation for this turn, when configured and the model isn't Hermes itself. */
+  /** Shared stream and Activity hooks. Direct Hermes never receives a delegate tool. */
   private hermesDelegation(ctx: AssistantContext, sessionIdOverride?: string): HermesDelegation | undefined {
     if (this.config.kind !== "direct") return undefined;
-    // Direct Hermes-as-model sessions don't get the hermes.delegate tool, EXCEPT
-    // when explicitly targeting a session override for task resume/retry.
-    if (this.config.llm.provider === "hermes") {
-      if (!sessionIdOverride || !this.config.llm.baseUrl) return undefined;
-      return {
-        baseUrl: this.config.llm.baseUrl,
-        apiKey: this.config.llm.apiKey,
-        sessionId: sessionIdOverride,
-        conversationId: this.hooks.conversationId,
-        system: buildHermesDelegationSystemPrompt(ctx),
-        taskStore: this.hooks.taskStore,
-        onBackgroundComplete: (task, reply, surface, sessionId) =>
-          this.appendBackgroundReply(task, reply, surface, sessionId),
-      };
-    }
-    const target = this.config.hermesDelegation;
+    const direct = this.config.llm.provider === "hermes";
+    const target = direct ? this.config.llm : this.config.hermesDelegation;
     if (!target?.baseUrl) return undefined;
     const onConfirm = this.hooks.onConfirmationRequired;
     return {
@@ -626,9 +635,9 @@ export class AssistantSession {
       apiKey: target.apiKey,
       sessionId: sessionIdOverride || this.hermesSessionId,
       conversationId: this.hooks.conversationId,
-      system: buildHermesDelegationSystemPrompt(ctx),
+      system: direct && !sessionIdOverride ? HERMES_SYSTEM_PROMPT : buildHermesDelegationSystemPrompt(ctx),
       taskStore: this.hooks.taskStore,
-      confirmConsequential: target.confirmConsequential === true,
+      confirmConsequential: !direct && this.config.hermesDelegation?.confirmConsequential === true,
       ...(onConfirm
         ? {
             onConfirmationRequired: (req) =>

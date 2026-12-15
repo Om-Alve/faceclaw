@@ -187,7 +187,7 @@ async function callRegistryTool(
 // Activity fast path
 
 function matchActivityFastPath(text: string): FastPathMatch | null {
-  if (/^(?:show|open|view)?\s*(?:my\s+)?(?:assistant\s+)?(?:activity|background\s+tasks?|hermes\s+tasks?)$/i.test(text)) {
+  if (/^(?:show|open|view)?\s*(?:my\s+)?(?:assistant\s+)?(?:activity|(?:pending\s+)?approvals?|background\s+tasks?|hermes\s+(?:tasks?|activity|approvals?))$/i.test(text)) {
     return {
       domain: "activity",
       immediateStatus: "Opening activity...",

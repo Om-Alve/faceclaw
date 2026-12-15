@@ -43,7 +43,7 @@ const KNOWN_TOOL_LABELS: Record<string, string> = {
 export function formatToolActivityLabel(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "Working...";
-  if (trimmed in KNOWN_TOOL_LABELS) return KNOWN_TOOL_LABELS[trimmed]!;
+  if (Object.prototype.hasOwnProperty.call(KNOWN_TOOL_LABELS, trimmed)) return KNOWN_TOOL_LABELS[trimmed]!;
   // Fast-path or already-friendly prose labels pass straight through.
   if (trimmed.includes(" ") || trimmed.endsWith("...")) return trimmed;
   // Convert dotted/underscored tool identifiers like "app.weather.forecast" -> "Running forecast..."

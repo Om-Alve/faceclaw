@@ -2,7 +2,7 @@ import { GrayImage, type UiFont } from "../../graphics/image";
 import { wrapText, truncateText } from "../../graphics/textwrap";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import { Menu, type MenuDrawArgs } from "../menu-core";
-import { listRowHeight, textInkBounds } from "../metrics";
+import { lineStep, listRowHeight, textInkBounds } from "../metrics";
 import { minWindowHeight, minWindowTop, screenWidth } from "./geometry";
 
 /**
@@ -20,8 +20,16 @@ function dialogW(): number {
 // The dialog fits inside the min-height window band (like the other shell
 // overlays), wherever the vertical position setting puts it.
 const DIALOG_MARGIN_Y = 28;
+const COMPACT_MARGIN_Y = 8;
+const COMPACT_BAND_HEIGHT = 200;
+const HEADER_PADDING = 12;
+const BODY_BOTTOM_GAP = 8;
+const MIN_BODY_LINES = 2;
+function verticalMargin(): number {
+  return minWindowHeight() < COMPACT_BAND_HEIGHT ? COMPACT_MARGIN_Y : DIALOG_MARGIN_Y;
+}
 function dialogH(): number {
-  return minWindowHeight() - 2 * DIALOG_MARGIN_Y;
+  return minWindowHeight() - 2 * verticalMargin();
 }
 function textMaxWidth(): number {
   return dialogW() - 32;
@@ -42,7 +50,7 @@ const HINT_DEPTH = 2;
 
 /** Dialog top edge; band-relative, so computed per paint. */
 function dialogY(): number {
-  return minWindowTop() + DIALOG_MARGIN_Y;
+  return minWindowTop() + verticalMargin();
 }
 
 export type InputDialogRow = {
@@ -81,7 +89,9 @@ export type InputDialogContent<T extends InputDialogRow = InputDialogRow> = {
    * once a turn finishes). Omit to keep the tail of the message in view.
    */
   pageIndex?: number;
-  /** Called during paint with the clamped page index and total page count. */
+  /** Number of menu rows without the Next page action, added only for overflow. */
+  baseMenuRows?: number;
+  /** Called before drawing so page-dependent menu labels are current. */
   onPageInfo?: (info: { page: number; pages: number }) => void;
 };
 
@@ -103,9 +113,11 @@ export function createInputDialogMenu<T extends InputDialogRow>(items: readonly 
   });
 }
 
-function drawMenuRow({ image, item, x, y, selected }: MenuDrawArgs<InputDialogRow>): void {
+function drawMenuRow({ image, item, x, y, width, selected }: MenuDrawArgs<InputDialogRow>): void {
   const value = item.dim ? 90 : selected ? 255 : 200;
-  image.drawText(getDefaultSmallFont(), x + MENU_LABEL_INSET_X, y + MENU_LABEL_INSET_Y, item.label, value);
+  const font = getDefaultSmallFont();
+  const label = truncateText(font, item.label, width - 2 * MENU_LABEL_INSET_X);
+  image.drawText(font, x + MENU_LABEL_INSET_X, y + MENU_LABEL_INSET_Y, label, value);
 }
 
 /** Paint the dialog onto `image` (an already-painted canvas of the layers below). */
@@ -121,7 +133,28 @@ export function paintInputDialog<T extends InputDialogRow>(image: GrayImage, con
 
   // Title and status share one header line, with an optional right-aligned badge or meter.
   const left = TEXT_LEFT;
-  const headerY = top + 12;
+  const headerY = top + HEADER_PADDING;
+  const menu = content.menu;
+  const textTop = headerY + font.lineHeight + HEADER_PADDING;
+  const available = top + dialogH() - textTop - BODY_BOTTOM_GAP;
+  const step = lineStep(font);
+  const maxRows = Math.max(1, Math.floor((available - MIN_BODY_LINES * step) / menuRowH));
+  const wrapped = wrapText(font, content.text, textMaxWidth());
+  const linesFor = (rows: number) => Math.max(1, Math.floor((available - rows * menuRowH) / step));
+  // Decide overflow without the page action, then reserve its row before
+  // measuring the final page. This also removes the row after a font change.
+  let rowCount = Math.min(content.baseMenuRows ?? menu?.items.length ?? 0, maxRows);
+  if (content.baseMenuRows !== undefined && wrapped.length > linesFor(rowCount)) {
+    rowCount = Math.min(rowCount + 1, maxRows);
+  }
+  const maxLines = linesFor(rowCount || (content.hint ? 1 : 0));
+  const pages = Math.max(1, Math.ceil(wrapped.length / maxLines));
+  const paginated = typeof content.pageIndex === "number";
+  const page = paginated ? Math.max(0, Math.min(pages - 1, Math.floor(content.pageIndex))) : pages - 1;
+  const firstLine = paginated ? page * maxLines : Math.max(0, wrapped.length - maxLines);
+  const lastLine = Math.min(wrapped.length, firstLine + maxLines);
+  content.onPageInfo?.({ page, pages });
+  const headerRight = content.headerRight;
   let statusRight = TEXT_LEFT + textMaxWidth();
   if (content.headerWidget) {
     const widgetX = statusRight - content.headerWidget.width;
@@ -129,10 +162,10 @@ export function paintInputDialog<T extends InputDialogRow>(image: GrayImage, con
     const widgetHeight = Math.max(4, Math.round(font.ascent * 0.6));
     content.headerWidget.paint(image, widgetX, baseline, widgetHeight);
     statusRight = widgetX - HEADER_STATUS_GAP;
-  } else if (content.headerRight) {
-    const badgeWidth = Math.ceil(font.measureText(content.headerRight));
+  } else if (headerRight) {
+    const badgeWidth = Math.ceil(font.measureText(headerRight));
     const badgeX = statusRight - badgeWidth;
-    image.drawText(font, badgeX, headerY, content.headerRight, content.headerRightValue ?? 130);
+    image.drawText(font, badgeX, headerY, headerRight, content.headerRightValue ?? 130);
     statusRight = badgeX - HEADER_STATUS_GAP;
   }
   image.drawText(font, left, headerY, content.title, 220);
@@ -142,33 +175,8 @@ export function paintInputDialog<T extends InputDialogRow>(image: GrayImage, con
     image.drawText(font, statusLeft, headerY, truncateText(font, content.status, statusWidth), content.statusValue ?? 130);
   }
 
-  const menu = content.menu;
-  // Leave room for the header and preview. Menu scrolls the selected row into view.
-  const textTop = headerY + font.lineHeight + 12;
-  const maxRows = Math.max(1, Math.floor((top + dialogH() - textTop - 8 - 32) / menuRowH));
-  const rowCount = Math.min(menu?.items.length ?? 0, maxRows);
-  const reservedRows = rowCount > 0 ? rowCount : content.hint ? 1 : 0;
-  const textBottom = top + dialogH() - reservedRows * menuRowH - 8;
-  const maxLines = Math.max(1, ((textBottom - textTop) / 16) | 0);
-
-  // Paginated reading shows one clean page at a time; otherwise keep the tail
-  // of a long message in view (streaming replies, voice or keyboard input).
-  const wrapped = wrapText(font, content.text, textMaxWidth());
-  const totalPages = Math.max(1, Math.ceil(wrapped.length / maxLines));
-  let firstLine: number;
-  let lastLine: number;
-  if (typeof content.pageIndex === "number") {
-    const page = Math.max(0, Math.min(totalPages - 1, Math.floor(content.pageIndex)));
-    firstLine = page * maxLines;
-    lastLine = Math.min(wrapped.length, firstLine + maxLines);
-    content.onPageInfo?.({ page, pages: totalPages });
-  } else {
-    firstLine = Math.max(0, wrapped.length - maxLines);
-    lastLine = wrapped.length;
-    content.onPageInfo?.({ page: totalPages - 1, pages: totalPages });
-  }
   for (let index = firstLine; index < lastLine; index++) {
-    image.drawText(font, left, textTop + (index - firstLine) * 16, wrapped[index]!, 235);
+    image.drawText(font, left, textTop + (index - firstLine) * step, wrapped[index]!, 235);
   }
 
   if (menu && rowCount > 0) {

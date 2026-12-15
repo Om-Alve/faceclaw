@@ -10,6 +10,7 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
   let wakeVoice = false;
   let longPress = 'voice-input';
   let hermesDelegation = false;
+  let backend = 'direct';
   const dummySetting = {
     id: 'setting', label: 'Setting', get: () => '', set() {}, displayValue: () => '',
   };
@@ -38,7 +39,7 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
       ...dummySetting, id: 'assistant-hermes-delegation', label: 'Delegate to Hermes', get: () => hermesDelegation,
     },
     veniceWebSearchSetting: searchSetting,
-    assistantBackendSetting: { ...dummySetting, id: 'assistant-backend', label: 'Assistant backend' },
+    assistantBackendSetting: { ...dummySetting, id: 'assistant-backend', label: 'Assistant backend', get: () => backend },
     assistantBridgeHostSetting: { ...dummySetting, id: 'assistant-bridge-host', label: 'Bridge host' },
     assistantBridgePortSetting: { ...dummySetting, id: 'assistant-bridge-port', label: 'Bridge port' },
     assistantBridgeTokenSetting: { ...dummySetting, id: 'assistant-bridge-token', label: 'Bridge token' },
@@ -127,6 +128,7 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
     setLongPress: value => { longPress = value; },
     setUrl: value => { url = value; },
     setModel: value => { model = value; },
+    setBackend: value => { backend = value; },
     setHermesDelegation: value => { hermesDelegation = value; },
     searchSetting,
   };
@@ -168,6 +170,15 @@ test('Venice web search row also requires the OpenAI-compatible model to be sele
   assert.equal(env.labels().includes('Venice web search'), false);
   env.setModel('openai-compatible');
   assert.equal(env.labels().includes('Venice web search'), true);
+});
+
+test('Bridge mode hides inactive on-phone controls', () => {
+  const env = settingsEnv('', 'hermes');
+  assert.ok(env.labels().includes('Assistant model'));
+  env.setBackend('external');
+  assert.ok(env.labels().includes('Bridge token'));
+  assert.ok(!env.labels().includes('Assistant model'));
+  assert.ok(!env.labels().includes('Hermes key'));
 });
 
 test('Hermes URL and key rows appear only while Hermes agent is the selected model', () => {

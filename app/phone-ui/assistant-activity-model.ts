@@ -2,6 +2,7 @@ import {
   formatTaskDuration,
   formatTaskStatusLabel,
   isTerminalTaskStatus,
+  needsApproval,
   type BackgroundTaskRecord,
   type BackgroundTaskStore,
 } from "../assistant/background-tasks";
@@ -34,13 +35,13 @@ export type PhoneTaskPresentation = {
 
 export function summarizeActivityBanner(store: BackgroundTaskStore, nowMs = Date.now()): ActivityBannerState {
   const tasks = store.list();
-  const pending = store.pendingConfirmationCount();
+  const pending = store.pendingApprovalCount();
   const running = store.runningCount();
   const unread = store.unreadCount();
-  const top = tasks[0];
+  const top = tasks.find(needsApproval) ?? tasks.find((task) => task.status === "running") ?? tasks.find((task) => task.unread);
 
   const subtitleParts: string[] = [];
-  if (pending > 0) subtitleParts.push(`${pending} confirm`);
+  if (pending > 0) subtitleParts.push(`${pending} to review`);
   if (running > 0) subtitleParts.push(`${running} running`);
   if (unread > 0 && pending === 0) subtitleParts.push(`${unread} new`);
   if (!subtitleParts.length && tasks.length > 0) subtitleParts.push(`${tasks.length} recent`);
@@ -54,7 +55,8 @@ export function summarizeActivityBanner(store: BackgroundTaskStore, nowMs = Date
 
   let title = "Assistant activity";
   if (pending > 0) {
-    title = pending === 1 ? "Hermes task needs confirmation" : `${pending} Hermes tasks need confirmation`;
+    title = pending > 1 ? `${pending} Hermes tasks need review`
+      : top.status === "awaiting_confirmation" ? "Hermes task needs confirmation" : "Hermes approval ready";
   } else if (running > 0) {
     const elapsed = top.startedAtMs ? ` · ${formatTaskDuration(nowMs - top.startedAtMs)}` : "";
     title = running === 1 ? `Hermes running${elapsed}` : `${running} Hermes tasks running`;
@@ -76,7 +78,7 @@ export function summarizeActivityBanner(store: BackgroundTaskStore, nowMs = Date
 }
 
 export function presentPhoneTask(task: BackgroundTaskRecord, nowMs = Date.now()): PhoneTaskPresentation {
-  const statusLabel = formatTaskStatusLabel(task.status);
+  const statusLabel = task.status === "completed" && needsApproval(task) ? "Approval ready" : formatTaskStatusLabel(task.status);
   const metaParts: string[] = [statusLabel];
   if (task.status === "running" && task.startedAtMs) {
     metaParts.push(formatTaskDuration(nowMs - task.startedAtMs));

@@ -12,6 +12,10 @@ const ELAPSED_TICK_MS = 1000;
 const MAX_QUICK_ACTIONS = 2;
 
 const FOLLOW_UP_ROW = 1;
+const STANDARD_ACTIONS = 2;
+const STATUS_VALUE = 130;
+const ERROR_VALUE = 200;
+const FAST_PATH_VALUE = 185;
 
 export type AssistantQuickAction = {
   id: string;
@@ -45,6 +49,10 @@ export type AssistantLayerCallbacks = {
  * menu once the turn ends. Double-click cancels an in-flight turn.
  */
 export class AssistantLayer implements Layer {
+  get acceptsDirectional(): boolean {
+    return this.phase === "done" && this.totalPages > 1;
+  }
+
   private phase: AssistantPhase = "thinking";
   private replyText = "";
   private status = "Thinking...";
@@ -139,22 +147,25 @@ export class AssistantLayer implements Layer {
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
     const inMenu = this.phase !== "thinking";
-    if (inMenu) this.syncMenuRows();
+
     const cleanText = stripHudMarkdown(this.replyText);
+    const headerRight = () => this.headerRightText();
     paintInputDialog(image, {
       title: this.phase === "thinking" ? "Assistant ●" : "Assistant",
-      status: this.status,
-      statusValue: this.phase === "error" ? 200 : 130,
-      headerRight: this.headerRightText(),
-      headerRightValue: this.turnMeta?.fastPath ? 185 : 130,
+      status: stripHudMarkdown(this.status),
+      statusValue: this.phase === "error" ? ERROR_VALUE : STATUS_VALUE,
+      get headerRight() { return headerRight(); },
+      headerRightValue: this.turnMeta?.fastPath ? FAST_PATH_VALUE : STATUS_VALUE,
       text: cleanText,
       menu: inMenu ? this.menu : null,
       pageIndex: this.phase === "done" ? this.pageIndex : undefined,
+      baseMenuRows: this.phase === "done" ? STANDARD_ACTIONS + this.quickActions.length : undefined,
       onPageInfo: ({ page, pages }) => {
-        const changed = pages !== this.totalPages;
+        if (this.phase !== "done") return;
+        const changed = pages !== this.totalPages || page !== this.pageIndex;
         this.pageIndex = page;
         this.totalPages = pages;
-        if (changed && inMenu) this.syncMenuRows();
+        if (changed) this.syncMenuRows();
       },
       hint: inMenu ? undefined : this.backgroundable()
         ? gestureHints([[GESTURE_CLICK, "background"], [GESTURE_DOUBLE_CLICK, "cancel"]])
@@ -183,6 +194,11 @@ export class AssistantLayer implements Layer {
     }
     // done / error: Done / Follow-up + contextual actions.
     switch (event.type) {
+      case "swipe-up":
+      case "swipe-down":
+        this.menu.moveSelection(event.type === "swipe-up" ? -1 : 1);
+        this.actions.requestRender();
+        return;
       case "scroll-up":
       case "scroll-down":
         void this.menu.handleInput(event);
@@ -200,16 +216,8 @@ export class AssistantLayer implements Layer {
         return;
       }
       case "swipe-left":
-        if (this.totalPages > 1) {
-          this.pageIndex = (this.pageIndex + 1) % this.totalPages;
-          this.actions.requestRender();
-        }
-        return;
       case "swipe-right":
-        if (this.totalPages > 1) {
-          this.pageIndex = (this.pageIndex - 1 + this.totalPages) % this.totalPages;
-          this.actions.requestRender();
-        }
+        if (this.totalPages > 1) this.movePage(event.type === "swipe-left" ? 1 : -1);
         return;
       case "double-click":
         this.callbacks.onClose();
@@ -217,6 +225,12 @@ export class AssistantLayer implements Layer {
       default:
         return;
     }
+  }
+
+  private movePage(delta: number): void {
+    this.pageIndex = (this.pageIndex + delta + this.totalPages) % this.totalPages;
+    this.syncMenuRows();
+    this.actions.requestRender();
   }
 
   private buildMenuRows(): AssistantMenuRow[] {
@@ -228,11 +242,7 @@ export class AssistantLayer implements Layer {
       rows.push({
         label: `Next page (${this.pageIndex + 1}/${this.totalPages})`,
         dim: false,
-        onSelect: () => {
-          this.pageIndex = (this.pageIndex + 1) % this.totalPages;
-          this.syncMenuRows();
-          this.actions.requestRender();
-        },
+        onSelect: () => this.movePage(1),
       });
     }
     for (const action of this.quickActions) {
@@ -266,7 +276,7 @@ export class AssistantLayer implements Layer {
         this.stopElapsedTicker();
         return;
       }
-      if (Date.now() - this.turnStartedAtMs >= 2000) {
+      if (formatElapsedBadge(Date.now() - this.turnStartedAtMs)) {
         this.actions.requestRender();
       }
     }, ELAPSED_TICK_MS);

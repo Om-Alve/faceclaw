@@ -27,13 +27,14 @@ function sessions() {
   const { AssistantSession } = load('app/assistant/session.ts', {
     '../prompts': { ASSISTANT_SYSTEM_PROMPT_BASE: '', buildAssistantSystemPrompt: () => '', describeAssistantContext: () => '' },
     './bridge-client': { assistantBridge: {} },
+    './progress-labels': load('app/assistant/progress-labels.ts', {}),
     './agent-surface': load('app/assistant/agent-surface.ts', {}), './hermes-delegation': {},
     './local-fast-path': { matchLocalFastPath: () => null, runLocalFastPath: async () => ({ handled: false }) },
     './direct-backend': { DirectAssistantBackend: class { runTurn(options) {
       const turn = { ...options, cancelled: false };
       turns.push(turn);
       if (synchronousError) options.callbacks.onError('failed');
-      return { cancel() { turn.cancelled = true; } };
+      return { cancel() { turn.cancelled = true; }, detachToBackground() { turn.detached = true; return true; } };
     } } },
     './tool-registry': { toolRegistry: { listTools: () => [] } },
   });
@@ -727,8 +728,9 @@ function chatLayerEnv() {
   const font = BdfFont.parse(fs.readFileSync(path.join(__dirname, '../app/fonts/terminus/ter-u12n.bdf'), 'utf8'));
   let windowOptions;
   const { createAiChatWindow } = load('app/apps/ai-chat/ai-chat-app.ts', {
+    '../../assistant/hud-text': load('app/assistant/hud-text.ts', {}),
     '../../graphics/image': graphics, '../../graphics/ui-fonts': { getDefaultSmallFont: () => font },
-    '../../graphics/textwrap': textwrap, '../../assistant/models': { assistantModelLabel: (s) => s },
+    '../../graphics/textwrap': textwrap, '../../assistant/models': { assistantModelLabel: (s) => s, ASSISTANT_MODEL_CHOICES: [] },
     '../../ui/dashboard-settings': { assistantBackendSetting: { get: () => 'direct' } },
     '../../ui/gestures': load('app/ui/gestures.ts', {}), '../../ui/window-menu': {},
     '../../ui/shell/in-process-window': { createInProcessWindow(options) {
@@ -743,6 +745,27 @@ function chatLayerEnv() {
   return { ...env, layer, paint: (width = 576, height = 260, viewport = bordered(width, height)) =>
     layer.paint({ stack: { getBaseSize: () => viewport } }) };
 }
+
+test('AI Chat renders clean transcript text and exposes Background only for detachable work', () => {
+  const env = chatLayerEnv();
+  const session = env.store.ensureSession();
+  const entry = { role: 'assistant', text: '**Ready** with `code`' };
+  session.transcript.push(entry);
+  const formatted = env.paint().withDrawsBaked().pixels;
+  entry.text = 'Ready with code';
+  assert.deepEqual(formatted, env.paint().withDrawsBaked().pixels);
+  const labels = () => env.layer.menuItems().map(row => row.label);
+  assert.ok(!labels().includes('Background'));
+  session.sendUtterance('Run', {}, callbacks());
+  const turn = env.turns.at(-1);
+  turn.callbacks.onBackgroundAvailable();
+  assert.ok(labels().includes('Background'));
+  assert.ok(labels().includes('Cancel response'));
+  env.layer.menuItems().find(row => row.label === 'Background').onSelect({ stack: { clearToBase() {} } });
+  assert.equal(turn.detached, true);
+  env.done('Done');
+  assert.ok(!labels().includes('Background'));
+});
 
 test('scrollback stays anchored during streaming, follows at the bottom and resets on session switch', () => {
   const env = chatLayerEnv();

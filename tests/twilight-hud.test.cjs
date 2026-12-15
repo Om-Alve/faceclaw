@@ -264,10 +264,11 @@ test('TwilightWidget paints status, approvals, and NOW loops cleanly on G2 and R
     '../../../ui/dashboard-settings': {
       assistantHermesUrlSetting: { get: () => 'http://100.75.142.121:8642/v1' },
       assistantHermesKeySetting: { get: () => 'k' },
+      onAnySettingChanged: () => () => {},
     },
     '../../../ui/metrics': require('../.test-build/app/ui/metrics.js'),
     '../../../ui/shell/shell': {
-      shell: { getBackgroundTasks: () => ({ list: () => tasks, onChanged: () => () => {} }) },
+      shell: { getBackgroundTasks: () => ({ list: () => tasks, pendingApprovalCount: () => 1, runningCount: () => 0, onChanged: () => () => {} }) },
     },
     '../glance-font': { glanceFont: { small: () => font } },
   })('app/apps/glanceboard/widgets/twilight-widget.ts');
@@ -486,6 +487,29 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
   assert.equal(hermes.length, 3, 'Cancel tap dispatches straight to Hermes');
   hermes[2].onDone({ text: 'Cancelled.' });
 
+  // The direct overlay can detach through real shell input, then open the durable result.
+  shell.sendToAssistant('Prepare a draft');
+  assert.ok(shell.assistantLayer);
+  await shell.receiveInput({ type: 'click', source: 'ring', timestampMs: Date.now() });
+  assert.equal(shell.assistantLayer, null);
+  const tasks = shell.getBackgroundTasks();
+  assert.equal(tasks.runningCount(), 1);
+  const [detached] = tasks.list();
+  hermes.at(-1).onDone({ text: '```faceclaw-ui\n' + JSON.stringify(approvalSpec) + '\n```' });
+  assert.equal(tasks.pendingApprovalCount(), 1);
+  assert.equal(cards.at(-1).title, 'Approval ready');
+  shell.openActivity();
+  const activity = shell.activityLayer;
+  shell.openActivity();
+  assert.equal(shell.activityLayer, activity);
+  await shell.receiveInput({ type: 'double-click', source: 'ring', timestampMs: Date.now() });
+  assert.equal(tasks.pendingApprovalCount(), 1);
+  assert.equal(shell.openBackgroundTaskSurface(detached.id), true);
+  assert.equal(tasks.pendingApprovalCount(), 0);
+  assert.equal(lastSurfaceLayer.stack.at(-1).source.sessionId, detached.hermesSessionId);
+  lastSurfaceLayer.cbs.onRetire(detached.surface);
+  assert.equal(shell.openBackgroundTaskSurface(detached.id), false);
+
   // 4. Readable top-bar badges render crisp non-empty images wider than the old 11x11 diamond
   for (const counts of [
     { approvals: 1, running: 0, unread: 0 },
@@ -496,4 +520,199 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
     assert.ok(badge.width > 30, `badge renders text wider than 30px (got ${badge.width})`);
     assert.ok(badge.pixels.some(p => p >= 180), 'badge has visible ink');
   }
+});
+
+function hudHarness(screen) {
+  const load = loader({}, {
+    '../../graphics/image': graphics,
+    '../../graphics/ui-fonts': { getDefaultSmallFont: () => font },
+    '../../graphics/textwrap': require('../.test-build/app/graphics/textwrap.js'),
+    '../menu-core': require('../.test-build/app/ui/menu-core.js'),
+    '../metrics': require('../.test-build/app/ui/metrics.js'),
+    './geometry': { minWindowTop: () => screen.top, minWindowHeight: () => screen.height,
+      screenWidth: () => screen.screenWidth, SHELL_OPAQUE_BLACK: 1 },
+    '../graphics/image': graphics, '../graphics/screen-size': {},
+    '../graphics/plane': {}, '../native/frame-timings': { spanCurrent: (_name, fn) => fn() },
+  });
+  const { LayerStack } = load('app/ui/layers.ts');
+  const stack = new LayerStack({}, {});
+  const paint = layer => {
+    const image = new graphics.GrayImage(screen.screenWidth, screen.screenHeight);
+    const drawn = [];
+    const draw = image.drawText.bind(image);
+    image.drawText = (font, x, y, text, value) => {
+      drawn.push({ x, y, text, value });
+      draw(font, x, y, text, value);
+    };
+    layer.paint({}, () => image);
+    return drawn;
+  };
+  return { load, stack, paint };
+}
+
+const rayNeo = { screenWidth: 540, screenHeight: 220, top: 28, height: 164 };
+
+test('finished answers reserve the Next page row and paint the badge on frame one without another render', async () => {
+  for (const screen of [G2, rayNeo]) {
+    const { load, paint, stack } = hudHarness(screen);
+    const { AssistantLayer } = load('app/ui/shell/assistant.ts');
+    let renders = 0;
+    const layer = new AssistantLayer({ requestRender() { renders++; } }, {
+      onClose: () => assert.fail('page swipe closed the layer'), onFollowUp() {}, onCancel() {},
+    });
+    stack.push(layer);
+    layer.startTurn();
+    const lines = Array.from({ length: 36 }, (_, i) => 'Line ' + i);
+    layer.onTextDelta('', lines.join('\n'));
+    layer.onTurnDone();
+    const initial = renders;
+    const drawn = paint(layer);
+    assert.equal(renders, initial);
+    const pages = layer.totalPages;
+    assert.ok(pages > 1);
+    assert.ok(drawn.some(row => row.text === '1/' + pages));
+    assert.ok(drawn.some(row => row.text === 'Next page (1/' + pages + ')'));
+    const pageLines = rows => rows.filter(row => row.text.startsWith('Line ')).map(row => row.text);
+    await stack.handleInput({ type: 'swipe-left', source: 'watch' });
+    const second = paint(layer);
+    assert.ok(second.some(row => row.text === '2/' + pages));
+    assert.equal(pageLines(second)[0], lines[pageLines(drawn).length]);
+    await stack.handleInput({ type: 'swipe-right', source: 'watch' });
+    assert.deepEqual(pageLines(paint(layer)), pageLines(drawn));
+    await stack.handleInput({ type: 'swipe-down', source: 'watch' });
+    await stack.handleInput({ type: 'swipe-down', source: 'watch' });
+    await stack.handleInput({ type: 'click', source: 'ring' });
+    assert.deepEqual(pageLines(paint(layer)), pageLines(second));
+  }
+});
+
+test('approval hints, dimmed actions, text pages and exact expiry work on both displays', () => {
+  for (const screen of [G2, rayNeo]) {
+    const { load, paint } = hudHarness(screen);
+    const { AgentSurfaceLayer } = load('app/ui/shell/agent-surface-layer.ts');
+    const { buildDelegationConfirmSurface } = load('app/assistant/delegation-guard.ts');
+    const card = buildDelegationConfirmSurface({ taskId: 'draft', task: '**Send** `hello`' });
+    let now = 0, expired = false;
+    const layer = new AgentSurfaceLayer({ requestRender() {} }, {
+      now: () => now, onInteract: () => assert.fail('expired draft dispatched'),
+      onExpired: () => { expired = true; }, onClose() {}, onVoiceEdit() {},
+    });
+    layer.apply(card);
+    const locked = paint(layer);
+    assert.ok(locked.some(row => /edit.*close/.test(row.text)));
+    assert.ok(locked.some(row => row.text === 'Send hello'));
+    assert.ok(locked.some(row => row.text === 'Arming…'));
+    const send = rows => rows.find(row => row.text === 'Send now').value;
+    now = card.armDelayMs;
+    const active = paint(layer);
+    assert.ok(send(locked) < send(active));
+    if (screen === G2) assert.equal(locked.find(row => row.text === 'Cancel').value, active.find(row => row.text === 'Cancel').value);
+    now = card.expiresInSec * 1000;
+    layer.handleInput({ type: 'click' }, {});
+    assert.ok(expired);
+
+    layer.apply({ ...card, lines: Array.from({ length: 8 }, (_, i) => '**Line** ' + i) });
+    const first = paint(layer);
+    if (screen === rayNeo) {
+      assert.ok(first.some(row => /1\/\d/.test(row.text)));
+      layer.handleInput({ type: 'swipe-left' }, {});
+      assert.ok(paint(layer).some(row => /2\/\d/.test(row.text)));
+    }
+    layer.apply({ kind: 'list', title: 'List', items: [{ id: 'a', label: '**A**', detail: '`Detail`' }] });
+    assert.ok(paint(layer).some(row => row.text === 'Detail'));
+    layer.apply({ kind: 'briefing', title: 'Brief', pages: [{ heading: '**Heading**', lines: ['`Body`'] }] });
+    assert.ok(paint(layer).some(row => row.text === 'Body'));
+  }
+});
+
+test('Activity preserves guarded unread cards through list and detail, and phone highlights the right task', () => {
+  const { load, paint } = hudHarness(rayNeo);
+  const { ActivityLayer } = load('app/ui/shell/activity-layer.ts');
+  const { BackgroundTaskStore } = load('app/assistant/background-tasks.ts');
+  const { summarizeActivityBanner } = load('app/phone-ui/assistant-activity-model.ts');
+  const store = new BackgroundTaskStore();
+  const start = task => store.createTask({ task, status: 'running', source: 'hermes-detached',
+    conversationId: 'conv', hermesSessionId: 'session', background: true });
+  const draft = start('**Send**');
+  const spec = { kind: 'card', draftId: 'd', title: '**Review**', lines: ['Hello'] };
+  store.markCompleted(draft.id, '`Ready`', spec);
+  const regular = start('Research');
+  store.markCompleted(regular.id, 'Answer');
+  const layer = new ActivityLayer({ requestRender() {} }, store, {
+    onClose() {}, onOpenSurface(id) { store.markRead(id); },
+  });
+  assert.equal(store.unreadCount(), 1);
+  assert.equal(store.attentionCount(), 1);
+  const input = type => layer.handleInput({ type }, {});
+  let list = paint(layer);
+  if (!list.some(row => row.text === 'Approval ready: Review')) {
+    input('scroll-down');
+    list = paint(layer);
+  }
+  assert.ok(list.some(row => row.text.includes('! Approval (1)')));
+  assert.ok(list.some(row => row.text === 'Approval ready: Review'));
+  assert.ok(list.some(row => row.text.startsWith('[!] Send')));
+  input('click');
+  const detail = paint(layer);
+  assert.ok(detail.some(row => row.text === 'Review & approve'));
+  assert.ok(detail.some(row => row.text === 'Ready'));
+  assert.ok(detail.some(row => row.text.includes('back')));
+  input('double-click');
+  assert.equal(store.pendingApprovalCount(), 1);
+  start('Running');
+  assert.match(summarizeActivityBanner(store).title, /approval ready/i);
+  input('click');
+  paint(layer);
+  input('click');
+  assert.equal(store.pendingApprovalCount(), 0);
+  store.retireApproval(spec);
+  assert.equal(draft.surface, null);
+  layer.onRemoved();
+});
+
+test('Twilight responds to server settings, ignores superseded probes and prioritizes unread approvals', async () => {
+  let url = 'first', key = 'old', changed;
+  const pending = [];
+  const { BackgroundTaskStore } = loader({})('app/assistant/background-tasks.ts');
+  const store = new BackgroundTaskStore();
+  const { TwilightWidget } = loader({}, {
+    '../../../assistant/twilight-client': { fetchTwilightStatus: options =>
+      new Promise(resolve => pending.push({ options, resolve })) },
+    '../../../ui/dashboard-settings': {
+      assistantHermesUrlSetting: { get: () => url }, assistantHermesKeySetting: { get: () => key },
+      onAnySettingChanged(fn) { changed = fn; return () => { changed = null; }; },
+    },
+    '../../../ui/shell/shell': { shell: { getBackgroundTasks: () => store } },
+    '../glance-font': { glanceFont: { small: () => font } },
+  })('app/apps/glanceboard/widgets/twilight-widget.ts');
+  const widget = new TwilightWidget();
+  const paint = () => {
+    const rows = [];
+    widget.paint({ width: 269, height: 109, drawText(_font, _x, _y, text) { rows.push(text); } }, { padding: 8 });
+    return rows;
+  };
+  widget.start(() => {});
+  changed();
+  assert.equal(pending.length, 1);
+  url = 'second'; changed();
+  key = 'new'; changed();
+  assert.equal(pending.length, 3);
+  assert.deepEqual(json(pending[2].options), { baseUrl: 'second', apiKey: 'new' });
+  pending[2].resolve({ configured: true, online: true, loops: [] });
+  pending[0].resolve({ configured: true, online: false, loops: ['Stale'] });
+  await new Promise(resolve => setImmediate(resolve));
+  const create = task => store.createTask({ task, status: 'running', source: 'hermes-detached', conversationId: '', hermesSessionId: 's', background: true });
+  const draft = create('Draft');
+  store.markCompleted(draft.id, 'Review', { kind: 'card', draftId: 'id', title: 'Review', lines: [] });
+  const done = create('**Result**');
+  store.markCompleted(done.id, 'Done');
+  const rows = paint();
+  assert.ok(rows.includes('1 APPROVAL'));
+  assert.ok(rows.includes('! Approve: Draft'));
+  assert.ok(rows.includes('✓ Result'));
+  assert.ok(!rows.some(row => row.includes('Stale')));
+  create('Working');
+  assert.ok(!paint().includes('✓ Result'));
+  widget.stop();
+  assert.equal(changed, null);
 });

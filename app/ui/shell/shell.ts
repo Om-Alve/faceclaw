@@ -44,7 +44,10 @@ import { AssistantConversations, type ReasoningLevel } from "../../assistant/con
 import { getStringSetting, setStringSetting } from "../../native/settings-store";
 import type { AssistantContext, AssistantTurnCallbacks, AssistantTurnMeta } from "../../assistant/types";
 import {
+  DEFAULT_SURFACE_ID,
   formatSurfaceInteraction,
+  isApprovalCardSurface,
+  type AgentSurfaceDraftMeta,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
   type AgentSurfaceSpec,
@@ -122,6 +125,7 @@ import { toolRegistry } from "../../assistant/tool-registry";
 import { formatDateTime } from "../../assistant/date-format";
 import {
   appViewportRect,
+  minWindowHeight,
   minWindowTop,
   sidebarWidth,
   switcherPosition,
@@ -273,6 +277,9 @@ export type ShellWindow = {
 /** How a voice dialog is opened: the VoiceInputLayer options the entry point decides, and where Send is aimed. */
 type VoiceDialogOptions = Pick<VoiceInputLayerOptions, "finishOnClick" | "handsFree" | "heldPress" | "releaseEndsCapture"> & {
   defaultTarget: "assistant" | "app";
+  sendTargets?: VoiceSendTarget[];
+  stillValid?: () => boolean;
+  editingDraft?: AgentSurfaceDraftMeta;
 };
 
 export type ShellConfig = {
@@ -439,7 +446,6 @@ const ALERT_X = 40;
 function alertW(): number {
   return screenWidth() - 2 * ALERT_X;
 }
-const ALERT_Y = 96;
 const ALERT_H = 96;
 
 /**
@@ -461,7 +467,7 @@ class ShellAlertLayer implements Layer {
     const image = paintBelow();
     const font = getDefaultSmallFont();
     // Positioned within the min-height window band, like the other shell overlays.
-    const alertY = minWindowTop() + ALERT_Y;
+    const alertY = minWindowTop() + Math.floor((minWindowHeight() - ALERT_H) / 2);
     image.fillRect(ALERT_X, alertY, alertW(), ALERT_H, 1);
     image.drawRect(ALERT_X, alertY, alertW(), ALERT_H, 90);
     image.drawText(font, ALERT_X + 16, alertY + 12, "Assistant", 200);
@@ -546,6 +552,7 @@ class Shell {
   // notification icons and the battery indicators.
   private readonly trayIcons = new Map<string, { icon: GrayImage; widget?: TrayWidget }>();
   private activeVoiceLayer: VoiceInputLayer | null = null;
+  private editingDraft: AgentSurfaceDraftMeta | null = null;
   /**
    * A held press the shell took for itself is still down: one that woke the
    * screen (a press and hold, or short-then-long), or a long press that
@@ -627,11 +634,7 @@ class Shell {
       this.stack.isAtBase() && this.isWindowFocused("ai-chat");
   }
   private assistantLayer: AssistantLayer | null = null;
-  /** The assistant layer is being lifted to the top, not closed. */
-  private movingAssistantLayer = false;
   private agentSurfaceLayer: AgentSurfaceLayer | null = null;
-  /** The surface layer is being restacked, not closed (see showAgentSurface). */
-  private movingAgentSurfaceLayer = false;
   /** Incremented whenever showAgentSurface applies a surface, so onTurnDone knows a tool drew UI. */
   private surfaceApplySeq = 0;
   /** A surface held back while voice/keyboard input is open. */
@@ -967,6 +970,7 @@ class Shell {
     this.cancelContextMenuFallback();
     this.shellPressHeld = false;
     this.screenOn = false;
+    this.pendingAgentSurface = null;
     this.stack.clearToBase();
     for (const window of this.windows) {
       window.setScreenOn?.(false);
@@ -1079,6 +1083,7 @@ class Shell {
             timeout.stop();
             this.appNotifications.delete(notificationKey);
             this.notificationModals.removed(popup, this.screenOn);
+            this.flushPendingAgentSurface();
           },
           input: () => timeout.restart(),
         },
@@ -1298,6 +1303,8 @@ class Shell {
       // Hold to continue only when the voice dialog itself has input focus.
       if (this.stack.topMatches((top) => top === this.activeVoiceLayer)) {
         this.shellPressHeld = true;
+        await this.stack.handleInput(event);
+      } else if (this.stack.topMatches((top) => top === this.agentSurfaceLayer)) {
         await this.stack.handleInput(event);
       }
       return { shell: true, window: false };
@@ -1734,17 +1741,19 @@ class Shell {
       }
       // Re-checked after the await: another path may have opened a dialog
       // (or torn down the base state) while a permission prompt was up.
-      if (!ready || this.activeVoiceLayer || this.activeKeyboardLayer) {
+      const resolved = typeof options === "function" ? options() : options;
+      if (!ready || !this.screenOn || this.activeVoiceLayer || this.activeKeyboardLayer || resolved.stillValid?.() === false) {
         this.heldVoiceReleased = false;
+        this.flushPendingAgentSurface();
         return;
       }
-      this.openVoiceDialogNow(typeof options === "function" ? options() : options);
+      this.openVoiceDialogNow(resolved);
       this.config.requestShellRender();
     })();
   }
 
   private openVoiceDialogNow(options: VoiceDialogOptions): void {
-    const targets = this.buildVoiceSendTargets();
+    const targets = options.sendTargets ?? this.buildVoiceSendTargets();
     let defaultIndex = targets.findIndex((target) => target.id === options.defaultTarget);
     if (defaultIndex < 0) defaultIndex = 0;
     // Skip the menu only for a hands-free (wakeword) capture aimed at the
@@ -1761,6 +1770,7 @@ class Shell {
         if (this.activeVoiceLayer === layer) {
           this.activeVoiceLayer = null;
           voiceActivity.setActive(false);
+          this.editingDraft = null;
           // The idle countdown restarts in full once voice input ends.
           this.noteUserActivity();
           this.flushPendingAgentSurface();
@@ -1778,6 +1788,7 @@ class Shell {
       autoSend,
     });
     this.activeVoiceLayer = layer;
+    this.editingDraft = options.editingDraft ?? null;
     voiceActivity.setActive(true);
     this.stack.push(layer);
     layer.startCapture();
@@ -2130,13 +2141,13 @@ class Shell {
 
   private summarizeActivityText(): string {
     const store = this.getBackgroundTasks();
-    const pending = store.pendingConfirmationCount();
+    const pending = store.pendingApprovalCount();
     const running = store.runningCount();
     const unread = store.unreadCount();
     const total = store.list().length;
     if (total === 0) return "No background tasks yet.";
     const parts: string[] = [];
-    if (pending > 0) parts.push(`${pending} awaiting confirmation`);
+    if (pending > 0) parts.push(`${pending} awaiting approval`);
     if (running > 0) parts.push(`${running} running`);
     if (unread > 0 && pending === 0) parts.push(`${unread} finished unread`);
     if (!parts.length) parts.push(`${total} recent task${total === 1 ? "" : "s"}`);
@@ -2160,8 +2171,7 @@ class Shell {
   openActivity(): void {
     if (!this.screenOn) this.wake("sidebar");
     if (this.activityLayer) {
-      this.stack.remove(this.activityLayer);
-      this.stack.push(this.activityLayer);
+      this.stack.bringToFront(this.activityLayer);
       this.config.requestShellRender();
       return;
     }
@@ -2308,14 +2318,17 @@ class Shell {
     const store = this.getBackgroundTasks();
     const task = store.get(taskId);
     if (!task?.surface) return false;
-    store.markRead(taskId);
+    if (this.assistantSession?.isTurnActive()) {
+      this.showAlert("Finish or background the current reply first.");
+      return false;
+    }
     const convs = this.getAssistantConversations();
     if (task.conversationId && task.conversationId !== convs.current().id && !convs.select(task.conversationId)) return false;
     const source: AgentSurfaceSource = task.hermesSessionId
       ? { kind: "hermes", sessionId: task.hermesSessionId }
       : "hermes";
-    this.showAgentSurface(task.surface, source);
-    return true;
+    const shown = this.showAgentSurface(task.surface, source);
+    return shown.ok;
   }
 
   /**
@@ -2327,9 +2340,9 @@ class Shell {
     const store = this.getBackgroundTasks();
     const task = store.get(taskId);
     if (!task) return false;
-    store.markRead(taskId);
     const convs = this.getAssistantConversations();
     if (task.conversationId && task.conversationId !== convs.current().id && !convs.select(task.conversationId)) return false;
+    if (!isApprovalCardSurface(task.surface)) store.markRead(taskId);
     const route: AssistantRoute = task.hermesSessionId
       ? { kind: "hermes", sessionId: task.hermesSessionId }
       : "hermes";
@@ -2338,30 +2351,15 @@ class Shell {
       return true;
     }
     if (!this.screenOn) this.wake("sidebar");
-    if (this.activeVoiceLayer || this.activeKeyboardLayer) return false;
-    const voice = new VoiceInputLayer({
-      actions: this.config.actions,
-      onClosed: () => {
-        if (this.activeVoiceLayer === voice) {
-          this.activeVoiceLayer = null;
-          voiceActivity.setActive(false);
-          this.noteUserActivity();
-          this.flushPendingAgentSurface();
-        }
-      },
-      dismiss: () => {
-        this.stack.popIfTop((top) => top === voice);
-      },
+    if (this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending || this.config.voiceInputEnabled === false) return false;
+    this.openVoiceDialog({
+      defaultTarget: "assistant",
+      stillValid: () => store.get(taskId) === task && (!task.conversationId || convs.current().id === task.conversationId),
       sendTargets: [
         { id: "assistant", label: "Send to Hermes", onSend: (spoken) => this.sendToAssistant(spoken, true, route) },
       ],
       finishOnClick: true,
     });
-    this.activeVoiceLayer = voice;
-    voiceActivity.setActive(true);
-    this.stack.push(voice);
-    voice.startCapture();
-    this.config.requestShellRender();
     return true;
   }
 
@@ -2427,10 +2425,7 @@ class Shell {
     let layer = this.assistantLayer;
     if (layer && !this.stack.topMatches((top) => top === layer)) {
       // Lift an existing overlay above any surface so Thinking/cancel stays visible.
-      this.movingAssistantLayer = true;
-      this.stack.remove(layer);
-      this.movingAssistantLayer = false;
-      this.stack.push(layer);
+      this.stack.bringToFront(layer);
     }
     if (!layer) {
       const created = new AssistantLayer(this.config.actions, {
@@ -2443,7 +2438,6 @@ class Shell {
         },
         onClose: () => this.closeAssistantLayer(),
         onRemoved: () => {
-          if (this.movingAssistantLayer) return;
           // Removed by any path (Done, or the screen sleeping mid-conversation):
           // stop the turn and drop the overlay reference; keep shared history.
           this.assistantSession?.cancel();
@@ -2487,8 +2481,8 @@ class Shell {
     }
     const attention = this.backgroundTasks?.hasAttention() ?? false;
     if ((meta?.backgrounded || attention) && !actions.some((action) => action.id === "open-activity")) {
-      const count = (this.backgroundTasks?.activeCount() ?? 0) + (this.backgroundTasks?.unreadCount() ?? 0);
-      actions.push({
+      const count = this.backgroundTasks?.attentionCount() ?? 0;
+      actions.unshift({
         id: "open-activity",
         label: count > 0 ? `Activity (${count})` : "Activity",
         onSelect: () => {
@@ -2526,7 +2520,8 @@ class Shell {
         layer?.onTurnDone();
         this.emitAssistantActivity({ phase: "done", text: replySoFar });
         const toolDrewSurface = this.surfaceApplySeq !== surfaceSeqBefore;
-        if (!surface && !toolDrewSurface) return;
+        const openedActivity = lastMeta?.domain === "activity" && !!this.activityLayer;
+        if (!surface && !toolDrewSurface && !openedActivity) return;
         // Always remove the assistant overlay (never popThrough, which would
         // destroy an open AgentSurfaceLayer sitting above it).
         if (layer && layer === this.assistantLayer) this.removeAssistantLayerOnly();
@@ -2600,13 +2595,13 @@ class Shell {
   ): { ok: boolean; error?: string } {
     // Validate strict patch before waking or touching the layer stack.
     if (surface.op === "patch" && source === "assistant") {
-      const targetId = surface.id ?? "default";
+      const targetId = surface.id ?? DEFAULT_SURFACE_ID;
       if (!this.agentSurfaceLayer?.hasSurface(targetId)) {
         return { ok: false, error: `No open surface with id "${targetId}" to patch.` };
       }
     }
-    // Never lift a surface over an active voice or keyboard capture dialog.
-    if (this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending) {
+    // A reply must not steal input from a capture dialog or notification.
+    if (this.surfaceBlocked()) {
       this.pendingAgentSurface = { surface, source };
       return { ok: true };
     }
@@ -2616,23 +2611,21 @@ class Shell {
     let layer = this.agentSurfaceLayer;
     if (layer && !this.stack.topMatches((top) => top === layer)) {
       // Bring the open surfaces over whatever opened above them, keeping their state.
-      this.movingAgentSurfaceLayer = true;
-      this.stack.remove(layer);
-      this.movingAgentSurfaceLayer = false;
-      this.stack.push(layer);
+      this.stack.bringToFront(layer);
     }
     if (!layer) {
       const created = new AgentSurfaceLayer(this.config.actions, {
         onInteract: (event, from) => this.onAgentSurfaceInteraction(event, from),
         onExpired: (meta, from) => this.onAgentSurfaceExpired(meta, from),
-        onVoiceEdit: (meta, from) => this.onAgentSurfaceVoiceEdit(meta, from),
+        onRetire: (spec) => this.backgroundTasks?.retireApproval(spec),
+        onVoiceEdit: this.config.voiceInputEnabled === false ? undefined : (meta, from) => this.onAgentSurfaceVoiceEdit(meta, from),
         onClose: () => {
           this.stack.remove(created);
           this.noteUserActivity();
           this.config.requestShellRender();
         },
         onRemoved: () => {
-          if (!this.movingAgentSurfaceLayer && this.agentSurfaceLayer === created) this.agentSurfaceLayer = null;
+          if (this.agentSurfaceLayer === created) this.agentSurfaceLayer = null;
         },
       });
       layer = created;
@@ -2640,21 +2633,29 @@ class Shell {
       this.stack.push(created);
     }
     layer.apply(surface, source);
+    this.backgroundTasks?.markSurfaceRead(surface);
     ++this.surfaceApplySeq;
     this.config.requestShellRender();
     return { ok: true };
   }
 
+  private surfaceBlocked(): boolean {
+    return !!(this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending || this.notificationModals.isShowing());
+  }
+
   private flushPendingAgentSurface(): void {
     const pending = this.pendingAgentSurface;
-    if (!pending || this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending) return;
+    if (!pending || this.surfaceBlocked()) return;
     this.pendingAgentSurface = null;
     this.showAgentSurface(pending.surface, pending.source);
   }
 
   /** Close the agent surfaces with this id, or all of them. False when none matched. */
   dismissAgentSurface(id?: string): boolean {
-    return this.agentSurfaceLayer?.dismiss(id) ?? false;
+    const pending = this.pendingAgentSurface;
+    const deferred = !!pending && (!id || id === (pending.surface.id ?? DEFAULT_SURFACE_ID));
+    if (deferred) this.pendingAgentSurface = null;
+    return !!this.agentSurfaceLayer?.dismiss(id) || deferred;
   }
 
   agentSurfaceState(): AgentSurfaceState {
@@ -2693,7 +2694,7 @@ class Shell {
         return;
       }
     }
-    if (alreadyApprovedDraft) {
+    if (alreadyApprovedDraft || (event.kind === "action" && /^(?:cancel|dismiss)$/i.test(event.label.trim()))) {
       // Single-use approval card was just acted on: dismiss it so the progress overlay or AI Chat is visible.
       this.dismissAgentSurface(event.surfaceId);
     }
@@ -2706,9 +2707,12 @@ class Shell {
 
   /** Auto-cancel an expired approval card (never auto-sends). */
   private onAgentSurfaceExpired(
-    meta: { surfaceId: string; title: string; draftId?: string },
+    meta: AgentSurfaceDraftMeta,
     source: AgentSurfaceSource,
   ): void {
+    if (this.activeVoiceLayer && this.editingDraft?.surfaceId === meta.surfaceId && this.editingDraft.draftId === meta.draftId) {
+      this.stack.remove(this.activeVoiceLayer);
+    }
     if (source === "confirmation" && meta.surfaceId.startsWith(DELEGATION_CONFIRM_SURFACE_PREFIX)) {
       const taskId = meta.surfaceId.slice(DELEGATION_CONFIRM_SURFACE_PREFIX.length);
       this.cancelBackgroundTask(taskId);
@@ -2718,33 +2722,28 @@ class Shell {
 
   /** Long-press on a voice-editable approval card: capture a spoken revision. */
   private onAgentSurfaceVoiceEdit(
-    meta: { surfaceId: string; title: string; draftId?: string },
+    meta: AgentSurfaceDraftMeta,
     source: AgentSurfaceSource,
   ): void {
     if (this.activeVoiceLayer || this.activeKeyboardLayer) return;
     this.noteUserActivity();
     const isLocalConfirm = source === "confirmation" && meta.surfaceId.startsWith(DELEGATION_CONFIRM_SURFACE_PREFIX);
     const taskId = isLocalConfirm ? meta.surfaceId.slice(DELEGATION_CONFIRM_SURFACE_PREFIX.length) : "";
-    const voice = new VoiceInputLayer({
-      actions: this.config.actions,
-      onClosed: () => {
-        if (this.activeVoiceLayer === voice) {
-          this.activeVoiceLayer = null;
-          voiceActivity.setActive(false);
-          this.noteUserActivity();
-          this.flushPendingAgentSurface();
-        }
-      },
-      dismiss: () => {
-        this.stack.popIfTop((top) => top === voice);
-      },
+    const layer = this.agentSurfaceLayer;
+    const current = () => layer === this.agentSurfaceLayer && layer?.isCurrentDraft(meta);
+    this.openVoiceDialog({
+      defaultTarget: "assistant",
+      editingDraft: meta,
+      // The hold opens the editor. Its release must not cut off the microphone.
+      releaseEndsCapture: false,
+      stillValid: () => current() && this.stack.topMatches((top) => top === layer),
       sendTargets: [
         {
           id: "edit-draft",
           label: "Apply edit",
           onSend: (spoken) => {
             const edit = spoken.trim();
-            if (!edit) return;
+            if (!edit || !current()) return;
             if (isLocalConfirm) {
               const store = this.getBackgroundTasks();
               const task = store.get(taskId);
@@ -2770,11 +2769,6 @@ class Shell {
       ],
       finishOnClick: true,
     });
-    this.activeVoiceLayer = voice;
-    voiceActivity.setActive(true);
-    this.stack.push(voice);
-    voice.startCapture();
-    this.config.requestShellRender();
   }
 
   /**
@@ -2826,11 +2820,10 @@ class Shell {
     // Popping fires the layer's onRemoved, which cancels the turn and clears
     // this.assistantLayer. popThrough also closes anything stacked above the
     // overlay (a follow-up voice dialog, an alert), EXCEPT an open
-    // AgentSurfaceLayer — never destroy the user's surface stack when closing
-    // the assistant overlay.
+    // agent surface, Activity or notification, which own their own dismissal.
     const layer = this.assistantLayer;
     if (!layer) return false;
-    const closed = this.agentSurfaceLayer
+    const closed = this.agentSurfaceLayer || this.activityLayer || this.notificationModals.isShowing()
       ? this.stack.remove(layer)
       : this.stack.popThrough(layer);
     this.noteUserActivity();
@@ -2849,7 +2842,7 @@ class Shell {
       }
     }
     const layer = new ShellAlertLayer(text, () => {
-      this.stack.popIfTop((top) => top === layer);
+      this.stack.remove(layer);
       this.config.requestShellRender();
     });
     this.stack.push(layer);
