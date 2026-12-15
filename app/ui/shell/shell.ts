@@ -2143,27 +2143,17 @@ class Shell {
     return `Activity: ${parts.join(", ")}.`;
   }
 
-  /** Subtle top-bar activity glyph shown while tasks are running, awaiting confirmation, or unread. */
+  /** Readable top-bar badge shown while Hermes tasks are awaiting approval, running, or unread. */
   private syncActivityTrayIcon(): void {
     const store = this.backgroundTasks;
     if (!store || !store.hasAttention()) {
       this.setTrayIcon("assistant-activity", null);
       return;
     }
-    const icon = new GrayImage(11, 11);
-    if (typeof icon.fillRect === "function") {
-      const bright = store.pendingConfirmationCount() > 0 ? 255 : 210;
-      const dim = store.runningCount() > 0 ? 150 : 100;
-      // Compact 11x11 diamond-and-core status glyph; unobtrusive in the top bar.
-      icon.fillRect(5, 1, 1, 9, dim);
-      icon.fillRect(1, 5, 9, 1, dim);
-      icon.fillRect(3, 3, 5, 5, bright);
-      if (store.pendingConfirmationCount() > 0) {
-        icon.fillRect(5, 3, 1, 3, 0);
-        icon.fillRect(5, 7, 1, 1, 0);
-      }
-    }
-    this.setTrayIcon("assistant-activity", icon);
+    const approvals = store.pendingApprovalCount?.() ?? store.pendingConfirmationCount();
+    const running = store.runningCount();
+    const unread = store.unreadCount();
+    this.setTrayIcon("assistant-activity", renderActivityTrayBadge({ approvals, running, unread }));
   }
 
   /** Open the glasses Activity overlay to inspect/cancel/retry/resume background tasks. */
@@ -2391,7 +2381,12 @@ class Shell {
    * Opens the assistant overlay if it isn't already up; a follow-up reuses the
    * existing session and overlay.
    */
-  sendToAssistant(text: string, showOverlay = true, route: AssistantRoute = "assistant"): void {
+  sendToAssistant(
+    text: string,
+    showOverlay = true,
+    route: AssistantRoute = "assistant",
+    skipConfirmation = false,
+  ): void {
     text = text.trim();
     if (!text) return;
     const session = this.ensureAssistantSession();
@@ -2403,24 +2398,23 @@ class Shell {
       this.showAlert("The assistant is still working on the previous request");
       return;
     }
-    const isPureHermes =
-      assistantBackendSetting.get() !== "external" &&
-      this.getAssistantConversations().current().model === "hermes";
-    if ((route !== "assistant" || isPureHermes) && assistantConfirmDelegationSetting.get()) {
+    if (!skipConfirmation && route !== "assistant" && assistantConfirmDelegationSetting.get()) {
       const classification = classifyHermesDelegation(text);
       if (classification.consequential) {
         const pending = this.registerPendingConfirmation({
           task: text, background: false, reason: classification.reason ?? "Review request",
           sessionId: typeof route === "object" ? route.sessionId : session.history().hermesSessionId ?? "",
           conversationId: this.getAssistantConversations().current().id,
-          source: route !== "assistant" ? "hermes-interaction" : "hermes-delegate",
+          source: "hermes-interaction",
         });
-        if (showOverlay) this.showAgentSurface(pending.surface, "confirmation");
+        if (showOverlay || this.foregroundWindow()?.appId === "ai-chat") {
+          this.showAgentSurface(pending.surface, "confirmation");
+        }
         return;
       }
     }
     if (showOverlay && !this.screenOn) this.wake("sidebar");
-    if (!showOverlay || this.foregroundWindow()?.appId === "ai-chat") {
+    if (!showOverlay || (this.foregroundWindow()?.appId === "ai-chat" && !this.agentSurfaceLayer)) {
       this.runAssistantTurn(session, null, text, route);
       return;
     }
@@ -2679,7 +2673,8 @@ class Shell {
       return;
     }
     const isHermesSource = source === "hermes" || (typeof source === "object" && source.kind === "hermes");
-    if (isHermesSource && assistantConfirmDelegationSetting.get()) {
+    const alreadyApprovedDraft = event.kind === "action" && event.approvedDraft === true;
+    if (isHermesSource && assistantConfirmDelegationSetting.get() && !alreadyApprovedDraft) {
       const classification = classifySurfaceTapInteraction(event);
       if (classification.consequential) {
         const conv = this.getAssistantConversations().current();
@@ -2698,10 +2693,15 @@ class Shell {
         return;
       }
     }
+    if (alreadyApprovedDraft) {
+      // Single-use approval card was just acted on: dismiss it so the progress overlay or AI Chat is visible.
+      this.dismissAgentSurface(event.surfaceId);
+    }
     const route: AssistantRoute = typeof source === "object"
       ? source
       : source === "hermes" ? "hermes" : "assistant";
-    this.sendToAssistant(formatSurfaceInteraction(event), true, route);
+    // Already reviewed via classifySurfaceTapInteraction or armed approval card; don't re-gate.
+    this.sendToAssistant(formatSurfaceInteraction(event), true, route, true);
   }
 
   /** Auto-cancel an expired approval card (never auto-sends). */
@@ -3157,4 +3157,78 @@ export function inputEventToString(event: InputEvent): string {
     case "unknown":
       return `Unknown event: ${event.kind} ${event.eventSource} ${event.eventType}`;
   }
+}
+
+/** Readable top-bar badge layout for assistant/Hermes background activity. */
+const ACTIVITY_BADGE_HEIGHT = 16;
+const ACTIVITY_BADGE_PAD_X = 4;
+const ACTIVITY_BADGE_DOT_SIZE = 4;
+const ACTIVITY_BADGE_DOT_GAP = 4;
+const ACTIVITY_BADGE_RADIUS = 3;
+const ACTIVITY_BADGE_FALLBACK_SIZE = 11;
+const ACTIVITY_BADGE_APPROVE_VALUE = 255;
+const ACTIVITY_BADGE_RUNNING_VALUE = 225;
+const ACTIVITY_BADGE_READY_VALUE = 190;
+const ACTIVITY_BADGE_BORDER_VALUE = 180;
+
+/**
+ * Render a compact, readable top-bar badge for Hermes background work:
+ * - `! APPROVE` (framed, bright) when a confirmation or approval card waits
+ * - dot + `HERMES` when one or more background tasks are actively running
+ * - `HERMES READY` when unread completed results wait in Activity
+ */
+export function renderActivityTrayBadge(counts: {
+  approvals: number;
+  running: number;
+  unread: number;
+}): GrayImage {
+  const font = typeof getDefaultSmallFont === "function" ? getDefaultSmallFont() : null;
+  if (font && typeof font.measureText === "function") {
+    let label: string;
+    let value: number;
+    let showDot = false;
+    let framed = false;
+    if (counts.approvals > 0) {
+      label = counts.approvals > 1 ? `! ${counts.approvals} APPROVE` : "! APPROVE";
+      value = ACTIVITY_BADGE_APPROVE_VALUE;
+      framed = true;
+    } else if (counts.running > 0) {
+      label = counts.running > 1 ? `HERMES ${counts.running}` : "HERMES";
+      value = ACTIVITY_BADGE_RUNNING_VALUE;
+      showDot = true;
+    } else {
+      label = counts.unread > 1 ? `HERMES (${counts.unread})` : "HERMES READY";
+      value = ACTIVITY_BADGE_READY_VALUE;
+    }
+    const textWidth = Math.ceil(font.measureText(label));
+    const dotRoom = showDot ? ACTIVITY_BADGE_DOT_SIZE + ACTIVITY_BADGE_DOT_GAP : 0;
+    const width = Math.max(ACTIVITY_BADGE_FALLBACK_SIZE, textWidth + dotRoom + (framed ? ACTIVITY_BADGE_PAD_X * 2 : 2));
+    const icon = new GrayImage(width, ACTIVITY_BADGE_HEIGHT, 0);
+    if (typeof icon.drawText === "function") {
+      if (framed && typeof icon.drawRoundedRect === "function") {
+        icon.drawRoundedRect(0, 0, width, ACTIVITY_BADGE_HEIGHT, ACTIVITY_BADGE_BORDER_VALUE, ACTIVITY_BADGE_RADIUS);
+      }
+      const textX = (framed ? ACTIVITY_BADGE_PAD_X : 1) + dotRoom;
+      const textY = Math.max(0, Math.floor((ACTIVITY_BADGE_HEIGHT - font.lineHeight) / 2));
+      if (showDot && typeof icon.fillRect === "function") {
+        const dotY = Math.floor((ACTIVITY_BADGE_HEIGHT - ACTIVITY_BADGE_DOT_SIZE) / 2);
+        icon.fillRect(1, dotY, ACTIVITY_BADGE_DOT_SIZE, ACTIVITY_BADGE_DOT_SIZE, value);
+      }
+      icon.drawText(font, textX, textY, label, value);
+      return icon;
+    }
+  }
+  const icon = new GrayImage(ACTIVITY_BADGE_FALLBACK_SIZE, ACTIVITY_BADGE_FALLBACK_SIZE);
+  if (typeof icon.fillRect === "function") {
+    const bright = counts.approvals > 0 ? ACTIVITY_BADGE_APPROVE_VALUE : 210;
+    const dim = counts.running > 0 ? 150 : 100;
+    icon.fillRect(5, 1, 1, 9, dim);
+    icon.fillRect(1, 5, 9, 1, dim);
+    icon.fillRect(3, 3, 5, 5, bright);
+    if (counts.approvals > 0) {
+      icon.fillRect(5, 3, 1, 3, 0);
+      icon.fillRect(5, 7, 1, 1, 0);
+    }
+  }
+  return icon;
 }

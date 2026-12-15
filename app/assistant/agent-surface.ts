@@ -108,6 +108,11 @@ export type MetricsSurface = SurfaceCommon & {
 
 export type AgentSurfaceSpec = CardSurface | ListSurface | ChecklistSurface | BriefingSurface | MetricsSurface;
 
+/** True when `spec` is an approval card carrying explicit arming or single-use draft guards. */
+export function isApprovalCardSurface(spec: AgentSurfaceSpec | null | undefined): boolean {
+  return Boolean(spec && spec.kind === "card" && (spec.draftId || spec.armDelayMs));
+}
+
 /**
  * Who drew a surface, which decides where the user's taps on it go (and for
  * Hermes, which server-side session owns that surface).
@@ -125,7 +130,7 @@ export type AgentSurfaceState = {
 
 /** What the user did on a surface, reported back to the agent that drew it. */
 export type AgentSurfaceInteraction =
-  | { kind: "action"; surfaceId: string; title: string; actionId: string; label: string }
+  | { kind: "action"; surfaceId: string; title: string; actionId: string; label: string; approvedDraft?: boolean }
   | { kind: "select"; surfaceId: string; title: string; itemId: string; label: string; index: number }
   | {
       kind: "checklist";

@@ -597,6 +597,7 @@ export class AgentSurfaceLayer implements Layer {
     const spec = entry.spec;
     const common = { surfaceId: surfaceId(spec), title: spec.title };
     if (row.kind === "action") {
+      let approvedDraft = false;
       if (spec.kind === "card") {
         // Single-use draft guard: ignore replayed taps once acted on.
         if (spec.draftId && entry.consumedDraft) return;
@@ -604,8 +605,15 @@ export class AgentSurfaceLayer implements Layer {
         const isCancel = CANCEL_ACTION_RE.test(row.id) || /^cancel$/i.test(row.label.trim());
         if (!isCancel && this.isArming(entry)) return;
         if (spec.draftId) entry.consumedDraft = true;
+        approvedDraft = !isCancel && Boolean(spec.draftId || spec.armDelayMs);
       }
-      this.emit(entry, { kind: "action", ...common, actionId: row.id, label: row.label });
+      this.emit(entry, {
+        kind: "action",
+        ...common,
+        actionId: row.id,
+        label: row.label,
+        ...(approvedDraft ? { approvedDraft: true } : {}),
+      });
     } else if (spec.kind === "list") {
       this.emit(entry, { kind: "select", ...common, itemId: row.id, label: row.label, index: entry.menu.selectedIndex ?? 0 });
     } else if (spec.kind === "checklist") {

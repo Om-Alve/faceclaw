@@ -285,3 +285,215 @@ test('TwilightWidget paints status, approvals, and NOW loops cleanly on G2 and R
   }
   widget.stop();
 });
+
+test('AgentSurfaceLayer emits approvedDraft on armed approval cards, and BackgroundTaskStore counts unread approvals', () => {
+  const env = surfaceEnv(1_000);
+  const approvalCard = {
+    kind: 'card',
+    id: 'slack-manik',
+    title: 'Slack DM: Manik',
+    lines: ['Hi Manik!'],
+    draftId: 'draft-42',
+    armDelayMs: 500,
+    expiresInSec: 90,
+    actions: [{ id: 'send', label: 'Send' }, { id: 'cancel', label: 'Cancel' }],
+  };
+  env.layer.apply(approvalCard, { kind: 'hermes', sessionId: 'sid-1' });
+  env.advance(600);
+  env.input('click');
+  assert.equal(env.interactions.length, 1);
+  assert.equal(env.interactions[0].event.actionId, 'send');
+  assert.equal(env.interactions[0].event.approvedDraft, true);
+
+  // Cancel on an approval card is NOT marked approvedDraft
+  env.layer.apply({ ...approvalCard, draftId: 'draft-43' }, { kind: 'hermes', sessionId: 'sid-1' });
+  env.input('scroll-down');
+  env.input('click');
+  assert.equal(env.interactions.length, 2);
+  assert.equal(env.interactions[1].event.actionId, 'cancel');
+  assert.equal(env.interactions[1].event.approvedDraft, undefined);
+
+  // BackgroundTaskStore counts both awaiting_confirmation and unread approval cards
+  const { BackgroundTaskStore } = loader({})('app/assistant/background-tasks.ts');
+  const store = new BackgroundTaskStore(() => {});
+  const t = store.createTask({
+    task: 'Message Manik', status: 'running', source: 'hermes-delegate',
+    conversationId: 'c1', hermesSessionId: 'sid-1', background: true,
+  });
+  assert.equal(store.pendingApprovalCount(), 0);
+  store.markCompleted(t.id, 'Draft ready', approvalCard, 'sid-1');
+  assert.equal(store.pendingApprovalCount(), 1, 'unread approval card counts as pending approval');
+  store.markRead(t.id);
+  assert.equal(store.pendingApprovalCount(), 0, 'marking read clears pending approval badge');
+});
+
+test('pure Hermes runs without pre-blocking, armed approval cards skip double-confirm, and top-bar badge renders clearly', async () => {
+  const hermes = [];
+  const cards = [];
+  const settingsStore = new Map();
+  let lastSurfaceLayer = null;
+  class StubSurfaceLayer {
+    constructor(_actions, cbs) { this.cbs = cbs; this.stack = []; lastSurfaceLayer = this; }
+    apply(spec, source) { this.stack.push({ spec, source }); return true; }
+    hasSurface(id) { return this.stack.some(e => (e.spec.id ?? 'default') === id); }
+    dismiss(id) {
+      const before = this.stack.length;
+      this.stack = id ? this.stack.filter(e => (e.spec.id ?? 'default') !== id) : [];
+      if (!this.stack.length && before) this.cbs.onClose();
+      return this.stack.length !== before;
+    }
+    state() {
+      const top = this.stack.at(-1);
+      return { count: this.stack.length, top: top ? { id: top.spec.id ?? 'default', kind: top.spec.kind, title: top.spec.title } : null };
+    }
+    onRemoved() { this.cbs.onRemoved?.(); }
+  }
+  const { shell, renderActivityTrayBadge } = loader({ setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {} }, {
+    '@nativescript/core': {},
+    '../native/anthropic': { streamAnthropicMessage: () => ({ cancel() {} }) },
+    '../native/openai': { streamOpenAiResponse: () => ({ cancel() {} }), streamOpenAiChat: () => ({ cancel() {} }) },
+    '../native/openai-chat': { streamOpenAiCompatibleChat: () => ({ cancel() {} }) },
+    '../native/hermes': {
+      HERMES_AGENT_MODEL: 'hermes-agent',
+      normalizeHermesUrl: u => u || null,
+      streamHermesChat: (opts) => { hermes.push(opts); return { cancel() {} }; },
+    },
+    '../native/settings-store': {
+      getStringSetting: (k, f) => (settingsStore.has(k) ? settingsStore.get(k) : f),
+      setStringSetting: (k, v) => { settingsStore.set(k, v); },
+    },
+    '../native/local-llm': {
+      streamLocalModel: () => ({ cancel() {} }),
+      isLocalModelReady: () => false,
+      isLocalModelSupported: () => true,
+      LOCAL_MODEL: { id: 'qwen', label: 'Qwen' },
+    },
+    '../ui/shell/ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {} },
+    './ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {}, onAmbientCardsChanged: () => () => {} },
+    './bridge-client': { assistantBridge: {} },
+    '../../assistant/tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },
+    './tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },
+    '../../graphics/shell-scene': { encodeShellScene: () => new Uint8Array([0, 0]) },
+    '../../native/frame-timings': { runWithFrame: (_id, fn) => fn(), spanCurrent: (_n, fn) => fn() },
+    '../../graphics/image': graphics,
+    '../../graphics/plane': {},
+    '../../graphics/ui-fonts': { getDefaultSmallFont: () => font },
+    '../../graphics/textwrap': require('../.test-build/app/graphics/textwrap.js'),
+    '../../g2/events': loader({})('app/g2/events.ts'),
+    '../metrics': require('../.test-build/app/ui/metrics.js'),
+    '../menu-core': require('../.test-build/app/ui/menu-core.js'),
+    '../menu': { MenuLayer: class {} },
+    '../input-monitor': loader({})('app/ui/input-monitor.ts'),
+    './voice-input': { VoiceInputLayer: class { startCapture() {} onRemoved() {} } },
+    './keyboard-input': {},
+    './voice-activity': { voiceActivity: { setActive() {} } },
+    './agent-surface-layer': { AgentSurfaceLayer: StubSurfaceLayer },
+    '../../native/settings-store': {
+      getStringSetting: (k, f) => (settingsStore.has(k) ? settingsStore.get(k) : f),
+      setStringSetting: (k, v) => { settingsStore.set(k, v); },
+    },
+    '../notifications': {},
+    '../dashboard-settings': new Proxy({
+      BRIGHTNESS_VALUES: ['auto', '50', '100'],
+      assistantBackendSetting: { get: () => 'direct' },
+      assistantModelSetting: { get: () => 'hermes' },
+      assistantHermesDelegationSetting: { get: () => true },
+      assistantHermesUrlSetting: { get: () => 'http://100.75.142.121:8642/v1' },
+      assistantHermesKeySetting: { get: () => 'hk' },
+      assistantConfirmDelegationSetting: { get: () => true },
+      assistantFastPathSetting: { get: () => true },
+      anthropicApiKeySetting: { get: () => '' },
+      openAiApiKeySetting: { get: () => '' },
+      assistantSkipConfirmationSetting: { get: () => false },
+      timeFormatSetting: { get: () => '24h' },
+      batteryIndicatorSettingsKey: () => 'b',
+      onAnySettingChanged: () => () => {},
+      brightnessSetting: { get: () => 'auto', set() {} },
+      wakeWordActionSetting: { get: () => 'voice-input' },
+    }, { get: (t, p) => (p in t ? t[p] : { get: () => '' }) }),
+    '../../g2/wake-gestures': require('../.test-build/app/g2/wake-gestures.js'),
+    '../wake-gesture-settings': { wakeGestures: () => ({}), wakeGestureDestination: () => 'default', wakeListenUntil: () => 'click' },
+    '../long-press-settings': { longPressActionSetting: { get: () => 'voice-input' }, longPressListenUntilSetting: { get: () => 'click' } },
+    '../system-menu': loader({}, {
+      '../native/settings-store': { getStringSetting: (k, f) => (settingsStore.has(k) ? settingsStore.get(k) : f) },
+    })('app/ui/system-menu.ts'),
+    './chrome-layer': { ShellChromeLayer: class {}, sameStatusItem: () => false },
+    './modal-layer': {},
+    './tool-debug-layer': {},
+    './brightness-picker-layer': {},
+    './notification-modal-queue': loader({})('app/ui/shell/notification-modal-queue.ts'),
+    './notification-popup-timeout': {},
+    '../../native/notification-icons': {},
+    '../../native/notification-sources': {},
+    '../../assistant/date-format': { formatDateTime: () => 'now' },
+    './geometry': {
+      sidebarWidth: () => 64, minWindowTop: () => 96, minWindowHeight: () => 288,
+      switcherPosition: () => 'left', uiDepth: () => 0, screenWidth: () => 640, screenHeight: () => 480,
+      appViewportRect: () => ({ x: 64, y: 124, width: 576, height: 260 }),
+    },
+  })('app/ui/shell/shell.ts');
+
+  shell.configure({
+    actions: { requestRender() {}, showAlert() {}, push() {}, pop() {}, dismiss() {} },
+    getScreenTimeoutMs: () => null,
+    requestShellRender() {},
+    onScreenStateChanged() {},
+  });
+
+  // 1. Pure Hermes mode from AI Chat (showOverlay = false): dispatches directly so Hermes can draft
+  shell.sendToAssistant('Send a message to Manik on Slack saying hi', false);
+  assert.equal(hermes.length, 1, 'pure Hermes mode does not block before Hermes drafts');
+  assert.equal(shell.getBackgroundTasks().pendingConfirmationCount(), 0);
+
+  // Hermes replies with a guarded Approval Card
+  const approvalSpec = {
+    kind: 'card',
+    id: 'slack-manik',
+    title: 'Send Slack DM: Manik',
+    lines: ['Hi Manik!'],
+    draftId: 'draft-1',
+    armDelayMs: 500,
+    expiresInSec: 90,
+    voiceEdit: true,
+    actions: [{ id: 'send', label: 'Send' }, { id: 'cancel', label: 'Cancel' }],
+  };
+  hermes[0].onDone({ text: 'Draft ready.\n```faceclaw-ui\n' + JSON.stringify(approvalSpec) + '\n```' });
+  assert.equal(shell.agentSurfaceState().top.id, 'slack-manik');
+
+  // 2. Tapping Send on the armed approval card skips double-confirmation and dismisses the card
+  const source = lastSurfaceLayer.stack.at(-1).source;
+  lastSurfaceLayer.cbs.onInteract({
+    kind: 'action',
+    surfaceId: 'slack-manik',
+    title: 'Send Slack DM: Manik',
+    actionId: 'send',
+    label: 'Send',
+    approvedDraft: true,
+  }, source);
+  assert.equal(hermes.length, 2, 'approvedDraft tap dispatches straight to Hermes without second confirmation');
+  assert.equal(shell.agentSurfaceState().count, 0, 'consumed approval card is dismissed');
+  hermes[1].onDone({ text: 'Sent!' });
+
+  // 3. Tapping Cancel on a card titled "Send Slack DM: Manik" is never blocked by "Send" in the title
+  shell.showAgentSurface(approvalSpec, source);
+  lastSurfaceLayer.cbs.onInteract({
+    kind: 'action',
+    surfaceId: 'slack-manik',
+    title: 'Send Slack DM: Manik',
+    actionId: 'cancel',
+    label: 'Cancel',
+  }, source);
+  assert.equal(hermes.length, 3, 'Cancel tap dispatches straight to Hermes');
+  hermes[2].onDone({ text: 'Cancelled.' });
+
+  // 4. Readable top-bar badges render crisp non-empty images wider than the old 11x11 diamond
+  for (const counts of [
+    { approvals: 1, running: 0, unread: 0 },
+    { approvals: 0, running: 1, unread: 0 },
+    { approvals: 0, running: 0, unread: 1 },
+  ]) {
+    const badge = renderActivityTrayBadge(counts).withDrawsBaked();
+    assert.ok(badge.width > 30, `badge renders text wider than 30px (got ${badge.width})`);
+    assert.ok(badge.pixels.some(p => p >= 180), 'badge has visible ink');
+  }
+});

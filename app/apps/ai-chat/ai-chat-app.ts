@@ -16,6 +16,8 @@ import { VoiceDraft } from "./voice-draft";
 /** The transcript's scrollbar, hugging the window's right padding, and the gap the text keeps from it. */
 const SCROLLBAR_WIDTH = 2;
 const SCROLLBAR_GAP = 11;
+const STATUS_ACTIVE_VALUE = 235;
+const STATUS_IDLE_VALUE = 160;
 
 class AiChatLayer implements Layer {
   readonly acceptsDirectional = true;
@@ -100,9 +102,14 @@ class AiChatLayer implements Layer {
       image.fillRect(scrollbarX, historyTop + Math.floor((track - thumb) * first / this.maxFirstLine), SCROLLBAR_WIDTH, thumb, 110);
     }
     image.fillRect(left, footerTop, width, 1, 65);
+    const turnActive = Boolean(record.session?.isTurnActive());
     const state = this.draft.active ? this.draft.status : record.session?.status || this.draft.status || this.activityStatusLine();
-    if (state) image.drawText(font, left, footerTop + 5, truncateText(font, state, width), 160);
-    const pending = wrapText(font, this.draft.text || (this.draft.active ? "Listening..." : "Hold to speak; release to send"), width);
+    if (state) {
+      const stateValue = turnActive || Boolean(this.activityStatusLine()) ? STATUS_ACTIVE_VALUE : STATUS_IDLE_VALUE;
+      image.drawText(font, left, footerTop + 5, truncateText(font, state, width), stateValue);
+    }
+    const idlePrompt = turnActive ? "Working… (click menu to cancel)" : "Hold to speak; release to send";
+    const pending = wrapText(font, this.draft.text || (this.draft.active ? "Listening..." : idlePrompt), width);
     pending.slice(-2).forEach((text, i) => image.drawText(font, left, footerTop + step * (i + 1) + 5, text, 220));
     footer.forEach((text, i) => image.drawText(font, left + width - font.measureText(text), footerY + i * step, text, 120));
     return image;
@@ -129,12 +136,24 @@ class AiChatLayer implements Layer {
   private activityStatusLine(): string {
     const tasks = shell.getBackgroundTasks?.();
     if (!tasks) return "";
-    const confirm = tasks.pendingConfirmationCount();
+    const approvals = tasks.pendingApprovalCount?.() ?? tasks.pendingConfirmationCount();
     const running = tasks.runningCount();
     const unread = tasks.unreadCount();
-    if (confirm > 0) return `Hermes · ${confirm} awaiting confirmation (menu → Activity)`;
-    if (running > 0) return `Hermes · ${running} running in background`;
-    if (unread > 0) return `Hermes · ${unread} finished (menu → Activity)`;
+    if (approvals > 0) {
+      return approvals === 1
+        ? "! Approval waiting (menu → Activity)"
+        : `! ${approvals} approvals waiting (menu → Activity)`;
+    }
+    if (running > 0) {
+      return running === 1
+        ? "Hermes working in background"
+        : `Hermes working (${running} tasks)`;
+    }
+    if (unread > 0) {
+      return unread === 1
+        ? "Hermes finished (menu → Activity)"
+        : `${unread} Hermes updates (menu → Activity)`;
+    }
     return "";
   }
   menuItems(): MenuItem[] {

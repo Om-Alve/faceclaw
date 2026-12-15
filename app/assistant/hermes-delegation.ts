@@ -1,6 +1,11 @@
 import { HERMES_AGENT_MODEL, streamHermesChat } from "../native/hermes";
 import { dismissAmbientCard, postAmbientCard } from "../ui/shell/ambient-cards";
-import { summarizeAgentSurface, surfaceReply, type AgentSurfaceSpec } from "./agent-surface";
+import {
+  isApprovalCardSurface,
+  summarizeAgentSurface,
+  surfaceReply,
+  type AgentSurfaceSpec,
+} from "./agent-surface";
 import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
 import type { ToolSpec } from "./tool-registry";
 
@@ -42,6 +47,7 @@ export const HERMES_SESSION_BUSY_MESSAGE = "Hermes is still working on that sess
 /** Ambient card shown when a background run finishes. */
 const HERMES_CARD_TTL_MS = 30_000;
 const HERMES_CARD_TITLE = "Hermes";
+const HERMES_APPROVAL_CARD_TITLE = "Approval ready";
 const HERMES_CARD_FAILED_TITLE = "Hermes failed";
 /** The chrome paints at most this many detail lines per card (AMBIENT_MAX_LINES_PER_CARD). */
 const HERMES_CARD_MAX_LINES = 3;
@@ -328,11 +334,13 @@ function backgroundSink(
     onTextDelta: () => {},
     onDone: (text) => {
       const reply = surfaceReply(text);
+      const isApproval = isApprovalCardSurface(reply.surface);
+      const summary = reply.surface ? summarizeAgentSurface(reply.surface) : reply.recordText;
       report(
-        HERMES_CARD_TITLE,
+        isApproval ? HERMES_APPROVAL_CARD_TITLE : HERMES_CARD_TITLE,
         reply.recordText,
         false,
-        reply.surface ? summarizeAgentSurface(reply.surface) : reply.recordText,
+        isApproval ? `${summary} — Open Activity` : summary,
         reply.surface,
       );
     },

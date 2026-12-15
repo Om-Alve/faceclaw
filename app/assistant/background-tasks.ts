@@ -208,6 +208,15 @@ export class BackgroundTaskStore {
     return this.tasks.filter((task) => task.status === "awaiting_confirmation").length;
   }
 
+  /** Pending local confirmations plus unread completed tasks carrying a guarded approval card. */
+  pendingApprovalCount(): number {
+    return this.tasks.filter((task) => {
+      if (task.status === "awaiting_confirmation") return true;
+      if (!task.unread || !task.surface || task.surface.kind !== "card") return false;
+      return Boolean(task.surface.draftId || task.surface.armDelayMs);
+    }).length;
+  }
+
   unreadCount(): number {
     return this.tasks.filter((task) => task.unread).length;
   }
