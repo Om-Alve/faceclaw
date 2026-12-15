@@ -1,3 +1,4 @@
+import { stripHudMarkdown } from "../../assistant/hud-text";
 import { formatElapsedBadge, formatToolActivityLabel } from "../../assistant/progress-labels";
 import type { AssistantTurnMeta } from "../../assistant/types";
 import { type GrayImage } from "../../graphics/image";
@@ -53,6 +54,8 @@ export class AssistantLayer implements Layer {
   private elapsedTicker: ReturnType<typeof setInterval> | null = null;
   private turnMeta: AssistantTurnMeta | null = null;
   private quickActions: AssistantQuickAction[] = [];
+  private pageIndex = 0;
+  private totalPages = 1;
   private readonly menu = createInputDialogMenu<AssistantMenuRow>(this.buildMenuRows());
 
   constructor(
@@ -69,6 +72,8 @@ export class AssistantLayer implements Layer {
     this.turnStartedAtMs = Date.now();
     this.turnMeta = null;
     this.quickActions = [];
+    this.pageIndex = 0;
+    this.totalPages = 1;
     this.syncMenuRows();
     this.menu.select(0);
     this.startElapsedTicker();
@@ -110,6 +115,8 @@ export class AssistantLayer implements Layer {
   onTurnDone(): void {
     this.phase = "done";
     this.canBackground = false;
+    this.pageIndex = 0;
+    this.totalPages = 1;
     this.stopElapsedTicker();
     this.status = this.replyText.trim()
       ? (this.turnMeta?.fastPath ? "Instant" : "")
@@ -133,14 +140,22 @@ export class AssistantLayer implements Layer {
     const image = paintBelow();
     const inMenu = this.phase !== "thinking";
     if (inMenu) this.syncMenuRows();
+    const cleanText = stripHudMarkdown(this.replyText);
     paintInputDialog(image, {
       title: this.phase === "thinking" ? "Assistant ●" : "Assistant",
       status: this.status,
       statusValue: this.phase === "error" ? 200 : 130,
       headerRight: this.headerRightText(),
       headerRightValue: this.turnMeta?.fastPath ? 185 : 130,
-      text: this.replyText,
+      text: cleanText,
       menu: inMenu ? this.menu : null,
+      pageIndex: this.phase === "done" ? this.pageIndex : undefined,
+      onPageInfo: ({ page, pages }) => {
+        const changed = pages !== this.totalPages;
+        this.pageIndex = page;
+        this.totalPages = pages;
+        if (changed && inMenu) this.syncMenuRows();
+      },
       hint: inMenu ? undefined : this.backgroundable()
         ? gestureHints([[GESTURE_CLICK, "background"], [GESTURE_DOUBLE_CLICK, "cancel"]])
         : `${GESTURE_DOUBLE_CLICK} cancel`,
@@ -184,6 +199,18 @@ export class AssistantLayer implements Layer {
         }
         return;
       }
+      case "swipe-left":
+        if (this.totalPages > 1) {
+          this.pageIndex = (this.pageIndex + 1) % this.totalPages;
+          this.actions.requestRender();
+        }
+        return;
+      case "swipe-right":
+        if (this.totalPages > 1) {
+          this.pageIndex = (this.pageIndex - 1 + this.totalPages) % this.totalPages;
+          this.actions.requestRender();
+        }
+        return;
       case "double-click":
         this.callbacks.onClose();
         return;
@@ -197,6 +224,17 @@ export class AssistantLayer implements Layer {
       { label: "Done", dim: false, onSelect: () => this.callbacks.onClose() },
       { label: "Follow-up", dim: false, onSelect: () => this.callbacks.onFollowUp() },
     ];
+    if (this.phase === "done" && this.totalPages > 1) {
+      rows.push({
+        label: `Next page (${this.pageIndex + 1}/${this.totalPages})`,
+        dim: false,
+        onSelect: () => {
+          this.pageIndex = (this.pageIndex + 1) % this.totalPages;
+          this.syncMenuRows();
+          this.actions.requestRender();
+        },
+      });
+    }
     for (const action of this.quickActions) {
       rows.push({ label: action.label, dim: false, onSelect: action.onSelect });
     }
@@ -210,6 +248,9 @@ export class AssistantLayer implements Layer {
   private headerRightText(): string {
     if (this.phase === "thinking") {
       return formatElapsedBadge(Date.now() - this.turnStartedAtMs, false);
+    }
+    if (this.phase === "done" && this.totalPages > 1) {
+      return `${this.pageIndex + 1}/${this.totalPages}`;
     }
     if (this.turnMeta?.fastPath && typeof this.turnMeta.elapsedMs === "number") {
       return formatElapsedBadge(this.turnMeta.elapsedMs, true);

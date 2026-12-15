@@ -14,7 +14,32 @@ export const HERMES_AGENT_MODEL = "hermes-agent";
 export type HermesStreamOptions = LlmStreamOptions & {
   baseUrl: string;
   sessionId: string;
+  /** Optional live step status reported while Hermes runs its tools or reasons. */
+  onToolActivity?: (label: string) => void;
 };
+
+/** Tailscale CGNAT IPv4 range: 100.64.0.0/10 (second octet 64..127). */
+const TAILSCALE_CGNAT_FIRST_OCTET = 100;
+const TAILSCALE_CGNAT_MIN_SECOND = 64;
+const TAILSCALE_CGNAT_MAX_SECOND = 127;
+
+/** Whether `url` points at a Tailscale CGNAT IP (100.64.0.0/10) or `.ts.net` MagicDNS host. */
+export function isTailscaleUrl(url: string): boolean {
+  const match = /^https?:\/\/([^/:?#]+)/i.exec(url.trim());
+  if (!match) return false;
+  const host = match[1]!.toLowerCase();
+  if (host.endsWith(".ts.net")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const first = Number(ipv4[1]);
+  const second = Number(ipv4[2]);
+  const third = Number(ipv4[3]);
+  const fourth = Number(ipv4[4]);
+  if (third > 255 || fourth > 255) return false;
+  return first === TAILSCALE_CGNAT_FIRST_OCTET &&
+    second >= TAILSCALE_CGNAT_MIN_SECOND &&
+    second <= TAILSCALE_CGNAT_MAX_SECOND;
+}
 
 /** The API root from what a user typed: adds /v1 to a bare host. Empty when unusable. */
 export function normalizeHermesUrl(input: string): string {
@@ -25,11 +50,32 @@ export function normalizeHermesUrl(input: string): string {
   return url;
 }
 
+/** The Hermes server's `/health` endpoint derived from a configured Hermes URL. */
+export function hermesHealthUrl(input: string): string {
+  const normalized = normalizeHermesUrl(input);
+  if (!normalized) return "";
+  return normalized.replace(/\/v1$/i, "") + "/health";
+}
+
+/** The optional Twilight `/now` endpoint derived from the same base host. */
+export function hermesNowUrl(input: string): string {
+  const normalized = normalizeHermesUrl(input);
+  if (!normalized) return "";
+  return normalized.replace(/\/v1$/i, "") + "/now";
+}
+
 export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle {
   let request: { cancel(): void } | null = null;
   let settled = false;
   let text = "";
   let finishReason: string | null = null;
+  let lastActivity = "";
+  const emitActivity = (label: string) => {
+    const clean = label.trim();
+    if (!clean || clean === lastActivity) return;
+    lastActivity = clean;
+    options.onToolActivity?.(clean);
+  };
 
   const fail = (message: string) => {
     if (settled) return;
@@ -93,6 +139,20 @@ export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle 
         return;
       }
       const choice = event?.choices?.[0];
+      // Surface live tool/status progress when Hermes emits it during multi-step runs.
+      const toolName = choice?.delta?.tool_calls?.[0]?.function?.name;
+      const statusText = typeof event?.status === "string"
+        ? event.status
+        : typeof choice?.delta?.status === "string"
+          ? choice.delta.status
+          : "";
+      if (statusText) {
+        emitActivity(statusText);
+      } else if (typeof toolName === "string" && toolName.trim()) {
+        emitActivity(toolName.trim());
+      } else if (!text && typeof choice?.delta?.reasoning_content === "string" && choice.delta.reasoning_content.trim()) {
+        emitActivity("Thinking...");
+      }
       // reasoning_content is the agent's thinking; only the answer goes to the glasses.
       // Hermes opens its answer with blank lines after the reasoning; drop them.
       const delta = text ? choice?.delta?.content : String(choice?.delta?.content ?? "").trimStart();
@@ -106,7 +166,14 @@ export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle 
     // Some servers close without [DONE] after the final chunk. Hermes always sends
     // a finish_reason, so a stream closed without one was cut off.
     onComplete: () => (finishReason ? done() : fail(text ? "Hermes: the reply was cut off" : "Hermes stream ended without a reply")),
-    onFailure: (message: string) => fail(`Hermes connection failed: ${String(message)}`),
+    onFailure: (message: string) => {
+      const detail = String(message);
+      if (isTailscaleUrl(baseUrl)) {
+        fail(`Hermes unreachable (Tailscale address — check Tailscale VPN on phone): ${detail}`);
+      } else {
+        fail(`Hermes connection failed: ${detail}`);
+      }
+    },
   };
 
   try {

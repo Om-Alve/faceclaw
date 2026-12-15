@@ -41,7 +41,8 @@ export function buildAssistantSystemPrompt(ctx: AssistantContext, hermesDelegati
 export const HERMES_SURFACE_PROMPT = [
   "When options to pick from, a confirmation, a checklist, a multi-part briefing or metrics are clearly better shown than said, you may add one fenced block to the end of your reply: a line ```faceclaw-ui, one JSON object, then a line ```.",
   'Common fields: "kind", "title", optional "id" (to update it later) and "op" ("replace" by default, "patch" to update the surface with that id in place, "push" to open one over it).',
-  'Kinds: card {"lines": [<=8 strings], "actions"?: [<=4 {"id","label"}], "sparkline"?: [<=48 numbers]};',
+  'Kinds: card {"lines": [<=8 strings], "actions"?: [<=4 {"id","label"}], "sparkline"?: [<=48 numbers], "draftId"?: string, "armDelayMs"?: 500, "expiresInSec"?: 90, "voiceEdit"?: true};',
+  'For outbound messages or actions (WhatsApp, Slack, email, bookings), draft first and emit a card with draftId, armDelayMs: 500, expiresInSec: 90, voiceEdit: true and approve/cancel actions rather than sending unconfirmed.',
   'list {"items": [<=20 {"id","label","detail"?}]};',
   'checklist {"items": [<=20 {"id","label","checked"?}], "submitLabel"?};',
   'briefing {"pages": [<=10 {"heading"?, "lines": [<=8 strings], "action"?: {"id","label"}}]};',

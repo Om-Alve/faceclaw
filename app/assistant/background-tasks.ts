@@ -263,6 +263,18 @@ export class BackgroundTaskStore {
     return true;
   }
 
+  /** Replace the instruction on an awaiting_confirmation task (e.g. after a voice edit). */
+  updatePendingTask(id: string, updatedTask: string): boolean {
+    const task = this.get(id);
+    const trimmed = updatedTask.trim();
+    if (!task || task.status !== "awaiting_confirmation" || !trimmed) return false;
+    task.task = trimmed;
+    task.summary = summarizeTaskLabel(trimmed);
+    task.updatedAtMs = this.now();
+    this.changed();
+    return true;
+  }
+
   /** Transition an awaiting_confirmation (or existing) task to running with its assigned Hermes session. */
   markRunning(id: string, options: { hermesSessionId?: string; background?: boolean; source?: BackgroundTaskSource } = {}): BackgroundTaskRecord | null {
     const task = this.get(id);

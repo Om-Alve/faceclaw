@@ -7,6 +7,7 @@ import { NightscoutWidget } from "./nightscout-widget";
 import { SystemCardWidget, systemCardSettingsMenuItems } from "./system-card";
 import { T3CodeWidget } from "./t3code-widget";
 import { TerminalWidget } from "./terminal-widget";
+import { TwilightWidget } from "./twilight-widget";
 import { HealthWidget } from "./health-widget";
 
 /** The Glanceboard's own widgets. An installed EvenHub app's card is a widget too, found by findGlanceWidget. */
@@ -15,6 +16,7 @@ export const GLANCE_WIDGETS: readonly GlanceWidgetDefinition[] = [
   { id: "calendar", label: "Calendar", tall: true, create: () => new CalendarWidget() },
   { id: "terminal", label: "Terminal", tall: true, create: () => new TerminalWidget() },
   { id: "t3code", label: "T3 Code", tall: true, create: () => new T3CodeWidget() },
+  { id: "twilight", label: "Twilight", tall: true, create: () => new TwilightWidget() },
   { id: "nightscout", label: "Nightscout", create: () => new NightscoutWidget() },
   { id: "compass", label: "Compass", create: () => new CompassWidget() },
   { id: "music", label: "Music", settingsMenuItems: musicSettingsMenuItems, create: () => new MusicWidget() },

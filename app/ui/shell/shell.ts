@@ -2403,13 +2403,17 @@ class Shell {
       this.showAlert("The assistant is still working on the previous request");
       return;
     }
-    if (route !== "assistant" && assistantConfirmDelegationSetting.get()) {
+    const isPureHermes =
+      assistantBackendSetting.get() !== "external" &&
+      this.getAssistantConversations().current().model === "hermes";
+    if ((route !== "assistant" || isPureHermes) && assistantConfirmDelegationSetting.get()) {
       const classification = classifyHermesDelegation(text);
       if (classification.consequential) {
         const pending = this.registerPendingConfirmation({
           task: text, background: false, reason: classification.reason ?? "Review request",
           sessionId: typeof route === "object" ? route.sessionId : session.history().hermesSessionId ?? "",
-          conversationId: this.getAssistantConversations().current().id, source: "hermes-interaction",
+          conversationId: this.getAssistantConversations().current().id,
+          source: route !== "assistant" ? "hermes-interaction" : "hermes-delegate",
         });
         if (showOverlay) this.showAgentSurface(pending.surface, "confirmation");
         return;
@@ -2626,6 +2630,8 @@ class Shell {
     if (!layer) {
       const created = new AgentSurfaceLayer(this.config.actions, {
         onInteract: (event, from) => this.onAgentSurfaceInteraction(event, from),
+        onExpired: (meta, from) => this.onAgentSurfaceExpired(meta, from),
+        onVoiceEdit: (meta, from) => this.onAgentSurfaceVoiceEdit(meta, from),
         onClose: () => {
           this.stack.remove(created);
           this.noteUserActivity();
@@ -2696,6 +2702,79 @@ class Shell {
       ? source
       : source === "hermes" ? "hermes" : "assistant";
     this.sendToAssistant(formatSurfaceInteraction(event), true, route);
+  }
+
+  /** Auto-cancel an expired approval card (never auto-sends). */
+  private onAgentSurfaceExpired(
+    meta: { surfaceId: string; title: string; draftId?: string },
+    source: AgentSurfaceSource,
+  ): void {
+    if (source === "confirmation" && meta.surfaceId.startsWith(DELEGATION_CONFIRM_SURFACE_PREFIX)) {
+      const taskId = meta.surfaceId.slice(DELEGATION_CONFIRM_SURFACE_PREFIX.length);
+      this.cancelBackgroundTask(taskId);
+    }
+    this.showAlert("Draft expired — cancelled");
+  }
+
+  /** Long-press on a voice-editable approval card: capture a spoken revision. */
+  private onAgentSurfaceVoiceEdit(
+    meta: { surfaceId: string; title: string; draftId?: string },
+    source: AgentSurfaceSource,
+  ): void {
+    if (this.activeVoiceLayer || this.activeKeyboardLayer) return;
+    this.noteUserActivity();
+    const isLocalConfirm = source === "confirmation" && meta.surfaceId.startsWith(DELEGATION_CONFIRM_SURFACE_PREFIX);
+    const taskId = isLocalConfirm ? meta.surfaceId.slice(DELEGATION_CONFIRM_SURFACE_PREFIX.length) : "";
+    const voice = new VoiceInputLayer({
+      actions: this.config.actions,
+      onClosed: () => {
+        if (this.activeVoiceLayer === voice) {
+          this.activeVoiceLayer = null;
+          voiceActivity.setActive(false);
+          this.noteUserActivity();
+          this.flushPendingAgentSurface();
+        }
+      },
+      dismiss: () => {
+        this.stack.popIfTop((top) => top === voice);
+      },
+      sendTargets: [
+        {
+          id: "edit-draft",
+          label: "Apply edit",
+          onSend: (spoken) => {
+            const edit = spoken.trim();
+            if (!edit) return;
+            if (isLocalConfirm) {
+              const store = this.getBackgroundTasks();
+              const task = store.get(taskId);
+              if (!task || task.status !== "awaiting_confirmation") return;
+              const revised = `${task.task} (Edit: ${edit})`;
+              if (!store.updatePendingTask(taskId, revised)) return;
+              this.dismissAgentSurface(meta.surfaceId);
+              this.showAgentSurface(buildDelegationConfirmSurface({
+                taskId,
+                task: revised,
+                reason: task.confirmationReason,
+                defaultBackground: task.background,
+              }), "confirmation");
+              return;
+            }
+            const route: AssistantRoute = typeof source === "object"
+              ? source
+              : source === "hermes" ? "hermes" : "assistant";
+            const draftTag = meta.draftId ? ` (draft ${meta.draftId})` : "";
+            this.sendToAssistant(`[Glasses UI] Edit draft "${meta.title}"${draftTag}: ${edit}`, true, route);
+          },
+        },
+      ],
+      finishOnClick: true,
+    });
+    this.activeVoiceLayer = voice;
+    voiceActivity.setActive(true);
+    this.stack.push(voice);
+    voice.startCapture();
+    this.config.requestShellRender();
   }
 
   /**

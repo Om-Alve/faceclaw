@@ -24,6 +24,15 @@ export const MAX_LIST_ITEMS = 20;
 export const MAX_BRIEFING_PAGES = 10;
 /** Most tiles on a metrics board. */
 export const MAX_METRIC_TILES = 6;
+/** Default accidental-tap arming delay on approval cards (ms). */
+export const APPROVAL_ARM_DELAY_MS = 500;
+/** Upper bound on card arming delay accepted by the validator (ms). */
+export const MAX_APPROVAL_ARM_MS = 5_000;
+/** Default auto-cancel expiry for approval cards (seconds). */
+export const APPROVAL_EXPIRY_SEC = 90;
+/** Bounds on card auto-cancel expiry accepted by the validator (seconds). */
+export const MIN_APPROVAL_EXPIRY_SEC = 5;
+export const MAX_APPROVAL_EXPIRY_SEC = 600;
 /** Longest title, button label, list label or tile value. */
 export const MAX_LABEL_CHARS = 80;
 /** Longest body line. */
@@ -68,6 +77,21 @@ export type CardSurface = SurfaceCommon & {
   lines: string[];
   actions?: SurfaceAction[];
   sparkline?: number[];
+  /** Ignore non-cancel taps for this many ms after the card mounts (accidental-tap guard). */
+  armDelayMs?: number;
+  /** Auto-cancel this card after this many seconds (never auto-confirms). */
+  expiresInSec?: number;
+  /** Single-use approval token: once acted on, further taps on this card are ignored. */
+  draftId?: string;
+  /** Long-press on the card opens voice input to edit the draft. */
+  voiceEdit?: boolean;
+};
+
+/** Identity passed to onExpired / onVoiceEdit callbacks for a timed or editable card. */
+export type AgentSurfaceDraftMeta = {
+  surfaceId: string;
+  title: string;
+  draftId?: string;
 };
 export type ListSurface = SurfaceCommon & { kind: "list"; items: SurfaceListItem[] };
 export type ChecklistSurface = SurfaceCommon & {
@@ -209,6 +233,24 @@ function parseSurface(raw: unknown): AgentSurfaceSpec {
       if (cardActions) card.actions = cardActions;
       const series = sparkline(raw.sparkline, "sparkline");
       if (series) card.sparkline = series;
+      if (raw.armDelayMs !== undefined && raw.armDelayMs !== null) {
+        if (typeof raw.armDelayMs !== "number" || !Number.isFinite(raw.armDelayMs) || raw.armDelayMs < 0 || raw.armDelayMs > MAX_APPROVAL_ARM_MS) {
+          fail(`armDelayMs must be a number between 0 and ${MAX_APPROVAL_ARM_MS}`);
+        }
+        card.armDelayMs = Math.round(raw.armDelayMs);
+      }
+      if (raw.expiresInSec !== undefined && raw.expiresInSec !== null) {
+        if (typeof raw.expiresInSec !== "number" || !Number.isFinite(raw.expiresInSec) || raw.expiresInSec < MIN_APPROVAL_EXPIRY_SEC || raw.expiresInSec > MAX_APPROVAL_EXPIRY_SEC) {
+          fail(`expiresInSec must be a number between ${MIN_APPROVAL_EXPIRY_SEC} and ${MAX_APPROVAL_EXPIRY_SEC}`);
+        }
+        card.expiresInSec = Math.round(raw.expiresInSec);
+      }
+      const draftId = optionalText(raw.draftId, "draftId", MAX_LABEL_CHARS);
+      if (draftId) card.draftId = draftId;
+      if (raw.voiceEdit !== undefined && raw.voiceEdit !== null) {
+        if (typeof raw.voiceEdit !== "boolean") fail("voiceEdit must be a boolean");
+        if (raw.voiceEdit) card.voiceEdit = true;
+      }
       return card;
     }
     case "list": {

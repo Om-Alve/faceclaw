@@ -129,6 +129,7 @@ export function parseHermesDelegateInput(input: unknown): HermesDelegateRequest 
 
 export type HermesTaskSink = {
   onTextDelta: (delta: string, textSoFar: string) => void;
+  onToolActivity?: (label: string) => void;
   onDone: (reply: string) => void;
   onError: (message: string) => void;
 };
@@ -204,6 +205,9 @@ export function startHermesTask(
     messages: [{ role: "user", content: task }],
     onTextDelta: (delta, textSoFar) => {
       if (!finished) listener.onTextDelta(delta, textSoFar);
+    },
+    onToolActivity: (label) => {
+      if (!finished) listener.onToolActivity?.(label);
     },
     onDone: (result) => {
       if (finish()) listener.onDone(result.text);

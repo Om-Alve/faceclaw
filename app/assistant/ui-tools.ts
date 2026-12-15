@@ -1,17 +1,21 @@
 import {
   AGENT_SURFACE_KINDS,
   AGENT_SURFACE_OPS,
+  MAX_APPROVAL_ARM_MS,
+  MAX_APPROVAL_EXPIRY_SEC,
   MAX_BRIEFING_PAGES,
   MAX_CARD_LINES,
   MAX_LIST_ITEMS,
   MAX_METRIC_TILES,
   MAX_SPARKLINE_POINTS,
   MAX_SURFACE_ACTIONS,
+  MIN_APPROVAL_EXPIRY_SEC,
   validateAgentSurface,
   type AgentSurfaceSpec,
   type AgentSurfaceState,
 } from "./agent-surface";
 import type { ToolRegistry, ToolResult } from "./tool-registry";
+import { isInQuietHours } from "./twilight-client";
 
 /**
  * The ui.* tools: let the front-desk model and MCP agents draw agent surfaces
@@ -47,6 +51,10 @@ const SHOW_SURFACE_SCHEMA = {
     lines: { ...LINES_SCHEMA, description: "card: body lines." },
     actions: { type: "array", items: ACTION_SCHEMA, maxItems: MAX_SURFACE_ACTIONS, description: "card, metrics: buttons." },
     sparkline: { ...SPARKLINE_SCHEMA, description: "card: a small trend chart." },
+    draftId: { type: "string", description: "card: single-use approval token to prevent duplicate taps." },
+    armDelayMs: { type: "number", minimum: 0, maximum: MAX_APPROVAL_ARM_MS, description: "card: ignore non-cancel taps for this many ms (e.g. 500)." },
+    expiresInSec: { type: "number", minimum: MIN_APPROVAL_EXPIRY_SEC, maximum: MAX_APPROVAL_EXPIRY_SEC, description: "card: auto-cancel countdown in seconds (e.g. 90)." },
+    voiceEdit: { type: "boolean", description: "card: allow long-press voice edit on an approval draft." },
     items: {
       type: "array",
       maxItems: MAX_LIST_ITEMS,
@@ -139,6 +147,50 @@ export function registerUiTools(registry: ToolRegistry, host: AgentSurfaceHost):
       if (!state.top) return ok("No agent surface is open.");
       const { id, kind, title } = state.top;
       return ok(`Showing ${kind} surface "${title}" (id ${id}); ${state.count} open.`);
+    },
+  );
+
+  registry.registerSystemTool(
+    {
+      name: "ui.show_whisper",
+      description:
+        "Push a proactive glanceable whisper (pre-meeting dossier, morning briefing, or alert) to the glasses. " +
+        "Respects quiet hours (22:00-08:00) unless urgent is true.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          title: { type: "string" },
+          lines: LINES_SCHEMA,
+          pages: {
+            type: "array",
+            maxItems: MAX_BRIEFING_PAGES,
+            items: {
+              type: "object",
+              properties: { heading: { type: "string" }, lines: LINES_SCHEMA, action: ACTION_SCHEMA },
+              required: ["lines"],
+            },
+          },
+          urgent: { type: "boolean", description: "Bypass quiet hours for urgent alerts." },
+        },
+        required: ["title"],
+        additionalProperties: false,
+      },
+      proactive: true,
+    },
+    (args) => {
+      const raw = (args ?? {}) as Record<string, unknown>;
+      if (raw.urgent !== true && isInQuietHours()) {
+        return ok("Suppressed during quiet hours.");
+      }
+      const spec = Array.isArray(raw.pages) && raw.pages.length
+        ? { kind: "briefing", id: raw.id ?? "whisper", op: "push", title: raw.title, pages: raw.pages }
+        : { kind: "card", id: raw.id ?? "whisper", op: "push", title: raw.title, lines: raw.lines ?? [] };
+      const validated = validateAgentSurface(spec);
+      if ("error" in validated) return err(validated.error);
+      const shown = host.showAgentSurface(validated.surface);
+      if (shown && !shown.ok) return err(shown.error ?? "Unable to display whisper.");
+      return ok(`Whispered "${validated.surface.title}".`);
     },
   );
 }

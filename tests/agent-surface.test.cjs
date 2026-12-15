@@ -323,7 +323,7 @@ test('ui.* tools validate, show, dismiss and describe surfaces through the host'
   const registry = new ToolRegistry();
   registerUiTools(registry, host);
   registerUiTools(registry, host);
-  assert.deepEqual(json(registry.listTools({ proactiveOnly: true }).map(spec => spec.name)), ['ui.show_surface', 'ui.dismiss_surface', 'ui.surface_state']);
+  assert.deepEqual(json(registry.listTools({ proactiveOnly: true }).map(spec => spec.name)), ['ui.show_surface', 'ui.dismiss_surface', 'ui.surface_state', 'ui.show_whisper']);
 
   assert.deepEqual(json(await registry.callTool('ui.show_surface', { ...LIST, validateOnly: true })), { ok: true, content: 'Valid surface.' });
   assert.equal(shown.length, 0);

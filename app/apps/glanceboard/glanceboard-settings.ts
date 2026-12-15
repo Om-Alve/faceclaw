@@ -19,7 +19,7 @@ type GlanceWidgetChoice = GlanceWidgetId | "none";
 /** What any slot holds: a card slot holds an installed EvenHub app's card (or nothing). */
 export type GlanceSlotChoice = GlanceWidgetChoice | EvenCardId;
 
-const SLOT_CHOICES: readonly GlanceWidgetChoice[] = ["none", "system-card", "calendar", "terminal", "t3code", "nightscout", "compass", "music", "health"];
+const SLOT_CHOICES: readonly GlanceWidgetChoice[] = ["none", "system-card", "calendar", "terminal", "t3code", "twilight", "nightscout", "compass", "music", "health"];
 
 const SLOT_CHOICE_LABELS: Record<GlanceWidgetChoice, string> = {
   none: "Empty",
@@ -27,6 +27,7 @@ const SLOT_CHOICE_LABELS: Record<GlanceWidgetChoice, string> = {
   calendar: "Calendar",
   terminal: "Terminal",
   t3code: "T3 Code",
+  twilight: "Twilight",
   nightscout: "Nightscout",
   compass: "Compass",
   music: "Music",

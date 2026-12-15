@@ -4,6 +4,7 @@ import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import {
   DEFAULT_CHECKLIST_SUBMIT_LABEL,
   DEFAULT_SURFACE_ID,
+  type AgentSurfaceDraftMeta,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
   type AgentSurfaceSpec,
@@ -59,6 +60,12 @@ const ROW_VALUE = 200;
 const ROW_SELECTED_VALUE = 255;
 const ROW_SUBMIT_VALUE = 220;
 
+/** How often an expiring approval card refreshes its countdown (ms). */
+const EXPIRY_TICK_MS = 1_000;
+const MS_PER_SECOND = 1_000;
+const ARMING_LABEL = "Arming…";
+const CANCEL_ACTION_RE = /(?:^|:)cancel$/i;
+
 type SurfaceRow = { kind: "item" | "action" | "submit"; id: string; label: string };
 
 type SurfaceStackEntry = {
@@ -69,15 +76,27 @@ type SurfaceStackEntry = {
   /** Checklist ticks by item id, as the user has left them. */
   checked: Map<string, boolean>;
   pageIndex: number;
+  /** Monotonic/wall timestamp when this card mounted (for armDelayMs). */
+  mountedAtMs: number;
+  /** Wall timestamp when this card auto-cancels, or null when untimed. */
+  expiresAtMs: number | null;
+  /** Single-use draftId already consumed; ignore duplicate taps. */
+  consumedDraft: boolean;
 };
 
 export type AgentSurfaceLayerCallbacks = {
   /** The user acted on a surface; `source` is who drew it. */
   onInteract: (event: AgentSurfaceInteraction, source: AgentSurfaceSource) => void;
+  /** A timed card's auto-cancel countdown reached zero (never auto-confirms). */
+  onExpired?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
+  /** The user long-pressed a voice-editable approval card to revise the draft. */
+  onVoiceEdit?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
   /** The last surface closed; the owner removes the layer. */
   onClose: () => void;
   /** The layer left the stack by any path. */
   onRemoved?: () => void;
+  /** Injectable clock for deterministic arming/expiry tests. */
+  now?: () => number;
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -108,11 +127,16 @@ function rowsFor(spec: AgentSurfaceSpec): SurfaceRow[] {
 export class AgentSurfaceLayer implements Layer {
   readonly acceptsDirectional = true;
   private readonly entries: SurfaceStackEntry[] = [];
+  private expiryTicker: ReturnType<typeof setInterval> | null = null;
+  private armTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly now: () => number;
 
   constructor(
     private readonly actions: Pick<LayerActions, "requestRender">,
     private readonly callbacks: AgentSurfaceLayerCallbacks,
-  ) {}
+  ) {
+    this.now = callbacks.now ?? (() => Date.now());
+  }
 
   /**
    * Show a validated surface according to its op.
@@ -138,7 +162,30 @@ export class AgentSurfaceLayer implements Layer {
     } else {
       this.entries.push(this.makeEntry(spec, source));
     }
+    this.syncTimers();
     this.actions.requestRender();
+    return true;
+  }
+
+  /** Advance expiry checks immediately (used by the 1s ticker and deterministic tests). */
+  checkExpiry(): boolean {
+    const currentMs = this.now();
+    const expired: SurfaceStackEntry[] = [];
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index]!;
+      if (entry.expiresAtMs !== null && currentMs >= entry.expiresAtMs) {
+        this.entries.splice(index, 1);
+        expired.push(entry);
+      }
+    }
+    if (!expired.length) return false;
+    this.syncTimers();
+    for (const entry of expired) {
+      const draftId = entry.spec.kind === "card" ? entry.spec.draftId : undefined;
+      this.callbacks.onExpired?.({ surfaceId: surfaceId(entry.spec), title: entry.spec.title, draftId }, entry.source);
+    }
+    if (!this.entries.length) this.callbacks.onClose();
+    else this.actions.requestRender();
     return true;
   }
 
@@ -160,6 +207,7 @@ export class AgentSurfaceLayer implements Layer {
       }
     }
     if (this.entries.length === before) return false;
+    this.syncTimers();
     if (!this.entries.length) this.callbacks.onClose();
     else this.actions.requestRender();
     return true;
@@ -188,7 +236,20 @@ export class AgentSurfaceLayer implements Layer {
     const rows = rowsFor(spec);
     const checked = new Map<string, boolean>();
     if (spec.kind === "checklist") for (const item of spec.items) checked.set(item.id, item.checked === true);
-    return { spec, source, menu: rows.length ? this.createMenu(rows) : null, checked, pageIndex: 0 };
+    const nowMs = this.now();
+    const expiresAtMs = spec.kind === "card" && typeof spec.expiresInSec === "number"
+      ? nowMs + spec.expiresInSec * MS_PER_SECOND
+      : null;
+    return {
+      spec,
+      source,
+      menu: rows.length ? this.createMenu(rows) : null,
+      checked,
+      pageIndex: 0,
+      mountedAtMs: nowMs,
+      expiresAtMs,
+      consumedDraft: false,
+    };
   }
 
   private patchEntry(entry: SurfaceStackEntry, spec: AgentSurfaceSpec, source: AgentSurfaceSource): void {
@@ -209,6 +270,15 @@ export class AgentSurfaceLayer implements Layer {
     }
     entry.checked = checked;
     if (entry.spec.kind !== spec.kind) entry.pageIndex = 0;
+    const prevDraft = entry.spec.kind === "card" ? entry.spec.draftId : undefined;
+    const nextDraft = spec.kind === "card" ? spec.draftId : undefined;
+    if (nextDraft !== prevDraft) {
+      entry.mountedAtMs = this.now();
+      entry.consumedDraft = false;
+      entry.expiresAtMs = spec.kind === "card" && typeof spec.expiresInSec === "number"
+        ? entry.mountedAtMs + spec.expiresInSec * MS_PER_SECOND
+        : null;
+    }
     entry.spec = spec;
     entry.pageIndex = Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
     entry.source = source;
@@ -256,7 +326,9 @@ export class AgentSurfaceLayer implements Layer {
     const totalPages = this.pageCount(entry, font, inner);
     if (entry.pageIndex >= totalPages) entry.pageIndex = Math.max(0, totalPages - 1);
     const pageHint = spec.kind === "metrics" && entry.menu ? `${GESTURE_SCROLL} ` : "";
-    const indicator = totalPages > 1 ? `${pageHint}${entry.pageIndex + 1}/${totalPages}` : "";
+    const indicator = totalPages > 1
+      ? `${pageHint}${entry.pageIndex + 1}/${totalPages}`
+      : this.cardHeaderBadge(entry);
     const indicatorWidth = indicator ? Math.ceil(font.measureText(indicator)) : 0;
     image.drawText(font, inner.x, inner.y, truncateText(font, spec.title, inner.width - indicatorWidth - SECTION_GAP), TITLE_VALUE);
     if (indicator) image.drawText(font, inner.x + inner.width - indicatorWidth, inner.y, indicator, DIM_VALUE);
@@ -445,6 +517,13 @@ export class AgentSurfaceLayer implements Layer {
       this.back();
       return;
     }
+    if (event.type === "long-press" && entry.spec.kind === "card" && entry.spec.voiceEdit && !entry.consumedDraft) {
+      this.callbacks.onVoiceEdit?.(
+        { surfaceId: surfaceId(entry.spec), title: entry.spec.title, draftId: entry.spec.draftId },
+        entry.source,
+      );
+      return;
+    }
     if (entry.spec.kind === "briefing") {
       this.handleBriefingInput(entry, event);
       return;
@@ -518,6 +597,14 @@ export class AgentSurfaceLayer implements Layer {
     const spec = entry.spec;
     const common = { surfaceId: surfaceId(spec), title: spec.title };
     if (row.kind === "action") {
+      if (spec.kind === "card") {
+        // Single-use draft guard: ignore replayed taps once acted on.
+        if (spec.draftId && entry.consumedDraft) return;
+        // Accidental-tap arming guard: block non-cancel actions until armDelayMs elapses.
+        const isCancel = CANCEL_ACTION_RE.test(row.id) || /^cancel$/i.test(row.label.trim());
+        if (!isCancel && this.isArming(entry)) return;
+        if (spec.draftId) entry.consumedDraft = true;
+      }
       this.emit(entry, { kind: "action", ...common, actionId: row.id, label: row.label });
     } else if (spec.kind === "list") {
       this.emit(entry, { kind: "select", ...common, itemId: row.id, label: row.label, index: entry.menu.selectedIndex ?? 0 });
@@ -542,11 +629,65 @@ export class AgentSurfaceLayer implements Layer {
   /** Step back to the surface underneath, closing the layer after the last. */
   private back(): void {
     this.entries.pop();
+    this.syncTimers();
     if (!this.entries.length) this.callbacks.onClose();
     else this.actions.requestRender();
   }
 
+  private isArming(entry: SurfaceStackEntry): boolean {
+    if (entry.spec.kind !== "card" || !entry.spec.armDelayMs) return false;
+    return this.now() - entry.mountedAtMs < entry.spec.armDelayMs;
+  }
+
+  private cardHeaderBadge(entry: SurfaceStackEntry): string {
+    if (entry.spec.kind !== "card") return "";
+    if (this.isArming(entry)) return ARMING_LABEL;
+    if (entry.expiresAtMs !== null) {
+      const remainingSec = Math.max(0, Math.ceil((entry.expiresAtMs - this.now()) / MS_PER_SECOND));
+      return `${remainingSec}s`;
+    }
+    return "";
+  }
+
+  private syncTimers(): void {
+    const hasTimed = this.entries.some((entry) => entry.expiresAtMs !== null);
+    if (hasTimed && this.expiryTicker === null && typeof setInterval === "function") {
+      this.expiryTicker = setInterval(() => {
+        if (!this.checkExpiry()) this.actions.requestRender();
+      }, EXPIRY_TICK_MS);
+    } else if (!hasTimed) {
+      this.stopExpiryTicker();
+    }
+    this.stopArmTimer();
+    const top = this.top();
+    if (top && top.spec.kind === "card" && top.spec.armDelayMs && typeof setTimeout === "function") {
+      const remaining = top.spec.armDelayMs - (this.now() - top.mountedAtMs);
+      if (remaining > 0) {
+        this.armTimer = setTimeout(() => {
+          this.armTimer = null;
+          this.actions.requestRender();
+        }, remaining + 5);
+      }
+    }
+  }
+
+  private stopExpiryTicker(): void {
+    if (this.expiryTicker !== null && typeof clearInterval === "function") {
+      clearInterval(this.expiryTicker);
+    }
+    this.expiryTicker = null;
+  }
+
+  private stopArmTimer(): void {
+    if (this.armTimer !== null && typeof clearTimeout === "function") {
+      clearTimeout(this.armTimer);
+    }
+    this.armTimer = null;
+  }
+
   onRemoved(): void {
+    this.stopExpiryTicker();
+    this.stopArmTimer();
     this.callbacks.onRemoved?.();
   }
 }

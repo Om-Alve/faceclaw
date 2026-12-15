@@ -1,4 +1,9 @@
-import type { AgentSurfaceInteraction, CardSurface } from "./agent-surface";
+import {
+  APPROVAL_ARM_DELAY_MS,
+  APPROVAL_EXPIRY_SEC,
+  type AgentSurfaceInteraction,
+  type CardSurface,
+} from "./agent-surface";
 import type { ConfirmationDecision } from "./background-tasks";
 
 /**
@@ -155,6 +160,10 @@ export function buildDelegationConfirmSurface(options: {
     title: "Confirm Hermes task",
     lines,
     actions: options.defaultBackground ? [bgAction, fgAction, cancelAction] : [fgAction, bgAction, cancelAction],
+    armDelayMs: APPROVAL_ARM_DELAY_MS,
+    expiresInSec: APPROVAL_EXPIRY_SEC,
+    draftId: options.taskId,
+    voiceEdit: true,
   };
 }
 

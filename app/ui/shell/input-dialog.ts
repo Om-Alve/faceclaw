@@ -76,6 +76,13 @@ export type InputDialogContent<T extends InputDialogRow = InputDialogRow> = {
   menu: Menu<T> | null;
   /** Gesture hint drawn along the bottom edge when there is no menu. */
   hint?: string;
+  /**
+   * Optional 0-based page index for paginated reading (used by AssistantLayer
+   * once a turn finishes). Omit to keep the tail of the message in view.
+   */
+  pageIndex?: number;
+  /** Called during paint with the clamped page index and total page count. */
+  onPageInfo?: (info: { page: number; pages: number }) => void;
 };
 
 /**
@@ -144,11 +151,23 @@ export function paintInputDialog<T extends InputDialogRow>(image: GrayImage, con
   const textBottom = top + dialogH() - reservedRows * menuRowH - 8;
   const maxLines = Math.max(1, ((textBottom - textTop) / 16) | 0);
 
-  // The tail of a long message stays in view: it is what was said last (or
-  // where the phone keyboard is typing).
+  // Paginated reading shows one clean page at a time; otherwise keep the tail
+  // of a long message in view (streaming replies, voice or keyboard input).
   const wrapped = wrapText(font, content.text, textMaxWidth());
-  const firstLine = Math.max(0, wrapped.length - maxLines);
-  for (let index = firstLine; index < wrapped.length; index++) {
+  const totalPages = Math.max(1, Math.ceil(wrapped.length / maxLines));
+  let firstLine: number;
+  let lastLine: number;
+  if (typeof content.pageIndex === "number") {
+    const page = Math.max(0, Math.min(totalPages - 1, Math.floor(content.pageIndex)));
+    firstLine = page * maxLines;
+    lastLine = Math.min(wrapped.length, firstLine + maxLines);
+    content.onPageInfo?.({ page, pages: totalPages });
+  } else {
+    firstLine = Math.max(0, wrapped.length - maxLines);
+    lastLine = wrapped.length;
+    content.onPageInfo?.({ page: totalPages - 1, pages: totalPages });
+  }
+  for (let index = firstLine; index < lastLine; index++) {
     image.drawText(font, left, textTop + (index - firstLine) * 16, wrapped[index]!, 235);
   }
 

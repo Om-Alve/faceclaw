@@ -155,6 +155,9 @@ export class DirectAssistantBackend {
         onTextDelta: (_delta, textSoFar) => {
           if (!cancelled) filter.relay(textSoFar, options.callbacks, priorText);
         },
+        onToolActivity: (label) => {
+          if (!cancelled) options.callbacks.onToolActivity(label);
+        },
         onDone: (text) => {
           if (cancelled) return;
           const reply = filter.finish(text);
@@ -281,7 +284,12 @@ export class DirectAssistantBackend {
       };
       streamHandle =
         options.provider === "hermes"
-          ? streamHermesChat({ ...streamOptions, baseUrl: options.baseUrl ?? "", sessionId: options.sessionId ?? "" })
+          ? streamHermesChat({
+              ...streamOptions,
+              baseUrl: options.baseUrl ?? "",
+              sessionId: options.sessionId ?? "",
+              onToolActivity: (label) => { if (!cancelled) options.callbacks.onToolActivity(label); },
+            })
           : options.provider === "openai-compatible"
           ? streamOpenAiCompatibleChat({ ...streamOptions, baseUrl: options.baseUrl ?? "" })
           : options.provider === "openai"
