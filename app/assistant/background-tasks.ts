@@ -54,6 +54,8 @@ export type BackgroundTaskRecord = {
   createdAtMs: number;
   updatedAtMs: number;
   startedAtMs?: number;
+  /** Current tool label for the live stream only. Never persisted. */
+  liveStep?: string;
   finishedAtMs?: number;
   resultText?: string;
   error?: string;
@@ -74,6 +76,8 @@ export type CreateBackgroundTaskInput = {
   hermesSessionId: string;
   background: boolean;
   confirmationReason?: string;
+  /** A foreground stream may already have been running before detaching. */
+  startedAtMs?: number;
 };
 
 type PersistedPayload = {
@@ -250,13 +254,20 @@ export class BackgroundTaskStore {
       ...(input.confirmationReason ? { confirmationReason: input.confirmationReason } : {}),
       createdAtMs: ts,
       updatedAtMs: ts,
-      ...(input.status === "running" ? { startedAtMs: ts } : {}),
+      ...(input.status === "running" ? { startedAtMs: input.startedAtMs ?? ts } : {}),
       unread: input.status === "awaiting_confirmation",
     };
     this.tasks.unshift(record);
     this.trim();
     this.changed();
     return record;
+  }
+
+  setLiveStep(id: string, label: string): void {
+    const task = this.get(id);
+    if (!task || task.status !== "running" || task.liveStep === label) return;
+    task.liveStep = label;
+    this.notify();
   }
 
   attachLiveCancel(id: string, cancel: () => void): void {
@@ -318,6 +329,7 @@ export class BackgroundTaskStore {
     const task = this.get(id);
     if (!task || isTerminalTaskStatus(task.status)) return null;
     this.liveCancels.delete(id);
+    delete task.liveStep;
     const ts = this.now();
     task.status = "completed";
     if (hermesSessionId) task.hermesSessionId = hermesSessionId;
@@ -335,6 +347,7 @@ export class BackgroundTaskStore {
     const task = this.get(id);
     if (!task || isTerminalTaskStatus(task.status)) return null;
     this.liveCancels.delete(id);
+    delete task.liveStep;
     const ts = this.now();
     task.status = "failed";
     if (hermesSessionId) task.hermesSessionId = hermesSessionId;
@@ -354,6 +367,7 @@ export class BackgroundTaskStore {
     if (!pending && task.status !== "running") return false;
     const cancel = this.liveCancels.get(id);
     this.liveCancels.delete(id);
+    delete task.liveStep;
     const ts = this.now();
     task.status = "cancelled";
     task.error = pending ? CANCELLED_BEFORE_DISPATCH_ERROR : CANCELLED_BY_USER_ERROR;
@@ -448,7 +462,7 @@ export class BackgroundTaskStore {
   private save(): void {
     const payload: PersistedPayload = { version: 1, tasks: this.tasks };
     try {
-      this.persist(JSON.stringify(payload));
+      this.persist(JSON.stringify(payload, (key, value: unknown) => key === "liveStep" ? undefined : value));
     } catch (error) {
       console.warn("background task persist failed", error);
     }
@@ -456,6 +470,10 @@ export class BackgroundTaskStore {
 
   private changed(): void {
     this.save();
+    this.notify();
+  }
+
+  private notify(): void {
     for (const listener of Array.from(this.listeners)) {
       try {
         listener();

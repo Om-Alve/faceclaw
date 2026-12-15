@@ -7,6 +7,7 @@ import {
   type AgentSurfaceSpec,
 } from "./agent-surface";
 import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
+import { formatToolActivityLabel } from "./progress-labels";
 import { stripHudMarkdown } from "./hud-text";
 import type { ToolSpec } from "./tool-registry";
 
@@ -192,6 +193,7 @@ export function startHermesTask(
   let listener = sink;
   let finished = false;
   let deadline: ReturnType<typeof setTimeout> | null = null;
+  let liveStep = "";
   let trackedTaskId: string | undefined = options.existingTaskId;
   const cardId = `hermes-${sequence}`;
   const finish = (): boolean => {
@@ -214,7 +216,10 @@ export function startHermesTask(
       if (!finished) listener.onTextDelta(delta, textSoFar);
     },
     onToolActivity: (label) => {
-      if (!finished) listener.onToolActivity?.(label);
+      if (finished) return;
+      liveStep = formatToolActivityLabel(label);
+      if (trackedTaskId) delegation.taskStore?.setLiveStep(trackedTaskId, liveStep);
+      listener.onToolActivity?.(label);
     },
     onDone: (result) => {
       if (finish()) listener.onDone(result.text, result.stopReason ?? "end_turn");
@@ -268,6 +273,7 @@ export function startHermesTask(
         } else {
           trackedTaskId = store.createTask({
             task,
+            startedAtMs,
             status: "running",
             source: options.source ?? "hermes-detached",
             conversationId: delegation.conversationId ?? "",
@@ -275,6 +281,7 @@ export function startHermesTask(
             background: true,
           }).id;
         }
+        if (liveStep) store.setLiveStep(trackedTaskId, liveStep);
         store.attachLiveCancel(trackedTaskId, cancelStream);
       }
       listener = backgroundSink(delegation, task, cardId, sessionId, trackedTaskId);
@@ -325,6 +332,7 @@ function backgroundSink(
     }
     postAmbientCard({
       id: cardId,
+      source: "hermes",
       title,
       lines: wrapCardLines(cardText),
       expiresAtMs: Date.now() + HERMES_CARD_TTL_MS,

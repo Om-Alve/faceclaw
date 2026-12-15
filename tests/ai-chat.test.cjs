@@ -259,7 +259,7 @@ const DEFAULT_WAKE = { 'double-tap': 'switcher', hold: 'glanceboard', 'short-the
 // Settings > Gestures, above the Wake group: what a long press does with the display on.
 const DEFAULT_LONG_PRESS = { action: 'voice-input', listenUntil: 'release' };
 
-function shellEnv({ wakeAction = 'voice-input', skipConfirmation = false, wake = DEFAULT_WAKE, longPress = DEFAULT_LONG_PRESS } = {}) {
+function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = DEFAULT_WAKE, longPress = DEFAULT_LONG_PRESS } = {}) {
   const gestures = load('app/ui/gestures.ts', {});
   const wakeGestureRules = require('../.test-build/app/g2/wake-gestures.js');
   class Image { constructor(width = 576, height = 260) { this.width = width; this.height = height; } }
@@ -390,7 +390,7 @@ test('camera voice toggle records into the foreground app and stops on the secon
 
 test('wakeword wakes the shared shell, respects its action, and opens only one hands-free assistant dialog', async () => {
   for (const wakeAction of ['off', 'turn-screen-on', 'voice-input']) {
-    const env = shellEnv({ wakeAction, skipConfirmation: true });
+    const env = shellEnv({ wakeAction });
     env.shell.isAssistantAvailable = () => true;
     env.shell.sleep();
     const event = env.rawInputEventToInputEvent({ kind: 'even-ai', eventType: 1, eventSource: 0 });
@@ -493,6 +493,7 @@ test('a long press does what Settings > Gestures says, unless the app in front c
     for (const [key, value] of Object.entries(expected)) assert.equal(options[key], value, `${listenUntil} ${key}`);
     // With focus in the window the transcript is aimed at its app.
     assert.equal(options.sendTargets[options.defaultTargetIndex].id, 'app');
+    assert.equal(options.autoSend, false);
     // The dialog hears the release; the window, which never saw the press, does not.
     await env.shell.receiveInput(env.event('long-press-release'));
     assert.equal(options.releases, 1);
@@ -505,6 +506,7 @@ test('a long press does what Settings > Gestures says, unless the app in front c
     await new Promise(resolve => setImmediate(resolve));
     const fromSwitcher = env.voiceDialogs[1];
     assert.equal(fromSwitcher.sendTargets[fromSwitcher.defaultTargetIndex].id, 'assistant');
+    assert.equal(fromSwitcher.autoSend, true);
     env.shell.stack.clearToBase();
     assert.equal(env.shell.getFocus(), 'sidebar');
   }
@@ -695,6 +697,7 @@ test('a wake gesture set to voice input opens the dialog listening as Listen unt
     const options = env.voiceDialogs[0];
     for (const [key, value] of Object.entries(expected)) assert.equal(options[key], value, `${gesture} ${listenUntil} ${key}`);
     assert.equal(options.sendTargets[options.defaultTargetIndex].id, 'assistant');
+    assert.equal(options.autoSend, true, gesture);
     // The dialog hears the release; the window, which never saw the press, does not.
     await env.shell.receiveInput(env.event('long-press-release'));
     assert.equal(options.releases, 1);
@@ -837,4 +840,51 @@ test('chat keeps inside the padding of the edges a border runs along, and uses t
     assert.ok(ink.top >= padding.top && ink.top < padding.top + 12, where);
     assert.ok(ink.bottom < height - padding.bottom && ink.bottom >= height - padding.bottom - 12, where);
   }
+});
+
+test('assistant voice requests use the review preference on every entry path, including app fallback', async () => {
+  for (const skipConfirmation of [true, false]) {
+    const env = shellEnv({ skipConfirmation });
+    const { shell, app, voiceDialogs } = env;
+    shell.isAssistantAvailable = () => true;
+    app.window.claimsLongPress = undefined;
+    for (const start of [
+      () => shell.receiveInput(env.event('long-press')),
+      () => shell.receiveInput(env.event('wakeword')),
+      () => shell.startVoiceInput(),
+      () => shell.startHeldVoiceInput(),
+    ]) {
+      const count = voiceDialogs.length;
+      await start();
+      await new Promise(setImmediate);
+      assert.equal(voiceDialogs.length, count + 1);
+      assert.equal(voiceDialogs.at(-1).autoSend, skipConfirmation);
+      shell.stopHeldVoiceInput();
+      shell.stack.clearToBase();
+    }
+    shell.assistantLayer = {};
+    shell.conversations = { current: () => ({ session: {} }) };
+    for (const handsFree of [false, true]) {
+      shell.startAssistantFollowUp(handsFree);
+      assert.equal(voiceDialogs.at(-1).autoSend, skipConfirmation);
+      assert.equal(voiceDialogs.at(-1).finishOnClick, !handsFree);
+      shell.stack.clearToBase();
+    }
+  }
+});
+
+test('a minimal launcher wakes with window focus and yields to the switcher until the next wake', async () => {
+  const { shell, app, event } = shellEnv();
+  shell.removeWindow(app.window.windowId);
+  const inputs = [];
+  shell.registerWindow({ windowId: 'launcher', appId: 'launcher', isMinimalHome: () => true,
+    requestRender() {}, handleInput(input) { inputs.push(input.type); } });
+  assert.equal(shell.getFocus(), 'window');
+  assert.equal(shell.chromeState().minimalHome, true);
+  shell.yieldFocusToSidebar();
+  assert.equal(shell.chromeState().minimalHome, false);
+  shell.sleep();
+  shell.wake('sidebar');
+  await shell.receiveInput(event('scroll-up'));
+  assert.deepEqual(inputs, ['scroll-up']);
 });

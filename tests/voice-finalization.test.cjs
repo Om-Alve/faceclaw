@@ -18,7 +18,7 @@ function load(file, deps, globals = {}) {
 }
 
 function dialog({ autoSend = false, deferred = true, synchronousFinal, isIOS = false, handsFree = false,
-  releaseEndsCapture, apiKey = 'key' } = {}) {
+  heldPress = false, finishOnClick = false, releaseEndsCapture, apiKey = 'key' } = {}) {
   const listeners = new Set(), timers = new Map(), sent = [], refinements = [];
   let complete, timerId = 0, starts = 0, frame, speechEnd, endpointing;
   let completion = new Promise(resolve => { complete = resolve; });
@@ -42,7 +42,7 @@ function dialog({ autoSend = false, deferred = true, synchronousFinal, isIOS = f
     clearTimeout(id) { timers.delete(id); },
   });
   const transcript = (text, isFinal = false) => { for (const cb of [...listeners]) cb({ text, isFinal }); };
-  const layer = new VoiceInputLayer({ autoSend, handsFree, releaseEndsCapture, onClosed() {}, dismiss: () => layer.onRemoved(),
+  const layer = new VoiceInputLayer({ autoSend, handsFree, heldPress, finishOnClick, releaseEndsCapture, onClosed() {}, dismiss: () => layer.onRemoved(),
     actions: { requestRender() {}, startVoiceCapture(value) { starts++; endpointing = value; }, stopVoiceCapture() {
       if (synchronousFinal) transcript(synchronousFinal, true);
       return deferred ? completion : undefined;
@@ -331,3 +331,27 @@ test('Android continuous captures record to the requested file, and report one t
   controller.listener.onPcm([10]);
   assert.deepEqual([bridge.recording, bridge.recordingFailed, recordings.at(-1).path], [true, false, '/Download/transcribe-2.mka']);
 });
+
+for (const [name, options, finish] of [
+  ['wakeword', { handsFree: true }, env => env.endpoint()],
+  ['held press', { heldPress: true, releaseEndsCapture: true }, env => env.layer.pressReleased()],
+  ['tap-then-hold wake', { heldPress: true, releaseEndsCapture: true, finishOnClick: true }, env => env.layer.pressReleased()],
+  ['follow-up', { finishOnClick: true }, env => env.input('click')],
+  ['voice button', {}, env => env.layer.endCapture()],
+]) {
+  test(name + ' sends exactly once without painting a review menu, and double-click cancels', async () => {
+    for (const cancel of ['listening', 'finalizing', null]) {
+      const env = dialog({ autoSend: true, ...options });
+      env.transcript('partial');
+      if (cancel === 'listening') env.input('double-click');
+      finish(env);
+      assert.equal(env.frame().menu, null);
+      if (cancel === 'finalizing') env.input('double-click');
+      env.transcript('complete', true);
+      assert.deepEqual(env.sent, cancel ? [] : ['complete']);
+      await env.complete();
+      env.timeout();
+      assert.deepEqual(env.sent, cancel ? [] : ['complete']);
+    }
+  });
+}

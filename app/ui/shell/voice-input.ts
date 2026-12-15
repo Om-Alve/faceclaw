@@ -65,8 +65,8 @@ export type VoiceInputLayerOptions = {
 /**
  * Push-to-talk voice dialog, drawn on top of whatever is already on screen.
  * The mic runs while the button is held (long-press); releasing it stops the
- * mic and shows a Send / Continue / Discard menu. Send delivers the transcript
- * to the foreground window (e.g. the terminal). Discard or double-click closes
+ * mic and sends to the assistant or opens the review menu. App dictation
+ * always opens that menu. Discard or double-click closes
  * the dialog. Selecting Continue or holding anywhere in the menu records more
  * content or a spoken edit ("change X to Y"). An LLM merges it into the
  * message before the menu reappears.
@@ -109,7 +109,7 @@ export class VoiceInputLayer implements Layer {
   private refineHandle: AnthropicStreamHandle | null = null;
   /** The send / Continue / Discard menu; its rows are rebuilt on every paint and input. */
   private readonly menu: Menu<VoiceMenuRow>;
-  /** Auto-send (wakeword skip-confirmation) is waiting to fire. */
+  /** Auto-send is waiting to fire. */
   private pendingAutoSend = false;
   private autoSendTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeTranscript: (() => void) | null = null;
@@ -209,7 +209,7 @@ export class VoiceInputLayer implements Layer {
     this.stopMicMeter();
     this.phase = "menu";
     if (this.autoSend && this.sendTargets.length) {
-      // Skip-confirmation (wakeword): send to the default target as soon as the
+      // Skip confirmation: send to the default target as soon as the
       // transcript finalizes, or after a short wait for the trailing final.
       this.pendingAutoSend = true;
       this.status = "Sending...";
@@ -303,7 +303,7 @@ export class VoiceInputLayer implements Layer {
 
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
-    const inMenu = this.phase === "menu";
+    const inMenu = this.phase === "menu" && !this.pendingAutoSend;
     if (inMenu) this.menu.setItems(this.menuRows());
     const showMeter = this.capturing && this.listening && this.micMeter !== null;
     paintInputDialog(image, {
@@ -349,7 +349,11 @@ export class VoiceInputLayer implements Layer {
         }
         return;
       case "menu":
-        this.handleMenuInput(event);
+        if (this.pendingAutoSend) {
+          if (event.type === "double-click") this.dismiss();
+        } else {
+          this.handleMenuInput(event);
+        }
         return;
     }
   }

@@ -281,7 +281,7 @@ test('local fast path handles timers, brightness, music, navigation, and activit
   const actOutcome = await runLocalFastPath(matchLocalFastPath('show activity'), registry, host);
   assert.equal(actOutcome.handled, true);
   assert.equal(openedActivity, 1);
-  for (const phrase of ['show pending approvals', 'Open Hermes activity', 'view my approvals']) {
+  for (const phrase of ['show pending approvals', 'Open Hermes activity', 'view my approvals', 'open activity', 'check hermes', 'show approvals']) {
     assert.equal(matchLocalFastPath(phrase).domain, 'activity');
   }
   assert.equal(matchLocalFastPath('Approve the order'), null);
@@ -800,6 +800,7 @@ test('systemMenuEntries shows Activity only when background tasks need attention
   const act = entries.find(e => e.action === 'activity');
   assert.ok(act);
   assert.equal(act.label, 'Activity (1)');
+  assert.equal(entries[0], act);
 });
 
 test('VoiceInputLayer shows mode-specific listening status and drives MicLevelMeter when available', () => {

@@ -556,6 +556,7 @@ export type ShellChromeState = {
   /** Height mode of the foreground window; decides where its top bar sits. */
   foregroundHeightMode: WindowHeightMode;
   foregroundAppId?: string;
+  minimalHome?: boolean;
   battery: {
     headset: number | null;
     headsetCharging: boolean | null;
@@ -713,6 +714,10 @@ export class ShellChromeLayer implements Layer {
     const image = new GrayImage(screenWidth(), screenHeight(), 0);
     const state = this.getState();
     this.statusEntries = [];
+    if (state.minimalHome) {
+      drawAmbientCards(image, screenWidth(), undefined, true);
+      return image;
+    }
     this.bottomBar = this.layoutBottomBar(state);
     const statusInRow = statusInSwitcherRow(state.foregroundAppId);
     const popup = switcherPosition() === "popup";
@@ -735,6 +740,10 @@ export class ShellChromeLayer implements Layer {
   paintParts(): Plane[] {
     const state = this.getState(), parts: Plane[] = [];
     this.statusEntries = [];
+    if (state.minimalHome) {
+      drawAmbientCards(new GrayImage(screenWidth(), screenHeight(), 0), screenWidth(), parts, true);
+      return parts;
+    }
     this.bottomBar = this.layoutBottomBar(state);
     const statusInRow = statusInSwitcherRow(state.foregroundAppId);
     const canvas = new GrayImage(screenWidth(), screenHeight(), 0);
@@ -818,6 +827,7 @@ export class ShellChromeLayer implements Layer {
   windowIndexAt(x: number, y: number, windowCount: number): number | null {
     if (windowCount === 0) return null;
     const state = this.getState();
+    if (state.minimalHome) return null;
     const layout = switcherPosition() === "popup" ? popupLayout(windowCount, state)
       : switcherLayout(windowCount, state.foregroundHeightMode, state.foregroundAppId, this.bottomBar, this.scrollRow);
     const lastVisible = Math.min(windowCount, this.scrollRow + layout.visibleCount);
@@ -1326,7 +1336,7 @@ const AMBIENT_MAX_LINES_PER_CARD = 3;
  * clipped. `right` is the top bar's right edge, which the cards align to.
  */
 const ambientKeys = new Map<string, number>();
-function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[]): void {
+function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[], minimalHome = false): void {
   const cards = activeAmbientCards();
   if (!cards.length) return;
   const font = getDefaultSmallFont();
@@ -1337,6 +1347,7 @@ function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[]): voi
   const textWidth = AMBIENT_CARD_WIDTH - 2 * AMBIENT_CARD_PADDING_X;
   let bottom = bandBottom - AMBIENT_CARD_MARGIN;
   for (const card of cards) {
+    if (minimalHome && card.source === "hermes") continue;
     const lines = [card.title, ...card.lines].slice(0, 1 + AMBIENT_MAX_LINES_PER_CARD);
     const height = 2 * AMBIENT_CARD_PADDING_Y + lines.length * lineStep(font);
     const y = bottom - height;

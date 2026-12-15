@@ -98,7 +98,9 @@ function launcher({ speed = 'normal', folders = { app03: 'AAA', app04: 'AAA', ap
     getStringSetting: (key, fallback) => settings.get(key) ?? fallback,
     setStringSetting: (key, value) => { settings.set(key, value); for (const listener of [...listeners]) listener(); },
   };
-  const shell = { shell: { yieldFocusToSidebar: () => { state.yielded++; }, lastInputWasWatch: () => watch } };
+  const shell = { shell: {
+    getBackgroundTasks: () => ({ onChanged() {} }), getAssistantConversations: () => ({ onChanged() {} }),
+    yieldFocusToSidebar: () => { state.yielded++; }, lastInputWasWatch: () => watch } };
   const glyphWire = { encodeReplayDraws: (draws) => state.replayable ? { records: new Uint8Array(0), count: draws.length } : null };
   const fonts = { getDefaultSmallFont: () => font };
   const mocks = {
@@ -109,7 +111,9 @@ function launcher({ speed = 'normal', folders = { app03: 'AAA', app04: 'AAA', ap
     '../graphics/screen-size': { screenWidth: () => 640, screenHeight: () => 480, isRayNeoIoConfigured: () => false },
     '../native/frame-timings': { spanCurrent: (_name, fn) => fn() },
     '../../ui/window-menu': { WINDOW_MENU_LAYOUT: { x: 8, y: 8, width: 272 } },
-    '../../ui/dashboard-settings': { onAnySettingChanged: (listener) => { listeners.push(listener); } },
+    './dashboard-settings': { timeFormatSetting: { get: () => '24h' } },
+    '../../ui/dashboard-settings': { launcherHomeModeSetting: { get: () => 'grid' }, timeFormatSetting: { get: () => '24h' },
+      onAnySettingChanged: (listener) => { listeners.push(listener); } },
   };
   const load = loader({ Date: { now: () => clock.now }, Map, Set, JSON, Math, Uint8Array }, mocks);
   const { GrayImage } = load('app/graphics/image.ts');

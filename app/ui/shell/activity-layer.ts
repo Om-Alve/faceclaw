@@ -1,9 +1,11 @@
+import { formatElapsed } from "../../apps/timer/timer-model";
 import { isApprovalCardSurface } from "../../assistant/agent-surface";
 import { stripHudMarkdown } from "../../assistant/hud-text";
 import {
   formatTaskDuration,
   formatTaskStatusLabel,
   isTerminalTaskStatus,
+  needsApproval,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   type BackgroundTaskStore,
@@ -56,13 +58,25 @@ export class ActivityLayer implements Layer {
     private readonly actions: Pick<LayerActions, "requestRender">,
     private readonly store: BackgroundTaskStore,
     private readonly callbacks: ActivityLayerCallbacks,
+    focusTaskId?: string,
   ) {
-    this.store.markAllRead();
+    this.focus(focusTaskId);
     this.unsubscribeStore = this.store.onChanged(() => {
       this.syncTicker();
       this.actions.requestRender();
     });
     this.syncTicker();
+  }
+
+  /** Direct entry reads only the opened result. Guarded cards require review. */
+  focus(taskId?: string): void {
+    const task = taskId ? this.store.get(taskId) : null;
+    this.selectedTaskId = task?.id ?? null;
+    this.pageIndex = 0;
+    this.totalPages = 1;
+    this.actionMenu.select(0);
+    if (!task) this.store.markAllRead();
+    else if (!needsApproval(task)) this.store.markRead(task.id);
   }
 
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
@@ -133,7 +147,8 @@ export class ActivityLayer implements Layer {
   private paintDetail(image: GrayImage, task: BackgroundTaskRecord): void {
     const actions = this.buildActionRows(task);
     this.actionMenu.setItems(this.detailRows(actions));
-    const duration = taskDurationText(task);
+    const duration = task.status === "running"
+      ? formatElapsed(Date.now() - (task.startedAtMs ?? task.createdAtMs), false) : taskDurationText(task);
     const bodyLines = [
       task.task,
       ...(task.confirmationReason && task.status === "awaiting_confirmation"
@@ -144,7 +159,8 @@ export class ActivityLayer implements Layer {
     ];
     paintInputDialog(image, {
       title: isApprovalCardSurface(task.surface) ? "! Approval" : `Task · ${formatTaskStatusLabel(task.status)}`,
-      status: duration,
+      status: task.status === "running" && task.liveStep
+        ? `${duration} · ${stripHudMarkdown(task.liveStep)}` : duration,
       statusValue: task.status === "failed" || task.status === "interrupted" ? ERROR_VALUE : STATUS_VALUE,
       headerRight: `${GESTURE_DOUBLE_CLICK} back`,
       text: stripHudMarkdown(bodyLines.join("\n")),
@@ -183,12 +199,7 @@ export class ActivityLayer implements Layer {
           this.actions.requestRender();
           return;
         }
-        this.selectedTaskId = selected.taskId;
-        this.pageIndex = 0;
-        this.totalPages = 1;
-        const task = this.store.get(selected.taskId);
-        if (task && isTerminalTaskStatus(task.status) && !isApprovalCardSurface(task.surface)) this.store.markRead(selected.taskId);
-        this.actionMenu.select(0);
+        this.focus(selected.taskId);
         this.actions.requestRender();
         return;
       }
@@ -218,7 +229,7 @@ export class ActivityLayer implements Layer {
         this.actionMenu.selectedItem?.onSelect();
         return;
       case "double-click":
-        this.selectedTaskId = null;
+        this.focus();
         this.actions.requestRender();
         return;
       default:
@@ -264,7 +275,7 @@ export class ActivityLayer implements Layer {
       label: "Back",
       dim: false,
       onSelect: () => {
-        this.selectedTaskId = null;
+        this.focus();
         this.actions.requestRender();
       },
     };

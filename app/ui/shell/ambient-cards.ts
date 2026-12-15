@@ -12,6 +12,8 @@
 export type AmbientCard = {
   /** Stable identity: posting the same id replaces the existing card. */
   id: string;
+  /** Hermes results have a dedicated presentation on the launcher home. */
+  source?: "hermes";
   /** Bright first line (e.g. "Alice · 2d ago"). */
   title: string;
   /** Dimmer detail lines (fact, action items); painted in order, truncated to fit. */

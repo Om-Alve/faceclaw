@@ -490,16 +490,38 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
   // The direct overlay can detach through real shell input, then open the durable result.
   shell.sendToAssistant('Prepare a draft');
   assert.ok(shell.assistantLayer);
+  hermes.at(-1).onToolActivity('slack_search');
+  const session = shell.getAssistantConversations().current().session;
+  assert.equal(session.activeTurn().liveStep, 'Running slack search...');
+  assert.equal(session.activeTurn().task, 'Prepare a draft');
   await shell.receiveInput({ type: 'click', source: 'ring', timestampMs: Date.now() });
   assert.equal(shell.assistantLayer, null);
   const tasks = shell.getBackgroundTasks();
   assert.equal(tasks.runningCount(), 1);
   const [detached] = tasks.list();
+  assert.equal(session.activeTurn(), null);
+  assert.equal(detached.liveStep, 'Running slack search...');
+  hermes.at(-1).onToolActivity('calendar.list_events');
+  assert.equal(detached.liveStep, 'Checking calendar...');
+  shell.openActivity();
+  const livePane = shell.activityLayer;
+  assert.equal(livePane.selectedTaskId, detached.id);
+  const other = tasks.createTask({ task: 'Other', status: 'running', source: 'hermes-detached',
+    conversationId: '', hermesSessionId: 'other', background: true });
+  shell.stack.push({ onRemoved() {} });
+  shell.openActivity(other.id);
+  assert.equal(shell.activityLayer, livePane);
+  assert.ok(shell.stack.topMatches(layer => layer === livePane));
+  assert.equal(livePane.selectedTaskId, other.id);
+  tasks.cancelTask(other.id);
+  shell.stack.clearToBase();
   hermes.at(-1).onDone({ text: '```faceclaw-ui\n' + JSON.stringify(approvalSpec) + '\n```' });
   assert.equal(tasks.pendingApprovalCount(), 1);
   assert.equal(cards.at(-1).title, 'Approval ready');
+  assert.equal(detached.liveStep, undefined);
   shell.openActivity();
   const activity = shell.activityLayer;
+  assert.equal(activity.selectedTaskId, detached.id);
   shell.openActivity();
   assert.equal(shell.activityLayer, activity);
   await shell.receiveInput({ type: 'double-click', source: 'ring', timestampMs: Date.now() });
@@ -715,4 +737,42 @@ test('Twilight responds to server settings, ignores superseded probes and priori
   assert.ok(!paint().includes('✓ Result'));
   widget.stop();
   assert.equal(changed, null);
+});
+
+test('live steps repaint focused Activity without persisting, reordering or reviving stale progress', () => {
+  for (const screen of [G2, rayNeo]) {
+    const { load, paint } = hudHarness(screen);
+    const { BackgroundTaskStore } = load('app/assistant/background-tasks.ts');
+    const { ActivityLayer } = load('app/ui/shell/activity-layer.ts');
+    const saves = [];
+    const tasks = new BackgroundTaskStore(value => saves.push(value));
+    const input = { task: 'Reply to Manik', status: 'running', source: 'hermes-detached',
+      conversationId: 'c', hermesSessionId: 's', background: true };
+    const first = tasks.createTask(input);
+    const other = tasks.createTask({ ...input, task: 'Another task' });
+    tasks.markCompleted(other.id, 'Unread');
+    let renders = 0;
+    const layer = new ActivityLayer({ requestRender() { renders++; } }, tasks, {}, first.id);
+    assert.equal(other.unread, true);
+    const count = saves.length;
+    tasks.setLiveStep(first.id, 'Checking Slack…');
+    tasks.setLiveStep(first.id, 'Checking Slack…');
+    assert.equal(renders, 1);
+    assert.equal(saves.length, count);
+    const drawn = paint(layer);
+    assert.ok(drawn.some(row => row.text.includes('Checking Slack…')));
+    assert.ok(drawn.some(row => row.text === 'Cancel task'));
+    assert.ok(drawn.some(row => row.text === 'Reply to Manik'));
+    tasks.markRead(other.id);
+    assert.doesNotMatch(saves.at(-1), /liveStep|Checking Slack/);
+    const restored = new BackgroundTaskStore(() => {}, saves.at(-1));
+    assert.equal(restored.get(first.id).status, 'interrupted');
+    assert.equal(restored.get(first.id).liveStep, undefined);
+    tasks.cancelTask(first.id);
+    tasks.setLiveStep(first.id, 'Too late');
+    assert.equal(first.liveStep, undefined);
+    layer.handleInput({ type: 'double-click' }, {});
+    assert.ok(paint(layer).some(row => row.text === 'Activity'));
+    layer.onRemoved();
+  }
 });

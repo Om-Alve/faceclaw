@@ -88,6 +88,7 @@ import {
   suspendEvenHubWhenScreenOffSetting,
   temperatureUnitSetting,
   textSettingMenuItem,
+  launcherHomeModeSetting,
   timeFormatSetting,
   toggleSettingMenuItem,
   useMicControlSetting,
@@ -147,6 +148,7 @@ function settingsSections(): SettingsSection[] {
           },
         }),
         toggleSettingMenuItem(lockScreenEnabledSetting),
+        enumSettingMenuItem(launcherHomeModeSetting),
         // A band (at one of five heights) / Tall / Full Screen; the
         // dashboard controller moves or reflows windows on change.
         enumSettingMenuItem(displayLayoutSetting),

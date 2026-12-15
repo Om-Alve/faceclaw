@@ -27,6 +27,7 @@ import { AssistantLayer, type AssistantQuickAction } from "./assistant";
 import {
   BACKGROUND_TASKS_STORAGE_KEY,
   BackgroundTaskStore,
+  needsApproval,
   type BackgroundTaskSource,
   type ConfirmationDecision,
 } from "../../assistant/background-tasks";
@@ -265,6 +266,8 @@ export type ShellWindow = {
   onFocus?: (lastInput: InputEvent | null) => void;
   /** Screen turned on/off; hidden or screen-off windows should stop painting. */
   setScreenOn?: (on: boolean) => void;
+  /** The launcher home draws its own clock and takes the first wake gesture. */
+  isMinimalHome?: () => boolean;
   /**
    * Input focus arrived at or left this window: it is (no longer) where
    * ordinary input goes. Unlike setForeground / onFocus, this also tracks
@@ -723,6 +726,7 @@ class Shell {
       if (existing === this.selectedIndex) this.noteWindowVisible(window.windowId);
     } else {
       this.windows.push(window);
+      if (this.windows.length === 1 && window.isMinimalHome?.()) this.focus = "window";
       if (this.windows.length - 1 === this.selectedIndex) this.noteWindowVisible(window.windowId);
     }
     this.config.onWindowsChanged?.();
@@ -940,6 +944,7 @@ class Shell {
   /** Turn the screen on (if off) and set focus. Returns whether it was off. */
   wake(focus: FocusKind, nowMs = Date.now()): boolean {
     this.lastInputAtMs = nowMs;
+    if (!this.screenOn && this.foregroundWindow()?.isMinimalHome?.()) focus = "window";
     const gaining = focus === "window" ? this.foregroundWindow() : undefined;
     const alreadyFocused = this.isFocusTarget(gaining);
     this.focus = focus;
@@ -1198,7 +1203,7 @@ class Shell {
           // The assistant overlay is up; a wakeword continues that conversation.
           this.startAssistantFollowUp(true);
         } else {
-          // Wakeword defaults the highlight to Send to Assistant.
+          // Wakeword always targets the assistant first.
           this.openVoiceDialog({ handsFree: true, defaultTarget: "assistant" });
         }
       }
@@ -1258,8 +1263,9 @@ class Shell {
     if (window) {
       // The window owns frameId from here (render or explicit finish).
       const delivered = isDirectionalInput(event) && !window.acceptsDirectional ? directionalFallback(event) : event;
+      const wasHome = window.isMinimalHome?.();
       await window.handleInput(delivered, frameId);
-      return { shell: false, window: true };
+      return { shell: wasHome !== window.isMinimalHome?.(), window: true };
     }
     return { shell: false, window: false };
   }
@@ -1393,7 +1399,7 @@ class Shell {
     if (this.voiceDialogPending || this.activeKeyboardLayer) return;
     this.shellPressHeld = true;
     this.shellPressReleasedEarly = false;
-    this.openHeldPressVoiceDialog(longPressListenUntilSetting.get(), this.focus === "window" ? "app" : "assistant");
+    this.openHeldPressVoiceDialog(longPressListenUntilSetting.get(), this.focus === "window" ? this.windowVoiceTarget() : "assistant");
   }
 
   /**
@@ -1752,14 +1758,18 @@ class Shell {
     })();
   }
 
+  /** Only windows accepting text are dictation targets. Resolve before mic preparation. */
+  private windowVoiceTarget(): VoiceDialogOptions["defaultTarget"] {
+    return this.foregroundWindow()?.receiveTextInput ? "app" : "assistant";
+  }
+
   private openVoiceDialogNow(options: VoiceDialogOptions): void {
     const targets = options.sendTargets ?? this.buildVoiceSendTargets();
     let defaultIndex = targets.findIndex((target) => target.id === options.defaultTarget);
     if (defaultIndex < 0) defaultIndex = 0;
-    // Skip the menu only for a hands-free (wakeword) capture aimed at the
-    // assistant, when the user has opted into it.
+    // Keep review for edits and dictation, even if the intended window
+    // disappeared during microphone preparation.
     const autoSend =
-      Boolean(options.handsFree) &&
       options.defaultTarget === "assistant" &&
       targets[defaultIndex]?.id === "assistant" &&
       assistantSkipConfirmationSetting.get();
@@ -1862,10 +1872,9 @@ class Shell {
   startVoiceInput(): boolean {
     if (this.config.voiceInputEnabled === false || this.voiceDialogPending) return false;
     if (!this.screenOn || this.activeVoiceLayer || !this.stack.isAtBase()) return false;
-    // The transcript is aimed at the window whose menu requested it; the menu
-    // entry point defaults the highlight to Type Into App.
+    // Prefer dictation when this window accepts it.
     this.focus = "window";
-    this.openVoiceDialog({ finishOnClick: true, defaultTarget: "app" });
+    this.openVoiceDialog({ finishOnClick: true, defaultTarget: this.windowVoiceTarget() });
     this.config.requestShellRender();
     return true;
   }
@@ -1882,7 +1891,7 @@ class Shell {
     if (this.assistantLayer) {
       this.startAssistantFollowUp(false);
     } else {
-      this.openVoiceDialog({ defaultTarget: this.foregroundWindow()?.receiveTextInput ? "app" : "assistant" });
+      this.openVoiceDialog({ defaultTarget: this.windowVoiceTarget() });
     }
     this.config.requestShellRender();
     return true;
@@ -2168,14 +2177,20 @@ class Shell {
   }
 
   /** Open the glasses Activity overlay to inspect/cancel/retry/resume background tasks. */
-  openActivity(): void {
+  openActivity(focusTaskId?: string): void {
     if (!this.screenOn) this.wake("sidebar");
+    const store = this.getBackgroundTasks();
+    if (!focusTaskId) {
+      const active = store.list().filter((task) => task.status === "running" || needsApproval(task));
+      if (active.length === 1) focusTaskId = active[0]!.id;
+    }
     if (this.activityLayer) {
+      this.activityLayer.focus(focusTaskId);
       this.stack.bringToFront(this.activityLayer);
       this.config.requestShellRender();
       return;
     }
-    const layer = new ActivityLayer(this.config.actions, this.getBackgroundTasks(), {
+    const layer = new ActivityLayer(this.config.actions, store, {
       onResolveConfirmation: (taskId, decision) => {
         this.resolvePendingDelegation(taskId, decision, true);
       },
@@ -2199,7 +2214,7 @@ class Shell {
       onRemoved: () => {
         if (this.activityLayer === layer) this.activityLayer = null;
       },
-    });
+    }, focusTaskId);
     this.activityLayer = layer;
     this.stack.push(layer);
     this.config.requestShellRender();
@@ -2798,7 +2813,7 @@ class Shell {
       ],
       finishOnClick: !handsFree,
       handsFree,
-      autoSend: handsFree && assistantSkipConfirmationSetting.get(),
+      autoSend: assistantSkipConfirmationSetting.get(),
     });
     this.activeVoiceLayer = voice;
     voiceActivity.setActive(true);
@@ -2985,6 +3000,7 @@ class Shell {
       focus: this.focus,
       foregroundHeightMode: this.foregroundWindow()?.heightMode ?? "min",
       foregroundAppId: this.foregroundWindow()?.appId,
+      minimalHome: this.focus === "window" && this.foregroundWindow()?.isMinimalHome?.(),
       battery: this.battery,
       trayIcons: Array.from(this.trayIcons.keys())
         .sort()

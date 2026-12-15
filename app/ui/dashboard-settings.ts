@@ -352,6 +352,16 @@ export function batteryIndicatorSettingsKey(): string {
 /** Exported so the Navigate worker can repaint when it changes. */
 export const TIME_FORMAT_SETTING_KEY = "display.timeFormat";
 
+export const launcherHomeModeSetting = new ConfigSettingEnum<"minimal" | "grid">({
+  id: "launcherHomeMode",
+  label: "Launcher",
+  storageKey: "display.launcherHomeMode",
+  defaultValue: "minimal",
+  values: ["minimal", "grid"],
+  formatValue: (mode) => mode === "minimal" ? "Corner Minimal" : "App Grid",
+  description: "On Corner Minimal, tap for Hermes or scroll for apps. Double-click the grid to return.",
+});
+
 export const timeFormatSetting = new ConfigSettingEnum<TimeFormat>({
   id: "timeFormat",
   label: "Time format",
@@ -1121,8 +1131,8 @@ export const assistantSkipConfirmationSetting = new ConfigSettingBoolean({
   id: "assistant-skip-confirmation",
   label: "Send to assistant without confirming",
   storageKey: "assistant.skipConfirmationAfterWakeword",
-  defaultValue: false,
-  description: "After a wakeword utterance, send the transcript straight to the assistant instead of stopping at the Send/Type confirmation menu.",
+  defaultValue: true,
+  description: "Send voice requests directly to the assistant. Turn off to review the transcript first. App dictation still asks for confirmation.",
 });
 
 export type AssistantBackendKind = "direct" | "external";
@@ -1178,7 +1188,7 @@ export const assistantFastPathSetting = new ConfigSettingBoolean({
   label: "Instant local commands",
   storageKey: "assistant.fastPath",
   defaultValue: true,
-  description: "Handle unambiguous timer, brightness, music, and navigation commands locally without waiting for a model call.",
+  description: "Handle unambiguous timer, brightness, music, navigation and Activity commands locally without waiting for a model call.",
 });
 
 export const assistantConfirmDelegationSetting = new ConfigSettingBoolean({

@@ -63,7 +63,7 @@ export function systemMenuEntries(window: { closeable: boolean; voiceInput?: boo
   actions.push("focus-switcher");
   if (window.voiceInput !== false) actions.push("voice-input");
   const attention = activityAttentionCount();
-  if (attention > 0) actions.push("activity");
+  if (attention > 0) actions.unshift("activity");
   if (getStringSetting(BRIGHTNESS_SETTING_KEY, BRIGHTNESS_AUTO) !== BRIGHTNESS_AUTO) actions.push("brightness");
   actions.push("debug");
   return actions.map((action) => ({

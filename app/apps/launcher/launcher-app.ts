@@ -12,7 +12,7 @@ import { MenuLayer, type MenuItem } from "../../ui/menu";
 import { menuAnimationDurationMs, nextAnimationToken } from "../../ui/menu-animation-pref";
 import { type MenuBox } from "../../ui/menu-core";
 import { WINDOW_MENU_LAYOUT } from "../../ui/window-menu";
-import { onAnySettingChanged } from "../../ui/dashboard-settings";
+import { launcherHomeModeSetting, onAnySettingChanged, timeFormatSetting } from "../../ui/dashboard-settings";
 import { createInProcessWindow } from "../../ui/shell/in-process-window";
 import {
   getFolderAssignments,
@@ -22,6 +22,7 @@ import {
   unusedNewFolderName,
 } from "./launcher-folders";
 import { shell, type ShellWindow } from "../../ui/shell/shell";
+import { cornerStatus, nextCornerUpdate, paintCornerHud } from "./corner-hud";
 import { folderTransitionList, type FolderTransition } from "./folder-transition";
 
 export type LauncherAppEntry = {
@@ -105,20 +106,49 @@ function transitionRunning(transition: FolderTransition | null): transition is F
 }
 
 /**
- * The launcher grid: app and folder icons with labels, in an IconGrid (which
- * owns layout, selection and the ring/watch navigation schemes). Opening a
- * folder puts a LauncherFolderLayer over it; backing out of the top grid
- * yields to the sidebar.
+ * The root switches between Corner Minimal and the app grid. IconGrid owns
+ * layout, selection and navigation within the grid. Opening a folder puts a
+ * LauncherFolderLayer over it. Classic grid mode backs out to the sidebar.
  *
  * The folder grouping lives in the settings store (see launcher-folders.ts)
  * and is re-read every paint, so assistant folder tools take effect without
  * the layer holding any copy of the state.
  */
-class LauncherGridLayer implements Layer {
-  // Watch swipes are spatial: up/down move between rows, left/right between
-  // columns. From the leftmost column, left keeps going out to the sidebar:
-  // "left" points toward the sidebar all the way out.
-  readonly acceptsDirectional = true;
+class LauncherLayer implements Layer {
+  private home = launcherHomeModeSetting.get() === "minimal";
+  private clockTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Only the grid needs spatial watch swipes. Home uses the standard fallbacks.
+  get acceptsDirectional(): boolean { return !this.home; }
+  get showingHome(): boolean { return this.home; }
+
+  stopClock(): void {
+    if (this.clockTimer !== null) clearTimeout(this.clockTimer);
+    this.clockTimer = null;
+  }
+
+  resetHome(stack: LayerStack): void {
+    this.stopClock();
+    stack.clearToBase();
+    this.closing = null;
+    this.grid.enterRowMode();
+    this.home = launcherHomeModeSetting.get() === "minimal";
+  }
+
+  private status() {
+    return cornerStatus(shell.getBackgroundTasks(), shell.getAssistantConversations().current().session);
+  }
+
+  private async openHermes(): Promise<void> {
+    const status = this.status();
+    if (status?.kind === "approval" && status.card && shell.openBackgroundTaskSurface(status.taskId)) return;
+    if (status?.kind === "working" && !status.taskId) {
+      await this.options.launchApp("ai-chat");
+      return;
+    }
+    shell.openActivity(status?.taskId);
+  }
+
   /** The folder open over the grid, if any. */
   private folder: LauncherFolderLayer | null = null;
   /** A folder that has just closed, shrinking back into its cell. */
@@ -130,8 +160,9 @@ class LauncherGridLayer implements Layer {
     animateModeChange: true,
     describe: describeEntry,
     onActivate: (entry, index, ctx) => this.openEntry(entry, index, ctx),
-    onBack: () => {
-      shell.yieldFocusToSidebar();
+    onBack: (ctx) => {
+      if (launcherHomeModeSetting.get() === "minimal") this.resetHome(ctx.stack);
+      else shell.yieldFocusToSidebar();
       return true;
     },
   });
@@ -235,6 +266,7 @@ class LauncherGridLayer implements Layer {
    * so anywhere else the menu falls back to just the defaults.
    */
   menuItems(): MenuItem[] {
+    if (this.home) return [];
     const entry = this.folder ? this.folder.selectedApp : this.grid.selectedItem;
     if (!entry || entry.kind !== "app") return [];
     const app = this.options.apps().find((candidate) => candidate.appId === entry.appId);
@@ -327,6 +359,15 @@ class LauncherGridLayer implements Layer {
   }
 
   paint(ctx: LayerContext): GrayImage {
+    if (this.home) {
+      const now = new Date();
+      const status = this.status();
+      this.stopClock();
+      if (shell.isWindowVisible(LAUNCHER_WINDOW_ID)) {
+        this.clockTimer = setTimeout(ctx.actions.requestRender, nextCornerUpdate(status, now.getTime()));
+      }
+      return paintCornerHud(ctx.stack.getBaseSize(), status, now);
+    }
     const { width, height, padding } = ctx.stack.getBaseSize();
     const image = new GrayImage(width, height, 0);
     // The grid scrolls, so it runs to the window's top and bottom edges, the
@@ -350,11 +391,29 @@ class LauncherGridLayer implements Layer {
   }
 
   async handleInput(event: InputEvent, ctx: LayerContext): Promise<void> {
+    if (this.home) {
+      if (event.type === "click") await this.openHermes();
+      else if (event.type === "double-click") shell.yieldFocusToSidebar();
+      else if (event.type === "scroll-up" || event.type === "scroll-down") {
+        this.stopClock();
+        this.home = false;
+        this.grid.onFocus(event);
+      }
+      return;
+    }
+    if (event.type === "double-click" && launcherHomeModeSetting.get() === "minimal") {
+      this.resetHome(ctx.stack);
+      return;
+    }
     await this.grid.handleInput(event, ctx);
   }
 
   /** A touch on the phone's mirror opens the cell under it. */
   async hitTest(x: number, y: number, ctx: LayerContext): Promise<boolean> {
+    if (this.home) {
+      await this.openHermes();
+      return true;
+    }
     return await this.grid.hitTest(x, y, ctx);
   }
 }
@@ -374,7 +433,7 @@ class LauncherFolderLayer implements Layer {
   private box: MenuBox | null = null;
 
   /** `iconCenter` is the folder's icon in the top grid, which the panel opens out of. */
-  constructor(private readonly host: LauncherGridLayer, readonly name: string,
+  constructor(private readonly host: LauncherLayer, readonly name: string,
       private readonly iconCenter: { x: number; y: number } | null) {
     this.grid = new IconGrid<LauncherAppCell>({
       items: () => host.folderApps(name),
@@ -499,12 +558,11 @@ class LauncherFolderLayer implements Layer {
 }
 
 /**
- * The launcher: a pinned, uncloseable in-process window presenting the app
- * grid. Selecting an app asks the controller to launch it and foregrounds the
- * new window.
+ * A pinned window for both home and the grid. The launcher lives for the
+ * app lifetime, as do its task, conversation and settings subscriptions.
  */
 export function createLauncherWindow(options: LauncherOptions): ShellWindow {
-  const gridLayer = new LauncherGridLayer(options);
+  const launcher = new LauncherLayer(options);
   const created = createInProcessWindow({
     appId: "launcher",
     windowId: LAUNCHER_WINDOW_ID,
@@ -512,26 +570,54 @@ export function createLauncherWindow(options: LauncherOptions): ShellWindow {
     iconLetter: "A",
     icon: "layout-grid",
     closeable: false,
-    menuItems: () => gridLayer.menuItems(),
+    menuItems: () => launcher.menuItems(),
     actions: options.actions,
-    onFocus: (lastInput) => gridLayer.onFocus(lastInput),
-    // Not wrapped in YieldAtRootLayer: the grid handles double-click itself to
-    // back out of item selection before yielding to the sidebar.
-    baseLayer: gridLayer,
+    onFocus: (lastInput) => launcher.onFocus(lastInput),
+    setScreenOn: (on) => {
+      if (!on && launcherHomeModeSetting.get() === "minimal") launcher.resetHome(created.stack);
+    },
+    onForegroundChanged: (foreground) => {
+      if (!foreground) launcher.stopClock();
+    },
+    baseLayer: launcher,
     submitFrame: options.submitFrame,
     setSurfaceVisible: options.setSurfaceVisible,
   });
+  created.window.isMinimalHome = () => launcher.showingHome;
+  const refreshHome = () => {
+    if (launcher.showingHome && shell.isWindowVisible(LAUNCHER_WINDOW_ID)) created.requestRender();
+  };
+  shell.getBackgroundTasks().onChanged(refreshHome);
+  const conversations = shell.getAssistantConversations();
+  let lastStep = "";
+  conversations.onChanged(() => {
+    // Streaming text deltas don't change the home view.
+    const turn = conversations.current().session?.activeTurn();
+    const step = turn ? `${turn.startedAtMs}:${turn.liveStep}` : "";
+    if (lastStep === step) return;
+    lastStep = step;
+    refreshHome();
+  });
+  let mode = launcherHomeModeSetting.get();
+  let timeFormat = timeFormatSetting.get();
   // The assistant's folder tools change the grouping from outside the window;
   // the settings broadcast is the change signal, and the fingerprint check
-  // keeps every unrelated setting change from repainting the launcher. The
-  // launcher is pinned for the app's lifetime, so the subscription never needs
-  // tearing down.
+  // keeps unrelated settings from repainting the launcher.
   let lastState = `${getFolderStateFingerprint()}\n${launcherAppsFingerprint(options.apps())}`;
   onAnySettingChanged(() => {
+    if (mode !== launcherHomeModeSetting.get()) {
+      mode = launcherHomeModeSetting.get();
+      launcher.resetHome(created.stack);
+      created.requestRender();
+    }
+    if (timeFormat !== timeFormatSetting.get()) {
+      timeFormat = timeFormatSetting.get();
+      refreshHome();
+    }
     const state = `${getFolderStateFingerprint()}\n${launcherAppsFingerprint(options.apps())}`;
     if (state === lastState) return;
     lastState = state;
-    gridLayer.closeEmptyFolder(created.stack);
+    launcher.closeEmptyFolder(created.stack);
     created.requestRender();
   });
   return created.window;
