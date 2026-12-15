@@ -215,7 +215,8 @@ export function registerTimerTools(launchApp: (appId: string) => Promise<void>, 
       if (isResult(picked)) return picked;
       const phase = timerPhase(picked);
       if (phase === "rung") return { ok: false, error: "That timer has already finished; dismiss it with timer.cancel." };
-      const resume = args?.resume === true || phase === "paused";
+      const resume = args?.resume === true || (args?.resume === undefined && phase === "paused");
+      if (!resume && phase === "paused") return { ok: true, content: "Timer already paused." };
       if (resume) timerEngine.resumeTimer(picked.id);
       else timerEngine.pauseTimer(picked.id);
       const updated = timerEngine.findTimer(picked.id)!;

@@ -51,11 +51,22 @@ export type InputDialogRow = {
   dim: boolean;
 };
 
+export type InputDialogHeaderWidget = {
+  width: number;
+  paint: (image: GrayImage, x: number, baseline: number, height: number) => void;
+};
+
 export type InputDialogContent<T extends InputDialogRow = InputDialogRow> = {
   title: string;
   status: string;
   /** Gray level of the status line. Default 130. */
   statusValue?: number;
+  /** Optional right-aligned header badge (e.g. elapsed seconds or "Fast · 8ms"). */
+  headerRight?: string;
+  /** Gray level of headerRight. Default 130. */
+  headerRightValue?: number;
+  /** Optional right-aligned header widget (e.g. live MicLevelMeter while listening). */
+  headerWidget?: InputDialogHeaderWidget | null;
   /** The message body (a placeholder when nothing has been captured yet). */
   text: string;
   /**
@@ -101,20 +112,36 @@ export function paintInputDialog<T extends InputDialogRow>(image: GrayImage, con
   image.fillRect(DIALOG_X, top, dialogW(), dialogH(), 1);
   image.drawRect(DIALOG_X, top, dialogW(), dialogH(), 90);
 
-  // Title and status share one header line, the status in the space after the title.
+  // Title and status share one header line, with an optional right-aligned badge or meter.
   const left = TEXT_LEFT;
   const headerY = top + 12;
+  let statusRight = TEXT_LEFT + textMaxWidth();
+  if (content.headerWidget) {
+    const widgetX = statusRight - content.headerWidget.width;
+    const baseline = headerY + font.ascent;
+    const widgetHeight = Math.max(4, Math.round(font.ascent * 0.6));
+    content.headerWidget.paint(image, widgetX, baseline, widgetHeight);
+    statusRight = widgetX - HEADER_STATUS_GAP;
+  } else if (content.headerRight) {
+    const badgeWidth = Math.ceil(font.measureText(content.headerRight));
+    const badgeX = statusRight - badgeWidth;
+    image.drawText(font, badgeX, headerY, content.headerRight, content.headerRightValue ?? 130);
+    statusRight = badgeX - HEADER_STATUS_GAP;
+  }
   image.drawText(font, left, headerY, content.title, 220);
   const statusLeft = left + Math.ceil(font.measureText(content.title)) + HEADER_STATUS_GAP;
-  const statusWidth = TEXT_LEFT + textMaxWidth() - statusLeft;
-  image.drawText(font, statusLeft, headerY, truncateText(font, content.status, statusWidth), content.statusValue ?? 130);
+  const statusWidth = Math.max(0, statusRight - statusLeft);
+  if (statusWidth > 0 && content.status) {
+    image.drawText(font, statusLeft, headerY, truncateText(font, content.status, statusWidth), content.statusValue ?? 130);
+  }
 
   const menu = content.menu;
-  const rowCount = menu?.items.length ?? 0;
-  // Reserve space for the actual number of rows this menu has, or one row for the hint.
+  // Leave room for the header and preview. Menu scrolls the selected row into view.
+  const textTop = headerY + font.lineHeight + 12;
+  const maxRows = Math.max(1, Math.floor((top + dialogH() - textTop - 8 - 32) / menuRowH));
+  const rowCount = Math.min(menu?.items.length ?? 0, maxRows);
   const reservedRows = rowCount > 0 ? rowCount : content.hint ? 1 : 0;
   const textBottom = top + dialogH() - reservedRows * menuRowH - 8;
-  const textTop = headerY + font.lineHeight + 12;
   const maxLines = Math.max(1, ((textBottom - textTop) / 16) | 0);
 
   // The tail of a long message stays in view: it is what was said last (or

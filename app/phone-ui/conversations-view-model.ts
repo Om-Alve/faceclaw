@@ -78,6 +78,10 @@ export class ConversationsViewModel extends Observable {
     this.refreshSessions();
   }
 
+  onActivityTap(): void {
+    Frame.topmost()?.navigate("phone-ui/assistant-activity-page");
+  }
+
   onSpeakersTap(): void {
     Frame.topmost()?.navigate("phone-ui/speakers-page");
   }

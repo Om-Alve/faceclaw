@@ -34,7 +34,12 @@ class AiChatLayer implements Layer {
   }
   start(render: () => void): () => void {
     this.requestRender = render;
-    return this.conversations.onChanged(() => render());
+    const unsubConv = this.conversations.onChanged(() => render());
+    const unsubTasks = shell.getBackgroundTasks?.().onChanged(() => render()) ?? (() => {});
+    return () => {
+      unsubConv();
+      unsubTasks();
+    };
   }
   send(text: string): void {
     this.firstLine = null;
@@ -95,7 +100,7 @@ class AiChatLayer implements Layer {
       image.fillRect(scrollbarX, historyTop + Math.floor((track - thumb) * first / this.maxFirstLine), SCROLLBAR_WIDTH, thumb, 110);
     }
     image.fillRect(left, footerTop, width, 1, 65);
-    const state = this.draft.active ? this.draft.status : record.session?.status || this.draft.status;
+    const state = this.draft.active ? this.draft.status : record.session?.status || this.draft.status || this.activityStatusLine();
     if (state) image.drawText(font, left, footerTop + 5, truncateText(font, state, width), 160);
     const pending = wrapText(font, this.draft.text || (this.draft.active ? "Listening..." : "Hold to speak; release to send"), width);
     pending.slice(-2).forEach((text, i) => image.drawText(font, left, footerTop + step * (i + 1) + 5, text, 220));
@@ -121,13 +126,33 @@ class AiChatLayer implements Layer {
       default: return;
     }
   }
+  private activityStatusLine(): string {
+    const tasks = shell.getBackgroundTasks?.();
+    if (!tasks) return "";
+    const confirm = tasks.pendingConfirmationCount();
+    const running = tasks.runningCount();
+    const unread = tasks.unreadCount();
+    if (confirm > 0) return `Hermes · ${confirm} awaiting confirmation (menu → Activity)`;
+    if (running > 0) return `Hermes · ${running} running in background`;
+    if (unread > 0) return `Hermes · ${unread} finished (menu → Activity)`;
+    return "";
+  }
   menuItems(): MenuItem[] {
     const record = this.conversations.current();
     const busy = () => this.draft.active || Boolean(record.session?.isTurnActive());
     const external = assistantBackendSetting.get() === "external";
     const submenu = (ctx: LayerContext, title: string, items: MenuItem[]) => ctx.stack.push(new WindowMenuLayer(title, items));
+    const tasks = shell.getBackgroundTasks?.();
+    const attention = tasks ? tasks.activeCount() + tasks.unreadCount() : 0;
     return [
       ...(external ? [{ label: "Sessions and model managed by bridge", disabled: true, onSelect: () => {} }] : []),
+      ...(shell.openActivity ? [{
+        label: attention > 0 ? `Activity (${attention})` : "Activity",
+        onSelect: (ctx: LayerContext) => {
+          ctx.stack.clearToBase();
+          shell.openActivity();
+        },
+      }] : []),
       { label: "New session", disabled: () => external || busy(), onSelect: (ctx) => {
         if (this.conversations.create()) ctx.stack.clearToBase();
       } },

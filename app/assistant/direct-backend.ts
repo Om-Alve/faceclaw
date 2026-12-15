@@ -26,6 +26,7 @@ import {
   type HermesTaskHandle,
 } from "./hermes-delegation";
 import { SurfaceStreamFilter, type AgentSurfaceSpec } from "./agent-surface";
+import { classifyHermesDelegation } from "./delegation-guard";
 import type { AssistantProvider } from "./models";
 import type { ToolRegistry } from "./tool-registry";
 import type { AssistantTurnCallbacks, AssistantTurnHandle } from "./types";
@@ -99,7 +100,7 @@ export class DirectAssistantBackend {
     const handOff = (
       toolResults: LlmContentBlock[],
       delegateCall: Extract<LlmContentBlock, { type: "tool_use" }>,
-      request: { task: string; background: boolean },
+      request: { task: string; background: boolean; confirm?: boolean },
       delegation: HermesDelegation,
     ) => {
       // reply is recorded; display (default reply) is what the glasses show.
@@ -119,8 +120,29 @@ export class DirectAssistantBackend {
         if (surface) options.callbacks.onSurface?.(surface, hermesSessionId);
         options.callbacks.onTurnDone({ stopReason: "end_turn" });
       };
+      if (delegation.confirmConsequential && delegation.onConfirmationRequired) {
+        const classification = classifyHermesDelegation(request.task, request.confirm === true);
+        if (classification.consequential) {
+          const pending = delegation.onConfirmationRequired({
+            task: request.task,
+            background: request.background,
+            reason: classification.reason ?? "Consequential action",
+            sessionId: delegation.sessionId,
+          });
+          options.callbacks.onTurnMeta?.({ awaitingConfirmationTaskId: pending.taskId });
+          end(
+            "Awaiting user confirmation before sending to Hermes.",
+            "Review and confirm before sending to Hermes.",
+            "",
+            pending.surface,
+            undefined,
+          );
+          return;
+        }
+      }
       if (request.background) {
         startHermesBackgroundTask(delegation, request.task);
+        options.callbacks.onTurnMeta?.({ backgrounded: true });
         end(HERMES_BACKGROUND_TOOL_RESULT, HERMES_BACKGROUND_REPLY);
         return;
       }
@@ -136,7 +158,8 @@ export class DirectAssistantBackend {
         onDone: (text) => {
           if (cancelled) return;
           const reply = filter.finish(text);
-          end(reply.recordText, reply.recordText, reply.displayText, reply.surface, hermesTask?.sessionId);
+          const taskSessionId = hermesTask?.sessionId;
+          end(reply.recordText, reply.recordText, reply.displayText, reply.surface, taskSessionId);
         },
         onError: (message) => {
           hermesTask = null;
@@ -283,6 +306,7 @@ export class DirectAssistantBackend {
       detachToBackground: () => {
         if (cancelled || !hermesTask || !finishHandoff) return false;
         hermesTask.detach();
+        options.callbacks.onTurnMeta?.({ backgrounded: true });
         finishHandoff(HERMES_BACKGROUND_TOOL_RESULT, HERMES_DETACHED_REPLY);
         return true;
       },

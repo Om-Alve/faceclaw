@@ -23,3 +23,5 @@ global.registerModule('phone-ui/remote-controls.xml', () => require('./remote-co
 global.registerModule('phone-ui/settings-page', () => require('./settings-page'));
 global.registerModule('phone-ui/settings-page.xml', () => require('./settings-page.xml'));
 global.registerModule('phone-ui/keyboard-input-panel.xml', () => require('./keyboard-input-panel.xml'));
+global.registerModule('phone-ui/assistant-activity-page', () => require('./assistant-activity-page'));
+global.registerModule('phone-ui/assistant-activity-page.xml', () => require('./assistant-activity-page.xml'));

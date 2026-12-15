@@ -23,6 +23,17 @@ export function registerSystemTools(registry: ToolRegistry = toolRegistry): void
   // Keep a media listener warm so "what's playing" works without opening Music.
   void mediaControllerBridge.start();
 
+  // Wire native fast-path extras (e.g. previous track) without pulling NativeScript into shell.ts.
+  shell?.setFastPathHostExtras?.({
+    previousTrack: async () => {
+      await mediaControllerBridge.refresh?.();
+      const state = mediaControllerBridge.snapshot();
+      if (!state.canSkipPrevious) return err("The current media session can't go to the previous track.");
+      await mediaControllerBridge.skipPrevious();
+      return ok("Went to the previous track.");
+    },
+  });
+
   registry.registerSystemTool(
     {
       name: "glasses.get_state",
@@ -104,12 +115,17 @@ export function registerSystemTools(registry: ToolRegistry = toolRegistry): void
   registry.registerSystemTool(
     {
       name: "media.play_pause",
-      description: "Toggle play/pause for the user's current media session.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      description: "Set playback to playing or paused. Omit target only for an explicit toggle.",
+      inputSchema: { type: "object", properties: { target: { type: "string", enum: ["playing", "paused"] } }, additionalProperties: false },
     },
-    async () => {
+    async (args) => {
       await mediaControllerBridge.refresh?.();
       const state = mediaControllerBridge.snapshot();
+      const target = args?.target;
+      if (target === "paused" || target === "playing") {
+        if (state.playbackState === target) return ok(`Already ${target}.`);
+        if (state.playbackState !== "playing" && state.playbackState !== "paused") return err("Cannot determine current playback state.");
+      }
       if (!state.canPlayPause) return err("No media session can be controlled right now.");
       await mediaControllerBridge.playPause();
       return ok("Toggled play/pause.");

@@ -35,6 +35,8 @@ import {
   uiDepthSetting,
   assistantAllowProactiveSetting,
   assistantBackendSetting,
+  assistantConfirmDelegationSetting,
+  assistantFastPathSetting,
   assistantHermesDelegationSetting,
   assistantHermesKeySetting,
   assistantHermesUrlSetting,
@@ -221,6 +223,8 @@ function settingsSections(): SettingsSection[] {
           // iOS's on-phone model is Apple Intelligence; Android downloads one.
           global.isIOS ? systemModelMenuItem() : localModelMenuItem(),
           toggleSettingMenuItem(assistantSkipConfirmationSetting),
+          toggleSettingMenuItem(assistantFastPathSetting),
+          toggleSettingMenuItem(assistantConfirmDelegationSetting),
           textSettingMenuItem(assistantBridgeHostSetting),
           textSettingMenuItem(assistantBridgePortSetting),
           textSettingMenuItem(assistantBridgeTokenSetting),

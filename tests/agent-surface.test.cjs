@@ -372,11 +372,14 @@ function harness({ provider = 'anthropic' } = {}) {
     onToolActivity: label => turn.tools.push(label),
     onTurnDone: result => turn.done.push(result),
     onError: message => turn.errors.push(message),
-    onSurface: surface => turn.surfaces.push(surface),
+    onSurface: (surface, sessionId) => {
+      turn.surfaces.push(surface);
+      turn.surfaceSessionId = sessionId;
+    },
   });
   const newTurn = () => ({ deltas: [], tools: [], done: [], errors: [], surfaces: [] });
   const send = text => { const turn = newTurn(); session.sendUtterance(text, ctx, callbacks(turn)); return turn; };
-  const interact = text => { const turn = newTurn(); session.sendHermesInteraction(text, ctx, callbacks(turn)); return turn; };
+  const interact = (text, sessionId) => { const turn = newTurn(); session.sendHermesInteraction(text, ctx, callbacks(turn), sessionId); return turn; };
   return { session, send, interact, llmCalls, hermes, cards, backgroundSurfaces };
 }
 
@@ -499,6 +502,28 @@ test('RayNeo iO metrics always draw value ink and page overflowing tiles cleanly
   });
   const img3 = ioWithActions.paint();
   assert.ok(img3.pixels.some(p => p === 255), 'RayNeo iO metrics with 4 actions must still draw value pixels (255)');
+  for (let i = 0; i < 4; i++) ioWithActions.input('scroll-down');
+  assert.notDeepEqual(Buffer.from(ioWithActions.paint().pixels), Buffer.from(img3.pixels));
+  ioWithActions.input('click');
+  assert.equal(ioWithActions.events[0].event.actionId, 'a1');
+  ioWithActions.input('scroll-up');
+  ioWithActions.input('click');
+  assert.equal(ioWithActions.events[1].event.actionId, 'a4');
+  assert.equal(ioWithActions.layer.entries.at(-1).pageIndex, 0);
+});
+
+test('one action still allows paging, and metric refreshes preserve a valid page', () => {
+  const env = layerEnv(IO);
+  const spec = { ...METRICS, id: 'health', tiles: [...METRICS.tiles, ...METRICS.tiles] };
+  env.show(spec);
+  env.input('swipe-down');
+  const page = () => env.layer.entries.at(-1).pageIndex;
+  assert.equal(page(), 1);
+  env.show({ ...spec, op: 'patch' });
+  assert.equal(page(), 1);
+  env.show({ ...spec, op: 'patch', tiles: spec.tiles.slice(0, 2) });
+  assert.equal(page(), 0);
+  assert.equal(env.events.length, 0);
 });
 
 test('1-page briefing hides scroll-page hint and closes on click when it has no action', () => {
@@ -531,6 +556,25 @@ test('strict patch via ui.show_surface rejects unknown surface ids without clobb
   assert.equal(badPatch.ok, false);
   assert.match(badPatch.error, /No open surface with id "nonexistent"/);
   assert.equal(env.layer.state().top.id, 'flights');
+});
+
+test('a concurrent foreground result and its next screen retain the same Hermes session', async () => {
+  const h = harness();
+  h.send('Research hotels');
+  callTool(h.llmCalls[0], 'hermes_delegate', { task: 'Research hotels', background: true });
+  await flush();
+  const flights = h.send('Find flights');
+  callTool(h.llmCalls[1], 'hermes_delegate', { task: 'Find flights' });
+  await flush();
+  const owner = h.hermes[1].headers['X-Hermes-Session-Id'];
+  assert.notEqual(owner, h.hermes[0].headers['X-Hermes-Session-Id']);
+  streamHermes(h.hermes[1], REPLY);
+  assert.equal(flights.surfaceSessionId, owner);
+  const details = h.interact('Show details for the first flight', flights.surfaceSessionId);
+  assert.equal(h.hermes[2].headers['X-Hermes-Session-Id'], owner);
+  streamHermes(h.hermes[2], fence(CARD));
+  assert.equal(details.surfaceSessionId, owner);
+  streamHermes(h.hermes[0], 'Hotel research complete.');
 });
 
 test('Hermes tap-back routes to the exact sessionId that drew the surface and fails cleanly if busy', async () => {

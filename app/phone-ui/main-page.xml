@@ -125,6 +125,15 @@
                             </GridLayout>
                         </StackLayout>
 
+                        <GridLayout columns="*,auto" rows="auto" class="lens-row" marginBottom="8" visibility="{{ assistantActivityBannerVisibility }}"
+                            tap="{{ onAssistantActivityTap }}" accessible="true" accessibilityRole="button" accessibilityLabel="Open assistant activity">
+                            <StackLayout col="0" verticalAlignment="center">
+                                <Label text="{{ assistantActivityBannerTitle }}" class="lens-row-title" textWrap="true" />
+                                <Label text="{{ assistantActivityBannerBody }}" class="lens-row-secondary" textWrap="true" />
+                            </StackLayout>
+                            <Button col="1" text="Open" class="lens-fix" tap="{{ onAssistantActivityTap }}" verticalAlignment="center" />
+                        </GridLayout>
+
                         <lens:lens-status-grid />
 
                         <!-- Brightness -->
@@ -173,7 +182,15 @@
                 <ScrollView visibility="{{ morePanelVisibility }}">
                     <StackLayout>
                         <Label text="More" class="lens-label lens-section-label" />
-                        <GridLayout columns="*,auto" rows="auto" class="lens-row" tap="{{ onConversationsTap }}"
+                        <GridLayout columns="*,auto" rows="auto" class="lens-row" tap="{{ onAssistantActivityTap }}"
+                            accessible="true" accessibilityRole="button" accessibilityLabel="Assistant and Activity">
+                            <StackLayout col="0" verticalAlignment="center">
+                                <Label text="Assistant &amp; Activity" class="lens-row-title" />
+                                <Label text="{{ assistantActivityRowSubtitle }}" class="lens-row-secondary" textWrap="true" />
+                            </StackLayout>
+                            <Image col="1" src="res://ic_lens_chevron_right" class="lens-icon-dim" verticalAlignment="center" />
+                        </GridLayout>
+                        <GridLayout columns="*,auto" rows="auto" class="lens-row" marginTop="8" tap="{{ onConversationsTap }}"
                             accessible="true" accessibilityRole="button" accessibilityLabel="Conversations">
                             <Label col="0" text="Conversations" class="lens-row-title" verticalAlignment="center" />
                             <Image col="1" src="res://ic_lens_chevron_right" class="lens-icon-dim" verticalAlignment="center" />
@@ -353,6 +370,15 @@
                                     </GridLayout>
                                 </StackLayout>
 
+                                <GridLayout columns="*,auto" rows="auto" class="lens-row" marginBottom="8" visibility="{{ assistantActivityBannerVisibility }}"
+                                    tap="{{ onAssistantActivityTap }}" accessible="true" accessibilityRole="button" accessibilityLabel="Open assistant activity">
+                                    <StackLayout col="0" verticalAlignment="center">
+                                        <Label text="{{ assistantActivityBannerTitle }}" class="lens-row-title" textWrap="true" />
+                                        <Label text="{{ assistantActivityBannerBody }}" class="lens-row-secondary" textWrap="true" />
+                                    </StackLayout>
+                                    <Button col="1" text="Open" class="lens-fix" tap="{{ onAssistantActivityTap }}" verticalAlignment="center" />
+                                </GridLayout>
+
                                 <lens:lens-status-grid />
 
                                 <GridLayout columns="auto,*,auto" rows="auto" class="lens-brightness-card">
@@ -398,7 +424,15 @@
                         <ScrollView visibility="{{ morePanelVisibility }}">
                             <StackLayout>
                                 <Label text="More" class="lens-label lens-section-label" />
-                                <GridLayout columns="*,auto" rows="auto" class="lens-row" tap="{{ onConversationsTap }}"
+                                <GridLayout columns="*,auto" rows="auto" class="lens-row" tap="{{ onAssistantActivityTap }}"
+                                    accessible="true" accessibilityRole="button" accessibilityLabel="Assistant and Activity">
+                                    <StackLayout col="0" verticalAlignment="center">
+                                        <Label text="Assistant &amp; Activity" class="lens-row-title" />
+                                        <Label text="{{ assistantActivityRowSubtitle }}" class="lens-row-secondary" textWrap="true" />
+                                    </StackLayout>
+                                    <Image col="1" src="res://ic_lens_chevron_right" class="lens-icon-dim" verticalAlignment="center" />
+                                </GridLayout>
+                                <GridLayout columns="*,auto" rows="auto" class="lens-row" marginTop="8" tap="{{ onConversationsTap }}"
                                     accessible="true" accessibilityRole="button" accessibilityLabel="Conversations">
                                     <Label col="0" text="Conversations" class="lens-row-title" verticalAlignment="center" />
                                     <Image col="1" src="res://ic_lens_chevron_right" class="lens-icon-dim" verticalAlignment="center" />

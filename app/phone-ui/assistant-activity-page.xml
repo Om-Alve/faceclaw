@@ -1,0 +1,85 @@
+<Page xmlns="http://schemas.nativescript.org/tns.xsd" navigatingTo="navigatingTo" unloaded="unloaded" class="lens-secondary-page">
+    <ActionBar title="Assistant &amp; Activity">
+        <ActionItem text="New chat" tap="{{ onNewSessionTap }}" android.position="actionBar" />
+        <ActionItem text="Clear done" tap="{{ onClearFinishedTap }}" android.position="actionBar" />
+    </ActionBar>
+
+    <GridLayout rows="*,auto" class="p-8">
+        <ScrollView row="0">
+            <StackLayout>
+                <Label text="Background tasks &amp; approvals" class="lens-label lens-section-label" />
+                <Label
+                    text="No background tasks yet. Delegate multi-step work to Hermes or tap to background on the glasses."
+                    class="conversation-meta m-t-4"
+                    textWrap="true"
+                    visibility="{{ emptyTasksVisibility }}" />
+
+                <Repeater items="{{ taskRows }}">
+                    <Repeater.itemsLayout>
+                        <StackLayout />
+                    </Repeater.itemsLayout>
+                    <Repeater.itemTemplate>
+                        <StackLayout class="conversation-row m-t-4">
+                            <Label text="{{ title }}" class="conversation-title" textWrap="true" />
+                            <Label text="{{ meta }}" class="conversation-meta" textWrap="true" />
+                            <Label text="{{ body }}" class="m-t-4" textWrap="true" visibility="{{ bodyVisibility }}" />
+                            <WrapLayout class="m-t-4">
+                                <Button text="Send now" tap="{{ onConfirmTap }}" visibility="{{ confirmVisibility }}" class="lens-fix m-r-4" />
+                                <Button text="Background" tap="{{ onBackgroundTap }}" visibility="{{ confirmVisibility }}" class="lens-fix m-r-4" />
+                                <Button text="Cancel" tap="{{ onCancelTap }}" visibility="{{ confirmVisibility }}" class="lens-fix m-r-4" />
+                                <Button text="Cancel" tap="{{ onCancelTap }}" visibility="{{ cancelVisibility }}" class="lens-fix m-r-4" />
+                                <Button text="Show on glasses" tap="{{ onShowSurfaceTap }}" visibility="{{ surfaceVisibility }}" class="lens-fix m-r-4" />
+                                <Button text="Retry" tap="{{ onRetryTap }}" visibility="{{ retryVisibility }}" class="lens-fix m-r-4" />
+                                <Button text="Continue on phone" tap="{{ onContinueTap }}" visibility="{{ continueVisibility }}" class="lens-fix" />
+                            </WrapLayout>
+                        </StackLayout>
+                    </Repeater.itemTemplate>
+                </Repeater>
+
+                <GridLayout columns="*,auto" rows="auto" class="m-t-12">
+                    <Label col="0" text="{{ conversationHeader }}" class="lens-label lens-section-label" textWrap="true" verticalAlignment="center" />
+                    <Button col="1" text="Switch" tap="{{ onSwitchSessionTap }}" class="lens-fix" verticalAlignment="center" />
+                </GridLayout>
+
+                <GridLayout columns="*,auto" rows="auto" class="m-t-4" visibility="{{ statusVisibility }}">
+                    <Label col="0" text="{{ statusText }}" class="conversation-meta" textWrap="true" verticalAlignment="center" />
+                    <Button col="1" text="Cancel" tap="{{ onCancelTurnTap }}" visibility="{{ cancelTurnVisibility }}" class="lens-fix" verticalAlignment="center" />
+                </GridLayout>
+
+                <Label
+                    text="Send a message below to continue your glasses conversation on the phone."
+                    class="conversation-meta m-t-4"
+                    textWrap="true"
+                    visibility="{{ emptyTranscriptVisibility }}" />
+
+                <Repeater items="{{ transcriptRows }}" class="m-t-4">
+                    <Repeater.itemsLayout>
+                        <StackLayout />
+                    </Repeater.itemsLayout>
+                    <Repeater.itemTemplate>
+                        <StackLayout class="{{ rowClass }}">
+                            <Label text="{{ speaker }}" class="conversation-meta" />
+                            <Label text="{{ text }}" textWrap="true" />
+                        </StackLayout>
+                    </Repeater.itemTemplate>
+                </Repeater>
+            </StackLayout>
+        </ScrollView>
+
+        <StackLayout row="1" class="m-t-8">
+            <GridLayout columns="*,auto" rows="auto" visibility="{{ targetBannerVisibility }}">
+                <Label col="0" text="{{ targetBannerText }}" class="conversation-meta" textWrap="true" verticalAlignment="center" />
+                <Button col="1" text="Clear" tap="{{ onClearTargetTap }}" class="lens-fix" verticalAlignment="center" />
+            </GridLayout>
+            <GridLayout columns="*,auto" rows="auto" class="m-t-4">
+                <TextField
+                    col="0"
+                    hint="Continue on phone..."
+                    text="{{ draft }}"
+                    returnKeyType="send"
+                    returnPress="{{ onSendTap }}" />
+                <Button col="1" text="Send" tap="{{ onSendTap }}" isEnabled="{{ sendEnabled }}" class="lens-fix m-l-4" />
+            </GridLayout>
+        </StackLayout>
+    </GridLayout>
+</Page>

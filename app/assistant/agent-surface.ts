@@ -88,7 +88,7 @@ export type AgentSurfaceSpec = CardSurface | ListSurface | ChecklistSurface | Br
  * Who drew a surface, which decides where the user's taps on it go (and for
  * Hermes, which server-side session owns that surface).
  */
-export type AgentSurfaceSource = "assistant" | "hermes" | { kind: "hermes"; sessionId: string };
+export type AgentSurfaceSource = "assistant" | "confirmation" | "hermes" | { kind: "hermes"; sessionId: string };
 
 /** Fallback text shown on the HUD when a faceclaw-ui block fails validation. */
 export const SURFACE_INVALID_FALLBACK = "Couldn't display UI.";

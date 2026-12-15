@@ -9,16 +9,23 @@ import {
 } from "../prompts";
 import { assistantBridge } from "./bridge-client";
 import { SurfaceStreamFilter, surfaceTranscriptText, type AgentSurfaceSpec } from "./agent-surface";
+import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
 import { DirectAssistantBackend } from "./direct-backend";
 import {
   HERMES_ACTIVITY_LABEL,
+  HERMES_BACKGROUND_REPLY,
   HERMES_DETACHED_REPLY,
+  HERMES_SESSION_BUSY_MESSAGE,
+  isHermesSessionBusy,
   MAX_TURN_MS_HERMES,
+  startHermesBackgroundTask,
   startHermesTask,
   type DelegateToolSpec,
+  type DelegationConfirmationRequest,
   type HermesDelegation,
   type HermesTaskHandle,
 } from "./hermes-delegation";
+import { matchLocalFastPath, runLocalFastPath, type FastPathHost } from "./local-fast-path";
 import type { LlmMessage, LlmToolDefinition } from "./llm-protocol";
 import type { ResolvedAssistantModel } from "./models";
 import { toolRegistry, type ToolRegistry } from "./tool-registry";
@@ -46,14 +53,25 @@ export type AssistantBackendConfig =
       kind: "direct";
       llm: ResolvedAssistantModel;
       /** Offer hermes.delegate to this (non-Hermes) model, reaching this Hermes API server. */
-      hermesDelegation?: { baseUrl: string; apiKey: string };
+      hermesDelegation?: { baseUrl: string; apiKey: string; confirmConsequential?: boolean };
+      /** High-confidence local native fast path (no model call for unambiguous device commands). */
+      fastPath?: { enabled: boolean; host: FastPathHost };
     }
   | { kind: "external"; bridge: AssistantBridgeConfig };
 
 /** What the owner of a session hears about outside any turn. */
 export type AssistantSessionHooks = {
+  /** Conversation ID in AssistantConversations (used to bind durable tasks to this conversation). */
+  conversationId?: string;
+  /** Durable background task store shared across glasses and phone Activity views. */
+  taskStore?: BackgroundTaskStore;
   /** A background Hermes run finished with a surface (its card is already posted). */
   onBackgroundSurface?: (surface: AgentSurfaceSpec, sessionId?: string) => void;
+  /** Gate a consequential Hermes delegation behind client-side confirmation before dispatch. */
+  onConfirmationRequired?: (request: DelegationConfirmationRequest & { conversationId: string }) => {
+    taskId: string;
+    surface: AgentSurfaceSpec;
+  };
 };
 
 /** Tool name prefix skipped for the on-phone local model to preserve its small KV-cache budget. */
@@ -220,12 +238,16 @@ export class AssistantSession {
         if (generation !== this.turnGeneration) return;
         callbacks.onBackgroundAvailable?.();
       },
-      onSurface: (surface) => {
+      onSurface: (surface, sessionId) => {
         if (generation !== this.turnGeneration) return;
         // The transcript gets the surface's summary, never its JSON.
         reply.text = surfaceTranscriptText(reply.text, surface);
         this.changed();
-        callbacks.onSurface?.(surface);
+        callbacks.onSurface?.(surface, sessionId);
+      },
+      onTurnMeta: (meta) => {
+        if (generation !== this.turnGeneration) return;
+        callbacks.onTurnMeta?.(meta);
       },
     };
     return { generation, reply, wrappedCallbacks };
@@ -246,6 +268,51 @@ export class AssistantSession {
       return;
     }
 
+    const fastPath = this.config.fastPath;
+    if (fastPath?.enabled) {
+      const match = matchLocalFastPath(text);
+      if (match) {
+        wrappedCallbacks.onToolActivity(match.immediateStatus);
+        void runLocalFastPath(match, this.registry, fastPath.host).then((outcome) => {
+          if (generation !== this.turnGeneration) return;
+          if (!outcome.handled) {
+            this.runDirectModelTurn(text, ctx, generation, reply, wrappedCallbacks);
+            return;
+          }
+          const { result } = outcome;
+          this.messages.push(
+            { role: "user", content: text },
+            { role: "assistant", content: result.reply },
+          );
+          this.trimHistory();
+          wrappedCallbacks.onTurnMeta?.({
+            fastPath: true,
+            elapsedMs: result.elapsedMs,
+            domain: result.domain,
+            quickActions: result.quickActions,
+          });
+          wrappedCallbacks.onTextDelta("", result.reply);
+          if (result.ok) {
+            wrappedCallbacks.onTurnDone({ stopReason: "fast_path" });
+          } else {
+            wrappedCallbacks.onError(result.reply);
+          }
+        });
+        return;
+      }
+    }
+
+    this.runDirectModelTurn(text, ctx, generation, reply, wrappedCallbacks);
+  }
+
+  private runDirectModelTurn(
+    text: string,
+    ctx: AssistantContext,
+    generation: number,
+    reply: AssistantTranscriptEntry,
+    wrappedCallbacks: AssistantTurnCallbacks,
+  ): void {
+    if (this.config.kind !== "direct") return;
     const llm = this.config.llm;
     // Local provider: keep the system prompt (and thus the tool declarations
     // that follow it in the rendered prompt) byte-stable so the on-phone
@@ -296,6 +363,84 @@ export class AssistantSession {
   }
 
   /**
+   * Dispatch an explicitly approved or retried Hermes task directly on a
+   * session (foreground or background), updating any existing durable task
+   * record in BackgroundTaskStore.
+   */
+  dispatchHermesTask(
+    options: {
+      task: string;
+      background: boolean;
+      sessionId?: string;
+      taskId?: string;
+      source?: BackgroundTaskSource;
+      requireSession?: boolean;
+    },
+    ctx: AssistantContext,
+    callbacks: AssistantTurnCallbacks,
+  ): boolean {
+    const delegation = this.hermesDelegation(ctx, options.sessionId);
+    if (!delegation) {
+      callbacks.onError("Hermes delegation is not configured.");
+      return false;
+    }
+    const text = options.task.trim();
+    if (!text) return false;
+    if (options.requireSession && isHermesSessionBusy(delegation.sessionId)) {
+      callbacks.onError(HERMES_SESSION_BUSY_MESSAGE);
+      return false;
+    }
+    if (options.background) {
+      startHermesBackgroundTask(delegation, text, {
+        existingTaskId: options.taskId,
+        source: options.source ?? "hermes-delegate",
+        requireSession: options.requireSession,
+      });
+      if (this.turnHandle) {
+        this.pendingBackgroundReplies.push({
+          task: text,
+          reply: HERMES_BACKGROUND_REPLY,
+          surface: null,
+          sessionId: delegation.sessionId,
+        });
+      } else {
+        this.transcript.push({ role: "assistant", text: HERMES_BACKGROUND_REPLY });
+        this.messages.push({ role: "assistant", content: HERMES_BACKGROUND_REPLY });
+        this.trimHistory();
+        this.changed();
+      }
+      callbacks.onTurnMeta?.({ backgrounded: true });
+      callbacks.onTextDelta("", HERMES_BACKGROUND_REPLY);
+      callbacks.onTurnDone({ stopReason: "end_turn" });
+      return true;
+    }
+    const turn = this.beginTurn(text, callbacks);
+    if (!turn) return false;
+    const { generation, reply, wrappedCallbacks } = turn;
+    this.messages.push({ role: "user", content: text });
+    this.trimHistory();
+    this.runHermesDirectTurn(delegation, text, generation, reply, wrappedCallbacks, {
+      requireSession: options.requireSession,
+      existingTaskId: options.taskId,
+      source: options.source ?? "hermes-delegate",
+    });
+    return true;
+  }
+
+  /** Record a short assistant notice (e.g. a cancelled confirmation) outside a turn. */
+  recordAssistantNote(text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    this.transcript.push({ role: "assistant", text: trimmed });
+    if (this.messages.length && this.messages[this.messages.length - 1]!.role === "assistant") {
+      this.messages.push({ role: "user", content: "(Confirmation cancelled)" });
+    }
+    this.messages.push({ role: "assistant", content: trimmed });
+    this.trimHistory();
+    this.changed();
+  }
+
+  /**
    * Begin a turn that goes straight to Hermes, without the front-desk model:
    * the user acting on a surface Hermes drew, so its answer (often the next
    * surface) arrives without an extra model hop. Hermes itself as the model,
@@ -318,6 +463,20 @@ export class AssistantSession {
     const { generation, reply, wrappedCallbacks } = turn;
     this.messages.push({ role: "user", content: text });
     this.trimHistory();
+    this.runHermesDirectTurn(delegation, text, generation, reply, wrappedCallbacks, {
+      requireSession: true,
+      source: "hermes-interaction",
+    });
+  }
+
+  private runHermesDirectTurn(
+    delegation: HermesDelegation,
+    text: string,
+    generation: number,
+    reply: AssistantTranscriptEntry,
+    wrappedCallbacks: AssistantTurnCallbacks,
+    options: { requireSession?: boolean; existingTaskId?: string; source?: BackgroundTaskSource },
+  ): void {
     let finished = false;
     let deadline: ReturnType<typeof setTimeout> | null = null;
     const stop = () => {
@@ -332,6 +491,9 @@ export class AssistantSession {
     };
     const fail = (message: string) => {
       if (!end()) return;
+      if (options.existingTaskId && delegation.taskStore) {
+        delegation.taskStore.markFailed(options.existingTaskId, message, task?.sessionId);
+      }
       if (reply.text) this.messages.push({ role: "assistant", content: reply.text });
       wrappedCallbacks.onError(message);
     };
@@ -349,13 +511,16 @@ export class AssistantSession {
       onDone: (raw) => {
         if (!end()) return;
         const result = filter.finish(raw);
+        if (options.existingTaskId && delegation.taskStore) {
+          delegation.taskStore.markCompleted(options.existingTaskId, result.recordText, result.surface, task?.sessionId);
+        }
         this.messages.push({ role: "assistant", content: result.recordText });
         wrappedCallbacks.onTextDelta("", result.displayText);
         if (result.surface) wrappedCallbacks.onSurface(result.surface, task?.sessionId);
         wrappedCallbacks.onTurnDone({ stopReason: "end_turn" });
       },
       onError: fail,
-    }, { requireSession: true });
+    }, options);
     if (generation !== this.turnGeneration || !this.turnHandle) return;
     this.turnHandle = {
       cancel: () => {
@@ -366,6 +531,7 @@ export class AssistantSession {
         if (!end()) return false;
         task.detach();
         this.messages.push({ role: "assistant", content: HERMES_DETACHED_REPLY });
+        wrappedCallbacks.onTurnMeta?.({ backgrounded: true });
         wrappedCallbacks.onTextDelta("", HERMES_DETACHED_REPLY);
         wrappedCallbacks.onTurnDone({ stopReason: "end_turn" });
         return true;
@@ -436,14 +602,39 @@ export class AssistantSession {
 
   /** The delegation for this turn, when configured and the model isn't Hermes itself. */
   private hermesDelegation(ctx: AssistantContext, sessionIdOverride?: string): HermesDelegation | undefined {
-    if (this.config.kind !== "direct" || this.config.llm.provider === "hermes") return undefined;
+    if (this.config.kind !== "direct") return undefined;
+    // Direct Hermes-as-model sessions don't get the hermes.delegate tool, EXCEPT
+    // when explicitly targeting a session override for task resume/retry.
+    if (this.config.llm.provider === "hermes") {
+      if (!sessionIdOverride || !this.config.llm.baseUrl) return undefined;
+      return {
+        baseUrl: this.config.llm.baseUrl,
+        apiKey: this.config.llm.apiKey,
+        sessionId: sessionIdOverride,
+        conversationId: this.hooks.conversationId,
+        system: buildHermesDelegationSystemPrompt(ctx),
+        taskStore: this.hooks.taskStore,
+        onBackgroundComplete: (task, reply, surface, sessionId) =>
+          this.appendBackgroundReply(task, reply, surface, sessionId),
+      };
+    }
     const target = this.config.hermesDelegation;
     if (!target?.baseUrl) return undefined;
+    const onConfirm = this.hooks.onConfirmationRequired;
     return {
       baseUrl: target.baseUrl,
       apiKey: target.apiKey,
       sessionId: sessionIdOverride || this.hermesSessionId,
+      conversationId: this.hooks.conversationId,
       system: buildHermesDelegationSystemPrompt(ctx),
+      taskStore: this.hooks.taskStore,
+      confirmConsequential: target.confirmConsequential === true,
+      ...(onConfirm
+        ? {
+            onConfirmationRequired: (req) =>
+              onConfirm({ ...req, conversationId: this.hooks.conversationId ?? "" }),
+          }
+        : {}),
       onBackgroundComplete: (task, reply, surface, sessionId) =>
         this.appendBackgroundReply(task, reply, surface, sessionId),
     };

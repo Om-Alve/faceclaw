@@ -47,6 +47,7 @@ export class AssistantConversations {
 
   current(): Conversation { return this.records.find((record) => record.id === this.selectedId)!; }
   list(): readonly Conversation[] { return this.records; }
+  findById(id: string): Conversation | null { return this.records.find((record) => record.id === id) ?? null; }
   title(record = this.current()): string {
     const transcript = record.session?.transcript ?? record.history?.transcript ?? [];
     return transcript.find((entry) => entry.role === "user")?.text.replace(/\s+/g, " ").slice(0, 60) || "New session";
@@ -88,12 +89,14 @@ export class AssistantConversations {
     return true;
   }
   available(model: AssistantModel, reasoning: ReasoningLevel): boolean { return this.resolve(model, reasoning) !== null; }
-  ensureSession(): AssistantSession | null {
-    const record = this.current();
+  ensureSession(record = this.current()): AssistantSession | null {
     const config = this.resolve(record.model, record.reasoning);
     if (!config) return null;
     if (!record.session) {
-      record.session = new AssistantSession(config, undefined, record.history, this.sessionHooks);
+      record.session = new AssistantSession(config, undefined, record.history, {
+        ...this.sessionHooks,
+        conversationId: record.id,
+      });
       record.session.onChanged(() => this.changed(!record.session!.isTurnActive()));
     } else record.session.configure(config);
     return record.session;

@@ -4,6 +4,7 @@ import { refineDictation, type AnthropicStreamHandle } from "../../native/anthro
 import { anthropicApiKeySetting } from "../dashboard-settings";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, gestureHints, type InputEvent } from "../gestures";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
+import { MicLevelMeter } from "../listening-header";
 import { type Menu } from "../menu-core";
 import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
 // After native recognition finishes, a cloud final can still trail in.
@@ -113,6 +114,7 @@ export class VoiceInputLayer implements Layer {
   private unsubscribeTranscript: (() => void) | null = null;
   private unsubscribeStatus: (() => void) | null = null;
   private unsubscribeSpeechEnd: (() => void) | null = null;
+  private micMeter: MicLevelMeter | null = null;
 
   private readonly actions: LayerActions;
   private readonly onClosed: () => void;
@@ -161,8 +163,22 @@ export class VoiceInputLayer implements Layer {
       });
     }
     this.capturing = true;
+    this.startMicMeter();
     void this.actions.startVoiceCapture(this.handsFree);
     this.actions.requestRender();
+  }
+
+  private startMicMeter(): void {
+    if (this.micMeter || typeof voiceControlBridge.onMicLevel !== "function") return;
+    if (typeof MicLevelMeter !== "function") return;
+    const meter = new MicLevelMeter();
+    meter.start(() => this.actions.requestRender(), () => this.capturing && this.listening, voiceControlBridge);
+    this.micMeter = meter;
+  }
+
+  private stopMicMeter(): void {
+    this.micMeter?.stop();
+    this.micMeter = null;
   }
 
   /**
@@ -189,6 +205,7 @@ export class VoiceInputLayer implements Layer {
       return;
     }
     this.capturing = false;
+    this.stopMicMeter();
     this.phase = "menu";
     if (this.autoSend && this.sendTargets.length) {
       // Skip-confirmation (wakeword): send to the default target as soon as the
@@ -284,14 +301,26 @@ export class VoiceInputLayer implements Layer {
     const image = paintBelow();
     const inMenu = this.phase === "menu";
     if (inMenu) this.menu.setItems(this.menuRows());
+    const showMeter = this.capturing && this.listening && this.micMeter !== null;
     paintInputDialog(image, {
       title: this.capturing && this.listening ? "Voice ●" : "Voice",
-      status: this.stoppingCapture ? "Finishing transcription..." : this.status,
+      status: this.headerStatusText(),
+      headerWidget: showMeter ? this.micMeter : null,
       text: this.displayText() || this.placeholderText(),
       menu: inMenu ? this.menu : null,
       hint: inMenu ? undefined : this.hintText(),
     });
     return image;
+  }
+
+  private headerStatusText(): string {
+    if (this.stoppingCapture) return "Finishing transcription...";
+    if (this.phase === "capturing" && this.capturing && this.listening && this.status === "Listening...") {
+      if (this.heldPress) return "Listening · release to send";
+      if (this.handsFree) return "Listening · pause to send";
+      if (this.finishOnClick) return "Listening · tap when done";
+    }
+    return this.status;
   }
 
   handleInput(event: InputEvent, _ctx: LayerContext): void {
@@ -349,6 +378,7 @@ export class VoiceInputLayer implements Layer {
     this.phase = "continuing";
     this.status = "Listening...";
     this.capturing = true;
+    this.startMicMeter();
     void this.actions.startVoiceCapture();
     this.actions.requestRender();
   }
@@ -357,6 +387,7 @@ export class VoiceInputLayer implements Layer {
   private endContinuationCapture(): void {
     if (!this.capturing) return;
     this.capturing = false;
+    this.stopMicMeter();
     this.pendingFollowup = true;
     this.status = "Finishing transcription...";
     this.stopCapture(() => {
@@ -450,6 +481,7 @@ export class VoiceInputLayer implements Layer {
     this.pendingAutoSend = false;
     this.refineHandle?.cancel();
     this.refineHandle = null;
+    this.stopMicMeter();
     if (this.capturing) {
       this.capturing = false;
       void this.actions.stopVoiceCapture();

@@ -22,12 +22,27 @@ import { CONTEXT_MENU_DIM, MenuLayer, type MenuItem } from "../menu";
 import { VoiceInputLayer, type VoiceInputLayerOptions, type VoiceSendTarget } from "./voice-input";
 import { KeyboardInputLayer, type KeyboardInputSession, type KeyboardInputVisibility } from "./keyboard-input";
 import { voiceActivity } from "./voice-activity";
-import { AssistantLayer } from "./assistant";
+import { ActivityLayer } from "./activity-layer";
+import { AssistantLayer, type AssistantQuickAction } from "./assistant";
+import {
+  BACKGROUND_TASKS_STORAGE_KEY,
+  BackgroundTaskStore,
+  type BackgroundTaskSource,
+  type ConfirmationDecision,
+} from "../../assistant/background-tasks";
+import {
+  buildDelegationConfirmSurface,
+  classifySurfaceTapInteraction,
+  classifyHermesDelegation,
+  DELEGATION_CONFIRM_SURFACE_PREFIX,
+  parseDelegationConfirmActionId,
+} from "../../assistant/delegation-guard";
+import type { FastPathHost } from "../../assistant/local-fast-path";
 import { AssistantSession, type AssistantBackendConfig } from "../../assistant/session";
 import { resolveAssistantModel, resolveHermesDelegation, type AssistantModel } from "../../assistant/models";
 import { AssistantConversations, type ReasoningLevel } from "../../assistant/conversations";
 import { getStringSetting, setStringSetting } from "../../native/settings-store";
-import type { AssistantContext, AssistantTurnCallbacks } from "../../assistant/types";
+import type { AssistantContext, AssistantTurnCallbacks, AssistantTurnMeta } from "../../assistant/types";
 import {
   formatSurfaceInteraction,
   type AgentSurfaceInteraction,
@@ -39,6 +54,8 @@ import { AgentSurfaceLayer } from "./agent-surface-layer";
 import { SingleNotificationLayer } from "../notifications";
 import {
   anthropicApiKeySetting,
+  assistantConfirmDelegationSetting,
+  assistantFastPathSetting,
   assistantHermesDelegationSetting,
   assistantHermesKeySetting,
   assistantHermesUrlSetting,
@@ -51,6 +68,8 @@ import {
   assistantOpenAiCompatibleModelSetting,
   assistantOpenAiCompatibleUrlSetting,
   assistantSkipConfirmationSetting,
+  brightnessSetting,
+  BRIGHTNESS_VALUES,
   veniceWebSearchSetting,
   batteryIndicatorSettingsKey,
   newNotificationDisplaySetting,
@@ -63,6 +82,8 @@ import {
   timeFormatSetting,
   wakeWordActionSetting,
   windowBorderSetting,
+  type AppSwitcherPosition,
+  type BrightnessSetting,
 } from "../dashboard-settings";
 import {
   regularUiDestination,
@@ -113,7 +134,6 @@ import {
   screenHeight,
   screenWidth,
 } from "./geometry";
-import type { AppSwitcherPosition } from "../dashboard-settings";
 import type { Viewport } from "../viewport";
 
 /**
@@ -550,18 +570,51 @@ class Shell {
     sleep: () => this.sleep(),
   });
   private conversations: AssistantConversations | null = null;
+  private backgroundTasks: BackgroundTaskStore | null = null;
+  private activityLayer: ActivityLayer | null = null;
+  private fastPathHostExtras: Partial<FastPathHost> = {};
   private get assistantSession(): AssistantSession | null {
     return this.conversations?.current().session ?? null;
   }
 
+  /** Supply optional native fast-path capabilities (e.g. previousTrack) from system-tools. */
+  setFastPathHostExtras(extras: Partial<FastPathHost>): void {
+    this.fastPathHostExtras = { ...this.fastPathHostExtras, ...extras };
+  }
+
+  /** Durable store of Hermes background tasks and pending confirmations, shared with phone UI. */
+  getBackgroundTasks(): BackgroundTaskStore {
+    if (!this.backgroundTasks) {
+      const store = new BackgroundTaskStore(
+        (value) => setStringSetting?.(BACKGROUND_TASKS_STORAGE_KEY, value),
+        typeof getStringSetting === "function" ? getStringSetting(BACKGROUND_TASKS_STORAGE_KEY, "") : "",
+      );
+      store.onChanged(() => this.syncActivityTrayIcon());
+      this.backgroundTasks = store;
+      this.syncActivityTrayIcon();
+    }
+    return this.backgroundTasks;
+  }
+
   getAssistantConversations(): AssistantConversations {
     if (!this.conversations) {
+      const taskStore = this.getBackgroundTasks();
       this.conversations = new AssistantConversations(
         (model, reasoning) => this.resolveAssistantConfiguration(model, reasoning),
         () => assistantModelSetting.get(),
         (value) => setStringSetting("assistant.conversations", value),
         getStringSetting("assistant.conversations", ""),
-        { onBackgroundSurface: (surface, sessionId) => this.presentBackgroundSurface(surface, sessionId) },
+        {
+          taskStore,
+          onConfirmationRequired: (request) => this.registerPendingConfirmation({
+            task: request.task,
+            background: request.background,
+            reason: request.reason,
+            sessionId: request.sessionId,
+            conversationId: request.conversationId,
+            source: "hermes-delegate",
+          }),
+        },
       );
     }
     return this.conversations;
@@ -2019,7 +2072,302 @@ class Shell {
       assistantHermesUrlSetting.get(),
       assistantHermesKeySetting.get(),
     );
-    return hermesDelegation ? { kind: "direct", llm, hermesDelegation } : { kind: "direct", llm };
+    const confirmConsequential = assistantConfirmDelegationSetting.get();
+    const fastPathEnabled = assistantFastPathSetting.get();
+    const fastPath = fastPathEnabled ? { enabled: true, host: this.buildFastPathHost() } : undefined;
+    return {
+      kind: "direct",
+      llm,
+      ...(hermesDelegation ? { hermesDelegation: { ...hermesDelegation, confirmConsequential } } : {}),
+      ...(fastPath ? { fastPath } : {}),
+    };
+  }
+
+  private buildFastPathHost(): FastPathHost {
+    return {
+      getBrightness: () => {
+        const raw = brightnessSetting.get();
+        if (raw === "auto") return "auto";
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) ? parsed : "auto";
+      },
+      setBrightness: (value) => {
+        if (value === "auto") {
+          brightnessSetting.set("auto");
+          return { ok: true, label: "Auto" };
+        }
+        const snapped = snapBrightnessPercent(value);
+        brightnessSetting.set(snapped);
+        const applied = Number(snapped);
+        const detail = Math.abs(applied - value) >= 2 ? `nearest supported step to ${value}%` : undefined;
+        return { ok: true, label: `${applied}%`, ...(detail ? { detail } : {}) };
+      },
+      previousTrack: this.fastPathHostExtras.previousTrack,
+      openActivity: () => {
+        this.openActivity();
+        return { ok: true, content: this.summarizeActivityText() };
+      },
+      summarizeActivity: () => this.summarizeActivityText(),
+      cancelRunningTask: () => {
+        const store = this.getBackgroundTasks();
+        const active = store.list().filter((task) => task.status === "running" || task.status === "awaiting_confirmation");
+        if (active.length === 0) return { ok: true, content: "No background tasks are running." };
+        if (active.length === 1) {
+          const target = active[0]!;
+          this.cancelBackgroundTask(target.id);
+          return { ok: true, content: `Cancelled "${target.summary}".` };
+        }
+        this.openActivity();
+        return { ok: true, content: `${active.length} tasks are active. Pick one in Activity to cancel.` };
+      },
+    };
+  }
+
+  private summarizeActivityText(): string {
+    const store = this.getBackgroundTasks();
+    const pending = store.pendingConfirmationCount();
+    const running = store.runningCount();
+    const unread = store.unreadCount();
+    const total = store.list().length;
+    if (total === 0) return "No background tasks yet.";
+    const parts: string[] = [];
+    if (pending > 0) parts.push(`${pending} awaiting confirmation`);
+    if (running > 0) parts.push(`${running} running`);
+    if (unread > 0 && pending === 0) parts.push(`${unread} finished unread`);
+    if (!parts.length) parts.push(`${total} recent task${total === 1 ? "" : "s"}`);
+    return `Activity: ${parts.join(", ")}.`;
+  }
+
+  /** Subtle top-bar activity glyph shown while tasks are running, awaiting confirmation, or unread. */
+  private syncActivityTrayIcon(): void {
+    const store = this.backgroundTasks;
+    if (!store || !store.hasAttention()) {
+      this.setTrayIcon("assistant-activity", null);
+      return;
+    }
+    const icon = new GrayImage(11, 11);
+    if (typeof icon.fillRect === "function") {
+      const bright = store.pendingConfirmationCount() > 0 ? 255 : 210;
+      const dim = store.runningCount() > 0 ? 150 : 100;
+      // Compact 11x11 diamond-and-core status glyph; unobtrusive in the top bar.
+      icon.fillRect(5, 1, 1, 9, dim);
+      icon.fillRect(1, 5, 9, 1, dim);
+      icon.fillRect(3, 3, 5, 5, bright);
+      if (store.pendingConfirmationCount() > 0) {
+        icon.fillRect(5, 3, 1, 3, 0);
+        icon.fillRect(5, 7, 1, 1, 0);
+      }
+    }
+    this.setTrayIcon("assistant-activity", icon);
+  }
+
+  /** Open the glasses Activity overlay to inspect/cancel/retry/resume background tasks. */
+  openActivity(): void {
+    if (!this.screenOn) this.wake("sidebar");
+    if (this.activityLayer) {
+      this.stack.remove(this.activityLayer);
+      this.stack.push(this.activityLayer);
+      this.config.requestShellRender();
+      return;
+    }
+    const layer = new ActivityLayer(this.config.actions, this.getBackgroundTasks(), {
+      onResolveConfirmation: (taskId, decision) => {
+        this.resolvePendingDelegation(taskId, decision, true);
+      },
+      onCancelTask: (taskId) => {
+        this.cancelBackgroundTask(taskId);
+      },
+      onRetryTask: (taskId) => {
+        this.retryBackgroundTask(taskId, true);
+      },
+      onFollowUpTask: (taskId) => {
+        this.followUpBackgroundTask(taskId, undefined, true);
+      },
+      onOpenSurface: (taskId) => {
+        this.openBackgroundTaskSurface(taskId);
+      },
+      onClose: () => {
+        this.stack.remove(layer);
+        this.noteUserActivity();
+        this.config.requestShellRender();
+      },
+      onRemoved: () => {
+        if (this.activityLayer === layer) this.activityLayer = null;
+      },
+    });
+    this.activityLayer = layer;
+    this.stack.push(layer);
+    this.config.requestShellRender();
+  }
+
+  /** Register a consequential Hermes delegation/tap in the durable task store before dispatch. */
+  private registerPendingConfirmation(options: {
+    task: string;
+    background: boolean;
+    reason: string;
+    sessionId: string;
+    conversationId: string;
+    source: BackgroundTaskSource;
+  }): { taskId: string; surface: AgentSurfaceSpec } {
+    const store = this.getBackgroundTasks();
+    const record = store.createTask({
+      task: options.task,
+      status: "awaiting_confirmation",
+      source: options.source,
+      conversationId: options.conversationId,
+      hermesSessionId: options.sessionId,
+      background: options.background,
+      confirmationReason: options.reason,
+    });
+    const surface = buildDelegationConfirmSurface({
+      taskId: record.id,
+      task: record.task,
+      reason: options.reason,
+      defaultBackground: options.background,
+    });
+    return { taskId: record.id, surface };
+  }
+
+  /** Confirm, background, or cancel an awaiting_confirmation task (from glasses tap or phone UI). */
+  resolvePendingDelegation(taskId: string, decision: ConfirmationDecision, showOverlay = true): boolean {
+    const store = this.getBackgroundTasks();
+    const task = store.get(taskId);
+    if (!task || task.status !== "awaiting_confirmation") return false;
+    this.dismissAgentSurface(`${DELEGATION_CONFIRM_SURFACE_PREFIX}${taskId}`);
+    if (decision === "cancel") {
+      return this.cancelBackgroundTask(taskId);
+    }
+    return this.dispatchApprovedHermesTask(taskId, decision === "background", showOverlay);
+  }
+
+  private dispatchApprovedHermesTask(taskId: string, background: boolean, showOverlay: boolean): boolean {
+    const store = this.getBackgroundTasks();
+    const task = store.get(taskId);
+    if (!task) return false;
+    const convs = this.getAssistantConversations();
+    const targetRecord = task.conversationId ? convs.findById(task.conversationId) : convs.current();
+    if (!targetRecord) return false;
+    if (!background && targetRecord !== convs.current() && !convs.select(targetRecord.id)) return false;
+    const session = convs.ensureSession(targetRecord);
+    if (!session) {
+      if (showOverlay) this.showAlert(this.assistantSetupHint());
+      return false;
+    }
+    if (!background && session.isTurnActive()) {
+      if (showOverlay) this.showAlert("The assistant is still working on the previous request");
+      return false;
+    }
+    const useOverlay = showOverlay && !background && this.foregroundWindow()?.appId !== "ai-chat";
+    let layer: AssistantLayer | null = null;
+    if (useOverlay) {
+      if (!this.screenOn) this.wake("sidebar");
+      layer = this.ensureAssistantLayer();
+    }
+    const dispatched = this.runHermesTaskTurn(session, layer, {
+      task: task.task,
+      background,
+      sessionId: task.hermesSessionId || undefined,
+      taskId: task.id,
+      source: task.source,
+      requireSession: true,
+    });
+    this.config.requestShellRender();
+    return dispatched;
+  }
+
+  /** Cancel a running or awaiting_confirmation background task. */
+  cancelBackgroundTask(taskId: string): boolean {
+    this.dismissAgentSurface(`${DELEGATION_CONFIRM_SURFACE_PREFIX}${taskId}`);
+    const store = this.getBackgroundTasks();
+    const task = store.get(taskId);
+    const pending = task?.status === "awaiting_confirmation";
+    if (!store.cancelTask(taskId)) return false;
+    if (pending && task.conversationId) {
+      this.getAssistantConversations().findById(task.conversationId)?.session?.recordAssistantNote("Cancelled before sending to Hermes.");
+    }
+    return true;
+  }
+
+  /** Retry a failed, interrupted, or cancelled background task on its bound Hermes session. */
+  retryBackgroundTask(taskId: string, showOverlay = true): boolean {
+    const store = this.getBackgroundTasks();
+    const task = store.get(taskId);
+    if (!task || !["failed", "interrupted", "cancelled"].includes(task.status)) return false;
+    const reason = task.confirmationReason ?? classifyHermesDelegation(task.task).reason;
+    if (reason && assistantConfirmDelegationSetting.get()) {
+      const warning = "Check whether the original request went through before retrying.";
+      if (!store.requestRetryConfirmation(taskId, warning)) return false;
+      if (showOverlay) {
+        this.showAgentSurface(buildDelegationConfirmSurface({
+          taskId, task: task.task, reason: warning, defaultBackground: task.background,
+        }), "confirmation");
+      }
+      return true;
+    }
+    store.markRead(taskId);
+    return this.dispatchApprovedHermesTask(taskId, task.background, showOverlay);
+  }
+
+  /** Re-open the AgentSurfaceSpec produced by a completed background task, bound to its Hermes session. */
+  openBackgroundTaskSurface(taskId: string): boolean {
+    const store = this.getBackgroundTasks();
+    const task = store.get(taskId);
+    if (!task?.surface) return false;
+    store.markRead(taskId);
+    const convs = this.getAssistantConversations();
+    if (task.conversationId && task.conversationId !== convs.current().id && !convs.select(task.conversationId)) return false;
+    const source: AgentSurfaceSource = task.hermesSessionId
+      ? { kind: "hermes", sessionId: task.hermesSessionId }
+      : "hermes";
+    this.showAgentSurface(task.surface, source);
+    return true;
+  }
+
+  /**
+   * Resume a task's conversation & Hermes session. With `text`, sends immediately
+   * (used by phone continue-on-phone UI); without `text`, opens voice follow-up
+   * on the glasses bound to that task's Hermes session.
+   */
+  followUpBackgroundTask(taskId: string, text?: string, showOverlay = true): boolean {
+    const store = this.getBackgroundTasks();
+    const task = store.get(taskId);
+    if (!task) return false;
+    store.markRead(taskId);
+    const convs = this.getAssistantConversations();
+    if (task.conversationId && task.conversationId !== convs.current().id && !convs.select(task.conversationId)) return false;
+    const route: AssistantRoute = task.hermesSessionId
+      ? { kind: "hermes", sessionId: task.hermesSessionId }
+      : "hermes";
+    if (text && text.trim()) {
+      this.sendToAssistant(text.trim(), showOverlay, route);
+      return true;
+    }
+    if (!this.screenOn) this.wake("sidebar");
+    if (this.activeVoiceLayer || this.activeKeyboardLayer) return false;
+    const voice = new VoiceInputLayer({
+      actions: this.config.actions,
+      onClosed: () => {
+        if (this.activeVoiceLayer === voice) {
+          this.activeVoiceLayer = null;
+          voiceActivity.setActive(false);
+          this.noteUserActivity();
+          this.flushPendingAgentSurface();
+        }
+      },
+      dismiss: () => {
+        this.stack.popIfTop((top) => top === voice);
+      },
+      sendTargets: [
+        { id: "assistant", label: "Send to Hermes", onSend: (spoken) => this.sendToAssistant(spoken, true, route) },
+      ],
+      finishOnClick: true,
+    });
+    this.activeVoiceLayer = voice;
+    voiceActivity.setActive(true);
+    this.stack.push(voice);
+    voice.startCapture();
+    this.config.requestShellRender();
+    return true;
   }
 
   private buildAssistantContext(): AssistantContext {
@@ -2050,11 +2398,29 @@ class Shell {
       this.showAlert("The assistant is still working on the previous request");
       return;
     }
-    if (!this.screenOn) this.wake("sidebar");
+    if (route !== "assistant" && assistantConfirmDelegationSetting.get()) {
+      const classification = classifyHermesDelegation(text);
+      if (classification.consequential) {
+        const pending = this.registerPendingConfirmation({
+          task: text, background: false, reason: classification.reason ?? "Review request",
+          sessionId: typeof route === "object" ? route.sessionId : session.history().hermesSessionId ?? "",
+          conversationId: this.getAssistantConversations().current().id, source: "hermes-interaction",
+        });
+        if (showOverlay) this.showAgentSurface(pending.surface, "confirmation");
+        return;
+      }
+    }
+    if (showOverlay && !this.screenOn) this.wake("sidebar");
     if (!showOverlay || this.foregroundWindow()?.appId === "ai-chat") {
       this.runAssistantTurn(session, null, text, route);
       return;
     }
+    const layer = this.ensureAssistantLayer();
+    this.runAssistantTurn(session, layer, text, route);
+    this.config.requestShellRender();
+  }
+
+  private ensureAssistantLayer(): AssistantLayer {
     let layer = this.assistantLayer;
     if (layer && !this.stack.topMatches((top) => top === layer)) {
       // Lift an existing overlay above any surface so Thinking/cancel stays visible.
@@ -2067,8 +2433,8 @@ class Shell {
       const created = new AssistantLayer(this.config.actions, {
         onFollowUp: () => this.startAssistantFollowUp(),
         onCancel: () => this.assistantSession?.cancel(),
-        // The Hermes run carries on (and reports through an ambient card), so
-        // the overlay has nothing more to show.
+        // The Hermes run carries on (and reports through Activity + an ambient card),
+        // so the overlay has nothing more to show.
         onBackground: () => {
           if (this.assistantSession?.detachToBackground()) this.closeAssistantLayer();
         },
@@ -2086,8 +2452,98 @@ class Shell {
       this.assistantLayer = created;
       this.stack.push(created);
     }
-    this.runAssistantTurn(session, layer, text, route);
-    this.config.requestShellRender();
+    return layer;
+  }
+
+  private buildQuickActions(meta: AssistantTurnMeta | null, retry?: { text: string; route: AssistantRoute }): AssistantQuickAction[] {
+    const actions: AssistantQuickAction[] = [];
+    if (retry) {
+      actions.push({
+        id: "retry",
+        label: "Retry",
+        onSelect: () => this.sendToAssistant(retry.text, true, retry.route),
+      });
+    }
+    for (const hint of meta?.quickActions ?? []) {
+      if (hint.kind === "open-activity") {
+        actions.push({
+          id: hint.id,
+          label: hint.label,
+          onSelect: () => {
+            this.closeAssistantLayer();
+            this.openActivity();
+          },
+        });
+      } else {
+        actions.push({
+          id: hint.id,
+          label: hint.label,
+          onSelect: () => this.sendToAssistant(hint.utterance, true),
+        });
+      }
+    }
+    const attention = this.backgroundTasks?.hasAttention() ?? false;
+    if ((meta?.backgrounded || attention) && !actions.some((action) => action.id === "open-activity")) {
+      const count = (this.backgroundTasks?.activeCount() ?? 0) + (this.backgroundTasks?.unreadCount() ?? 0);
+      actions.push({
+        id: "open-activity",
+        label: count > 0 ? `Activity (${count})` : "Activity",
+        onSelect: () => {
+          this.closeAssistantLayer();
+          this.openActivity();
+        },
+      });
+    }
+    return actions;
+  }
+
+  private createTurnCallbacks(
+    layer: AssistantLayer | null,
+    retryTarget: { text: string; route: AssistantRoute },
+  ): AssistantTurnCallbacks {
+    let replySoFar = "";
+    const surfaceSeqBefore = this.surfaceApplySeq;
+    let surface: { spec: AgentSurfaceSpec; sessionId?: string } | null = null;
+    let lastMeta: AssistantTurnMeta | null = null;
+    return {
+      onTextDelta: (delta, textSoFar) => {
+        replySoFar = textSoFar;
+        layer?.onTextDelta(delta, textSoFar);
+        this.emitAssistantActivity({ phase: "streaming", text: textSoFar });
+      },
+      onToolActivity: (label) => layer?.onToolActivity(label),
+      onBackgroundAvailable: () => layer?.setCanBackground(true),
+      onSurface: (drawn, sessionId) => { surface = { spec: drawn, sessionId }; },
+      onTurnMeta: (meta) => {
+        lastMeta = { ...lastMeta, ...meta };
+        layer?.setTurnMeta?.(lastMeta);
+      },
+      onTurnDone: () => {
+        layer?.setQuickActions?.(this.buildQuickActions(lastMeta));
+        layer?.onTurnDone();
+        this.emitAssistantActivity({ phase: "done", text: replySoFar });
+        const toolDrewSurface = this.surfaceApplySeq !== surfaceSeqBefore;
+        if (!surface && !toolDrewSurface) return;
+        // Always remove the assistant overlay (never popThrough, which would
+        // destroy an open AgentSurfaceLayer sitting above it).
+        if (layer && layer === this.assistantLayer) this.removeAssistantLayerOnly();
+        if (surface) {
+          const isLocalConfirm = !!lastMeta?.awaitingConfirmationTaskId &&
+            surface.spec.id === DELEGATION_CONFIRM_SURFACE_PREFIX + lastMeta.awaitingConfirmationTaskId;
+          const source: AgentSurfaceSource = isLocalConfirm
+            ? "confirmation"
+            : surface.sessionId
+              ? { kind: "hermes", sessionId: surface.sessionId }
+              : "hermes";
+          this.showAgentSurface(surface.spec, source);
+        }
+      },
+      onError: (message) => {
+        layer?.setQuickActions?.(this.buildQuickActions(lastMeta, retryTarget));
+        layer?.onError(message);
+        this.emitAssistantActivity({ phase: "error", text: message });
+      },
+    };
   }
 
   /**
@@ -2100,39 +2556,8 @@ class Shell {
       route: AssistantRoute = "assistant"): void {
     if (session.isTurnActive()) return;
     layer?.startTurn();
-    let replySoFar = "";
-    const surfaceSeqBefore = this.surfaceApplySeq;
-    let surface: { spec: AgentSurfaceSpec; sessionId?: string } | null = null;
     this.emitAssistantActivity({ phase: "thinking", text: "" });
-    const callbacks: AssistantTurnCallbacks = {
-      onTextDelta: (delta, textSoFar) => {
-        replySoFar = textSoFar;
-        layer?.onTextDelta(delta, textSoFar);
-        this.emitAssistantActivity({ phase: "streaming", text: textSoFar });
-      },
-      onToolActivity: (label) => layer?.onToolActivity(label),
-      onBackgroundAvailable: () => layer?.setCanBackground(true),
-      onSurface: (drawn, sessionId) => { surface = { spec: drawn, sessionId }; },
-      onTurnDone: () => {
-        layer?.onTurnDone();
-        this.emitAssistantActivity({ phase: "done", text: replySoFar });
-        const toolDrewSurface = this.surfaceApplySeq !== surfaceSeqBefore;
-        if (!surface && !toolDrewSurface) return;
-        // Always remove the assistant overlay (never popThrough, which would
-        // destroy an open AgentSurfaceLayer sitting above it).
-        if (layer && layer === this.assistantLayer) this.removeAssistantLayerOnly();
-        if (surface) {
-          const source: AgentSurfaceSource = surface.sessionId
-            ? { kind: "hermes", sessionId: surface.sessionId }
-            : "hermes";
-          this.showAgentSurface(surface.spec, source);
-        }
-      },
-      onError: (message) => {
-        layer?.onError(message);
-        this.emitAssistantActivity({ phase: "error", text: message });
-      },
-    };
+    const callbacks = this.createTurnCallbacks(layer, { text, route });
     if (route === "hermes") {
       session.sendHermesInteraction(text, this.buildAssistantContext(), callbacks);
     } else if (typeof route === "object" && route.kind === "hermes") {
@@ -2140,6 +2565,25 @@ class Shell {
     } else {
       session.sendUtterance(text, this.buildAssistantContext(), callbacks);
     }
+  }
+
+  private runHermesTaskTurn(
+    session: AssistantSession,
+    layer: AssistantLayer | null,
+    options: {
+      task: string;
+      background: boolean;
+      sessionId?: string;
+      taskId?: string;
+      source?: BackgroundTaskSource;
+      requireSession?: boolean;
+    },
+  ): boolean {
+    layer?.startTurn();
+    this.emitAssistantActivity({ phase: "thinking", text: "" });
+    const route: AssistantRoute = options.sessionId ? { kind: "hermes", sessionId: options.sessionId } : "hermes";
+    const callbacks = this.createTurnCallbacks(layer, { text: options.task, route });
+    return session.dispatchHermesTask(options, this.buildAssistantContext(), callbacks);
   }
 
   /**
@@ -2212,20 +2656,37 @@ class Shell {
     return this.agentSurfaceLayer?.state() ?? { count: 0, top: null };
   }
 
-  /**
-   * A background Hermes run drew a surface. Its card is already posted; the
-   * surface opens too while the glasses are on and nothing is taking the
-   * user's voice or typing (if voice/keyboard is active, it queues until closed).
-   */
-  private presentBackgroundSurface(surface: AgentSurfaceSpec, sessionId?: string): void {
-    if (!this.screenOn || this.assistantSession?.isTurnActive()) return;
-    const source: AgentSurfaceSource = sessionId ? { kind: "hermes", sessionId } : "hermes";
-    this.showAgentSurface(surface, source);
-  }
-
   /** Report a tap on a surface to the agent that drew it: Hermes directly, else the assistant. */
   private onAgentSurfaceInteraction(event: AgentSurfaceInteraction, source: AgentSurfaceSource): void {
     this.noteUserActivity();
+    // Intercept local review/confirm/cancel card taps before any LLM/Hermes dispatch.
+    if (source === "confirmation") {
+      const parsed = event.kind === "action" && parseDelegationConfirmActionId(event.actionId);
+      if (parsed && event.surfaceId === DELEGATION_CONFIRM_SURFACE_PREFIX + parsed.taskId) {
+        this.resolvePendingDelegation(parsed.taskId, parsed.decision, true);
+      }
+      return;
+    }
+    const isHermesSource = source === "hermes" || (typeof source === "object" && source.kind === "hermes");
+    if (isHermesSource && assistantConfirmDelegationSetting.get()) {
+      const classification = classifySurfaceTapInteraction(event);
+      if (classification.consequential) {
+        const conv = this.getAssistantConversations().current();
+        const sessionId = typeof source === "object"
+          ? source.sessionId
+          : conv.session?.history?.().hermesSessionId ?? conv.history?.hermesSessionId ?? "";
+        const pending = this.registerPendingConfirmation({
+          task: formatSurfaceInteraction(event),
+          background: false,
+          reason: classification.reason ?? "Consequential tap action",
+          sessionId,
+          conversationId: conv.id ?? "",
+          source: "hermes-interaction",
+        });
+        this.showAgentSurface(pending.surface, "confirmation");
+        return;
+      }
+    }
     const route: AssistantRoute = typeof source === "object"
       ? source
       : source === "hermes" ? "hermes" : "assistant";
@@ -2375,6 +2836,9 @@ class Shell {
       case "voice-input":
         this.startVoiceInput();
         return;
+      case "activity":
+        this.openActivity();
+        return;
       case "brightness":
         this.stack.push(new BrightnessPickerLayer(() => {}));
         return;
@@ -2453,6 +2917,25 @@ class Shell {
 }
 
 export const shell = new Shell();
+
+const DEFAULT_BRIGHTNESS_LEVELS: readonly BrightnessSetting[] = ["2", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"];
+const NUMERIC_BRIGHTNESS_LEVELS = (Array.isArray(BRIGHTNESS_VALUES) ? BRIGHTNESS_VALUES : DEFAULT_BRIGHTNESS_LEVELS)
+  .filter((v): v is Exclude<BrightnessSetting, "auto"> => v !== "auto")
+  .map((v) => ({ setting: v, value: Number(v) }));
+
+function snapBrightnessPercent(target: number): Exclude<BrightnessSetting, "auto"> {
+  let best = NUMERIC_BRIGHTNESS_LEVELS[0]!;
+  let bestDiff = Math.abs(target - best.value);
+  for (let i = 1; i < NUMERIC_BRIGHTNESS_LEVELS.length; i++) {
+    const candidate = NUMERIC_BRIGHTNESS_LEVELS[i]!;
+    const diff = Math.abs(target - candidate.value);
+    if (diff < bestDiff) {
+      best = candidate;
+      bestDiff = diff;
+    }
+  }
+  return best.setting;
+}
 
 export function rawInputEventToInputEvent(event: RawInputEvent): InputEvent {
   return { ...makeInputEvent(rawInputEventToPayload(event)),

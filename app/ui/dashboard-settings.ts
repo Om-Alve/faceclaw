@@ -1173,6 +1173,22 @@ export const assistantHermesDelegationSetting = new ConfigSettingBoolean({
   description: "Let the assistant handle native glasses tools directly and delegate complex tasks to your Hermes agent.",
 });
 
+export const assistantFastPathSetting = new ConfigSettingBoolean({
+  id: "assistant-fast-path",
+  label: "Instant local commands",
+  storageKey: "assistant.fastPath",
+  defaultValue: true,
+  description: "Handle unambiguous timer, brightness, music, and navigation commands locally without waiting for a model call.",
+});
+
+export const assistantConfirmDelegationSetting = new ConfigSettingBoolean({
+  id: "assistant-confirm-delegation",
+  label: "Confirm sensitive tasks",
+  storageKey: "assistant.confirmDelegation",
+  defaultValue: true,
+  description: "Ask to confirm before sending consequential tasks (messaging, booking, buying, deleting) to Hermes. Once confirmed and sent, Hermes executes its own remote tools directly.",
+});
+
 export const assistantBridgeHostSetting = new ConfigSettingString({
   id: "assistant-bridge-host",
   label: "Bridge host",

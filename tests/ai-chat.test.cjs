@@ -28,6 +28,7 @@ function sessions() {
     '../prompts': { ASSISTANT_SYSTEM_PROMPT_BASE: '', buildAssistantSystemPrompt: () => '', describeAssistantContext: () => '' },
     './bridge-client': { assistantBridge: {} },
     './agent-surface': load('app/assistant/agent-surface.ts', {}), './hermes-delegation': {},
+    './local-fast-path': { matchLocalFastPath: () => null, runLocalFastPath: async () => ({ handled: false }) },
     './direct-backend': { DirectAssistantBackend: class { runTurn(options) {
       const turn = { ...options, cancelled: false };
       turns.push(turn);
@@ -314,7 +315,9 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = false, wake =
       endCapture() { voiceStops++; }
       pressReleased() { this.options.releases = (this.options.releases ?? 0) + 1; }
       onRemoved() { this.options.onClosed(); }
-    } }, './keyboard-input': {}, './voice-activity': { voiceActivity: { setActive() {} } }, './assistant': {},
+    } }, './keyboard-input': {}, './voice-activity': { voiceActivity: { setActive() {} } }, './activity-layer': {}, './assistant': {},
+    '../../assistant/background-tasks': { BACKGROUND_TASKS_STORAGE_KEY: 'assistant.backgroundTasks', BackgroundTaskStore: class { onChanged() { return () => {}; } hasAttention() { return false; } } },
+    '../../assistant/delegation-guard': { DELEGATION_CONFIRM_SURFACE_PREFIX: 'confirm-delegation-', parseDelegationConfirmActionId: () => null },
     '../../assistant/conversations': {}, '../../assistant/models': {}, '../../native/settings-store': {},
     '../../assistant/agent-surface': {}, './agent-surface-layer': {},
     '../notifications': {}, '../dashboard-settings': settings, './ambient-cards': {},

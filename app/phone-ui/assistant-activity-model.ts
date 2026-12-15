@@ -1,0 +1,114 @@
+import {
+  formatTaskDuration,
+  formatTaskStatusLabel,
+  isTerminalTaskStatus,
+  type BackgroundTaskRecord,
+  type BackgroundTaskStore,
+} from "../assistant/background-tasks";
+
+/**
+ * Pure presentation helpers for phone-side Assistant Activity and
+ * continue-on-phone views. NativeScript-free so it runs under plain Node tests.
+ */
+
+export type ActivityBannerState = {
+  visible: boolean;
+  title: string;
+  body: string;
+  moreSubtitle: string;
+};
+
+export type PhoneTaskPresentation = {
+  id: string;
+  title: string;
+  statusLabel: string;
+  meta: string;
+  body: string;
+  hasBody: boolean;
+  canConfirm: boolean;
+  canCancel: boolean;
+  canRetry: boolean;
+  canShowSurface: boolean;
+  canContinue: boolean;
+};
+
+export function summarizeActivityBanner(store: BackgroundTaskStore, nowMs = Date.now()): ActivityBannerState {
+  const tasks = store.list();
+  const pending = store.pendingConfirmationCount();
+  const running = store.runningCount();
+  const unread = store.unreadCount();
+  const top = tasks[0];
+
+  const subtitleParts: string[] = [];
+  if (pending > 0) subtitleParts.push(`${pending} confirm`);
+  if (running > 0) subtitleParts.push(`${running} running`);
+  if (unread > 0 && pending === 0) subtitleParts.push(`${unread} new`);
+  if (!subtitleParts.length && tasks.length > 0) subtitleParts.push(`${tasks.length} recent`);
+  const moreSubtitle = subtitleParts.length
+    ? subtitleParts.join(" · ")
+    : "Background tasks & continue on phone";
+
+  if (!store.hasAttention() || !top) {
+    return { visible: false, title: "", body: "", moreSubtitle };
+  }
+
+  let title = "Assistant activity";
+  if (pending > 0) {
+    title = pending === 1 ? "Hermes task needs confirmation" : `${pending} Hermes tasks need confirmation`;
+  } else if (running > 0) {
+    const elapsed = top.startedAtMs ? ` · ${formatTaskDuration(nowMs - top.startedAtMs)}` : "";
+    title = running === 1 ? `Hermes running${elapsed}` : `${running} Hermes tasks running`;
+  } else if (unread > 0) {
+    title = top.status === "failed"
+      ? "Hermes task failed"
+      : top.status === "interrupted"
+        ? "Hermes task interrupted"
+        : "Hermes task finished";
+  }
+
+  const body = top.status === "completed" && top.resultText
+    ? top.resultText
+    : top.error
+      ? `${top.summary} — ${top.error}`
+      : top.summary;
+
+  return { visible: true, title, body, moreSubtitle };
+}
+
+export function presentPhoneTask(task: BackgroundTaskRecord, nowMs = Date.now()): PhoneTaskPresentation {
+  const statusLabel = formatTaskStatusLabel(task.status);
+  const metaParts: string[] = [statusLabel];
+  if (task.status === "running" && task.startedAtMs) {
+    metaParts.push(formatTaskDuration(nowMs - task.startedAtMs));
+  } else if (task.startedAtMs && task.finishedAtMs) {
+    metaParts.push(formatTaskDuration(task.finishedAtMs - task.startedAtMs));
+  }
+  if (task.background) metaParts.push("Background");
+  if (task.confirmationReason && task.status === "awaiting_confirmation") {
+    metaParts.push(task.confirmationReason);
+  }
+
+  const bodyParts: string[] = [];
+  if (task.task !== task.summary) bodyParts.push(task.task);
+  if (task.status === "awaiting_confirmation") {
+    bodyParts.push("Once confirmed and sent, Hermes executes its own remote tools directly.");
+  }
+  if (task.resultText) bodyParts.push(task.resultText);
+  if (task.error) bodyParts.push(task.error);
+  const body = bodyParts.join("\n\n");
+
+  const terminal = isTerminalTaskStatus(task.status);
+  return {
+    id: task.id,
+    title: task.summary,
+    statusLabel,
+    meta: metaParts.join(" · "),
+    body,
+    hasBody: body.length > 0,
+    canConfirm: task.status === "awaiting_confirmation",
+    canCancel: task.status === "running" || task.status === "awaiting_confirmation",
+    canRetry: task.status === "failed" || task.status === "interrupted" || task.status === "cancelled",
+    canShowSurface: task.status === "completed" && Boolean(task.surface),
+    canContinue: terminal && Boolean(task.hermesSessionId),
+  };
+}

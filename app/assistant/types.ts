@@ -1,4 +1,5 @@
 import type { AgentSurfaceSpec } from "./agent-surface";
+import type { FastPathDomain, FastPathQuickActionHint } from "./local-fast-path";
 
 /**
  * Shared assistant types. Kept backend-agnostic so the UI (AssistantLayer)
@@ -19,6 +20,16 @@ export type AssistantContext = {
   headsetBattery: number | null;
 };
 
+/** Optional structured metadata emitted as a turn completes or transitions. */
+export type AssistantTurnMeta = {
+  fastPath?: boolean;
+  elapsedMs?: number;
+  domain?: FastPathDomain;
+  quickActions?: FastPathQuickActionHint[];
+  backgrounded?: boolean;
+  awaitingConfirmationTaskId?: string;
+};
+
 export type AssistantTurnCallbacks = {
   /** Streamed reply text (delta plus the full text so far). */
   onTextDelta: (delta: string, textSoFar: string) => void;
@@ -34,6 +45,8 @@ export type AssistantTurnCallbacks = {
    * Hermes session that drew it, so taps route back to the same session.
    */
   onSurface?: (surface: AgentSurfaceSpec, sessionId?: string) => void;
+  /** Optional metadata for fast-path timing, contextual follow-ups, or background handoff. */
+  onTurnMeta?: (meta: AssistantTurnMeta) => void;
 };
 
 /** A handle to an in-flight turn. */

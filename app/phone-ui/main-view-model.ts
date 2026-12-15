@@ -30,6 +30,7 @@ import { formatErrorMessage } from "../util/format-error";
 import { FACECLAW_VERSION } from "../version";
 import { screenHeight, screenWidth } from "../ui/shell/geometry";
 import { shell } from "../ui/shell/shell";
+import { summarizeActivityBanner } from "./assistant-activity-model";
 
 /** The paired glasses' screen aspect (4:3 on the G2, 27:11 on the RayNeo iO). */
 function lensAspectRatio(): number {
@@ -178,8 +179,45 @@ export class MainViewModel extends RemoteControlsViewModel {
       this.refreshDisplayControls();
       this.syncBleBandwidthPolling();
     }));
+    this.unsubscribers.push(shell.getBackgroundTasks().onChanged(() => {
+      this.refreshAssistantActivity();
+    }));
+    this.refreshAssistantActivity();
     this.syncBleBandwidthPolling();
     this.unsubscribers.push(() => this.stopBleBandwidthPolling());
+  }
+
+  private _assistantActivityBannerVisible = false;
+  private _assistantActivityBannerTitle = "";
+  private _assistantActivityBannerBody = "";
+  private _assistantActivityRowSubtitle = "Background tasks & continue on phone";
+
+  private refreshAssistantActivity(): void {
+    const state = summarizeActivityBanner(shell.getBackgroundTasks());
+    this._assistantActivityBannerVisible = state.visible;
+    this._assistantActivityBannerTitle = state.title;
+    this._assistantActivityBannerBody = state.body;
+    this._assistantActivityRowSubtitle = state.moreSubtitle;
+    this.notifyPropertyChange("assistantActivityBannerVisibility", this.assistantActivityBannerVisibility);
+    this.notifyPropertyChange("assistantActivityBannerTitle", this._assistantActivityBannerTitle);
+    this.notifyPropertyChange("assistantActivityBannerBody", this._assistantActivityBannerBody);
+    this.notifyPropertyChange("assistantActivityRowSubtitle", this._assistantActivityRowSubtitle);
+  }
+
+  get assistantActivityBannerVisibility(): "visible" | "collapse" {
+    return this._assistantActivityBannerVisible ? "visible" : "collapse";
+  }
+
+  get assistantActivityBannerTitle(): string {
+    return this._assistantActivityBannerTitle;
+  }
+
+  get assistantActivityBannerBody(): string {
+    return this._assistantActivityBannerBody;
+  }
+
+  get assistantActivityRowSubtitle(): string {
+    return this._assistantActivityRowSubtitle;
   }
 
   /** Detach from the controller and settings; the page calls this when it lets go of the model. */
@@ -980,6 +1018,11 @@ export class MainViewModel extends RemoteControlsViewModel {
       moduleName: "phone-ui/permissions-page",
       context: { onboarding: false },
     });
+  }
+
+  /** Inspect background Hermes tasks, pending confirmations, and continue conversations on phone. */
+  onAssistantActivityTap(): void {
+    Frame.topmost()?.navigate("phone-ui/assistant-activity-page");
   }
 
   /** Review saved caption sessions; works without a glasses connection. */

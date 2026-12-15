@@ -104,6 +104,7 @@ export function createMainPage(): Page {
     })
     add('Pair glasses', () => { void navigateDevicePage('phone-ui/onboarding-unpair-page') })
     add('Permissions', () => Frame.topmost()?.navigate({ moduleName: 'phone-ui/permissions-page' }))
+    add('Assistant & Activity', () => Frame.topmost()?.navigate({ moduleName: 'phone-ui/assistant-activity-page' }))
     // Keep Android's menu order/text. These services still require Android;
     // disabled items make the platform limitation visible without dead actions.
     add('Conversations', null)

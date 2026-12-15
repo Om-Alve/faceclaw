@@ -1,6 +1,7 @@
 import { HERMES_AGENT_MODEL, streamHermesChat } from "../native/hermes";
-import { postAmbientCard } from "../ui/shell/ambient-cards";
+import { dismissAmbientCard, postAmbientCard } from "../ui/shell/ambient-cards";
 import { summarizeAgentSurface, surfaceReply, type AgentSurfaceSpec } from "./agent-surface";
+import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
 import type { ToolSpec } from "./tool-registry";
 
 /**
@@ -74,9 +75,20 @@ export const HERMES_DELEGATE_TOOL_SPEC: DelegateToolSpec = {
         type: "boolean",
         description: "True for slow or multi-step tasks (sending messages, booking tickets, research): Hermes works on it asynchronously and the user is notified when it finishes.",
       },
+      confirm: {
+        type: "boolean",
+        description: "True when the task has real-world side effects (sending messages, booking, buying, deleting, or changing external accounts) and should be reviewed by the user before dispatch.",
+      },
     },
     required: ["task"],
   },
+};
+
+export type DelegationConfirmationRequest = {
+  task: string;
+  background: boolean;
+  reason: string;
+  sessionId: string;
 };
 
 /** What a delegated run needs, supplied by the session for each turn. */
@@ -85,6 +97,8 @@ export type HermesDelegation = {
   apiKey: string;
   /** The conversation's server-side Hermes session. */
   sessionId: string;
+  /** Conversation ID in AssistantConversations for durable Activity linking. */
+  conversationId?: string;
   /** HERMES_SYSTEM_PROMPT plus the device context. */
   system: string;
   /**
@@ -93,15 +107,24 @@ export type HermesDelegation = {
    * along with the Hermes `sessionId` that drew it.
    */
   onBackgroundComplete: (task: string, text: string, surface?: AgentSurfaceSpec | null, sessionId?: string) => void;
+  /** Durable background task store; when supplied, background/detached runs are tracked persistently. */
+  taskStore?: BackgroundTaskStore;
+  /** Gate consequential delegations behind a client-side review card before dispatch. */
+  confirmConsequential?: boolean;
+  /** Build & register a pending confirmation card; returns the task id and card to display. */
+  onConfirmationRequired?: (request: DelegationConfirmationRequest) => {
+    taskId: string;
+    surface: AgentSurfaceSpec;
+  };
 };
 
-export type HermesDelegateRequest = { task: string; background: boolean };
+export type HermesDelegateRequest = { task: string; background: boolean; confirm: boolean };
 
 /** The tool call's arguments, or null without a task. */
 export function parseHermesDelegateInput(input: unknown): HermesDelegateRequest | null {
-  const args = (input ?? {}) as { task?: unknown; background?: unknown };
+  const args = (input ?? {}) as { task?: unknown; background?: unknown; confirm?: unknown };
   const task = typeof args.task === "string" ? args.task.trim() : "";
-  return task ? { task, background: args.background === true } : null;
+  return task ? { task, background: args.background === true, confirm: args.confirm === true } : null;
 }
 
 export type HermesTaskSink = {
@@ -113,6 +136,8 @@ export type HermesTaskSink = {
 export type HermesTaskHandle = {
   /** The Hermes server-side session ID assigned to this run. */
   readonly sessionId: string;
+  /** Durable task id in BackgroundTaskStore once tracked, if any. */
+  readonly taskId?: string;
   /** Stop the run (aborting the Hermes request). */
   cancel(): void;
   /** Keep the run going without its foreground listener; it reports like a background run. */
@@ -126,9 +151,16 @@ export type StartHermesTaskOptions = {
    * instead of forking onto a fresh session that hasn't seen the surface.
    */
   requireSession?: boolean;
+  /** Reuse an already-created durable task record (e.g. confirmed or retried from Activity). */
+  existingTaskId?: string;
+  /** Origin recorded on the durable task when backgrounded or detached. */
+  source?: BackgroundTaskSource;
 };
 
 const busySessions = new Set<string>();
+export function isHermesSessionBusy(sessionId: string): boolean {
+  return busySessions.has(sessionId);
+}
 let taskSequence = 0;
 
 /** Run a task on Hermes, reporting to `sink` until detached. */
@@ -152,6 +184,8 @@ export function startHermesTask(
   let listener = sink;
   let finished = false;
   let deadline: ReturnType<typeof setTimeout> | null = null;
+  let trackedTaskId: string | undefined = options.existingTaskId;
+  const cardId = `hermes-${sequence}`;
   const finish = (): boolean => {
     if (finished) return false;
     finished = true;
@@ -179,14 +213,60 @@ export function startHermesTask(
     },
   });
 
+  const cancelStream = () => {
+    if (finish()) {
+      stream.cancel();
+      dismissAmbientCard?.(cardId);
+    }
+  };
+
+  if (trackedTaskId && delegation.taskStore) {
+    delegation.taskStore.markRunning(trackedTaskId, {
+      hermesSessionId: sessionId,
+      background: false,
+      source: options.source ?? "hermes-delegate",
+    });
+    delegation.taskStore.attachLiveCancel(trackedTaskId, () => {
+      if (finished) return;
+      cancelStream();
+      sink.onError("Cancelled.");
+    });
+  }
+
   return {
     sessionId,
+    get taskId() {
+      return trackedTaskId;
+    },
     cancel: () => {
-      if (finish()) stream.cancel();
+      cancelStream();
+      if (trackedTaskId && delegation.taskStore) {
+        delegation.taskStore.cancelTask(trackedTaskId);
+      }
     },
     detach: () => {
       if (finished) return;
-      listener = backgroundSink(delegation, task, sequence, sessionId);
+      const store = delegation.taskStore;
+      if (store) {
+        if (trackedTaskId) {
+          store.markRunning(trackedTaskId, {
+            hermesSessionId: sessionId,
+            background: true,
+            source: options.source ?? "hermes-detached",
+          });
+        } else {
+          trackedTaskId = store.createTask({
+            task,
+            status: "running",
+            source: options.source ?? "hermes-detached",
+            conversationId: delegation.conversationId ?? "",
+            hermesSessionId: sessionId,
+            background: true,
+          }).id;
+        }
+        store.attachLiveCancel(trackedTaskId, cancelStream);
+      }
+      listener = backgroundSink(delegation, task, cardId, sessionId, trackedTaskId);
       // Carry over the remaining budget from when the task actually started.
       const remainingMs = Math.max(0, MAX_TURN_MS_HERMES - (Date.now() - startedAtMs));
       deadline = setTimeout(() => {
@@ -198,17 +278,42 @@ export function startHermesTask(
   };
 }
 
-/** Start a task that reports only through an ambient card and the conversation. */
-export function startHermesBackgroundTask(delegation: HermesDelegation, task: string): HermesTaskHandle {
-  const handle = startHermesTask(delegation, task, { onTextDelta: () => {}, onDone: () => {}, onError: () => {} });
+/** Start a task that reports only through an ambient card, Activity, and the conversation. */
+export function startHermesBackgroundTask(
+  delegation: HermesDelegation,
+  task: string,
+  options: StartHermesTaskOptions = {},
+): HermesTaskHandle {
+  const handle = startHermesTask(
+    delegation,
+    task,
+    { onTextDelta: () => {}, onDone: () => {}, onError: () => {} },
+    { ...options, source: options.source ?? "hermes-delegate" },
+  );
   handle.detach();
   return handle;
 }
 
-function backgroundSink(delegation: HermesDelegation, task: string, sequence: number, sessionId: string): HermesTaskSink {
-  const report = (title: string, text: string, cardText = text, surface: AgentSurfaceSpec | null = null) => {
+function backgroundSink(
+  delegation: HermesDelegation,
+  task: string,
+  cardId: string,
+  sessionId: string,
+  trackedTaskId?: string,
+): HermesTaskSink {
+  const report = (
+    title: string,
+    text: string,
+    failed: boolean,
+    cardText = text,
+    surface: AgentSurfaceSpec | null = null,
+  ) => {
+    if (trackedTaskId && delegation.taskStore) {
+      if (failed) delegation.taskStore.markFailed(trackedTaskId, text, sessionId);
+      else delegation.taskStore.markCompleted(trackedTaskId, text, surface, sessionId);
+    }
     postAmbientCard({
-      id: `hermes-${sequence}`,
+      id: cardId,
       title,
       lines: wrapCardLines(cardText),
       expiresAtMs: Date.now() + HERMES_CARD_TTL_MS,
@@ -219,9 +324,15 @@ function backgroundSink(delegation: HermesDelegation, task: string, sequence: nu
     onTextDelta: () => {},
     onDone: (text) => {
       const reply = surfaceReply(text);
-      report(HERMES_CARD_TITLE, reply.recordText, reply.surface ? summarizeAgentSurface(reply.surface) : reply.recordText, reply.surface);
+      report(
+        HERMES_CARD_TITLE,
+        reply.recordText,
+        false,
+        reply.surface ? summarizeAgentSurface(reply.surface) : reply.recordText,
+        reply.surface,
+      );
     },
-    onError: (message) => report(HERMES_CARD_FAILED_TITLE, message),
+    onError: (message) => report(HERMES_CARD_FAILED_TITLE, message, true),
   };
 }
 

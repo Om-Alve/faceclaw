@@ -208,9 +208,9 @@ export class AgentSurfaceLayer implements Layer {
       for (const item of spec.items) checked.set(item.id, entry.checked.get(item.id) ?? item.checked === true);
     }
     entry.checked = checked;
-    const pages = spec.kind === "briefing" ? spec.pages.length : 1;
-    entry.pageIndex = Math.max(0, Math.min(pages - 1, entry.pageIndex));
+    if (entry.spec.kind !== spec.kind) entry.pageIndex = 0;
     entry.spec = spec;
+    entry.pageIndex = Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
     entry.source = source;
   }
 
@@ -255,7 +255,8 @@ export class AgentSurfaceLayer implements Layer {
     const spec = entry.spec;
     const totalPages = this.pageCount(entry, font, inner);
     if (entry.pageIndex >= totalPages) entry.pageIndex = Math.max(0, totalPages - 1);
-    const indicator = totalPages > 1 ? `${entry.pageIndex + 1}/${totalPages}` : "";
+    const pageHint = spec.kind === "metrics" && entry.menu ? `${GESTURE_SCROLL} ` : "";
+    const indicator = totalPages > 1 ? `${pageHint}${entry.pageIndex + 1}/${totalPages}` : "";
     const indicatorWidth = indicator ? Math.ceil(font.measureText(indicator)) : 0;
     image.drawText(font, inner.x, inner.y, truncateText(font, spec.title, inner.width - indicatorWidth - SECTION_GAP), TITLE_VALUE);
     if (indicator) image.drawText(font, inner.x + inner.width - indicatorWidth, inner.y, indicator, DIM_VALUE);
@@ -448,28 +449,23 @@ export class AgentSurfaceLayer implements Layer {
       this.handleBriefingInput(entry, event);
       return;
     }
-    if (entry.spec.kind === "metrics" && !entry.menu) {
-      const totalPages = this.currentPageCount(entry);
-      if (event.type === "scroll-down" || event.type === "swipe-down") {
-        entry.pageIndex = Math.min(totalPages - 1, entry.pageIndex + 1);
-        this.actions.requestRender();
-        return;
-      }
-      if (event.type === "scroll-up" || event.type === "swipe-up") {
-        entry.pageIndex = Math.max(0, entry.pageIndex - 1);
-        this.actions.requestRender();
-        return;
-      }
-    }
     switch (event.type) {
       case "scroll-up":
       case "swipe-up":
-        entry.menu?.moveSelection(-1);
-        break;
       case "scroll-down":
-      case "swipe-down":
-        entry.menu?.moveSelection(1);
+      case "swipe-down": {
+        const delta = event.type === "scroll-up" || event.type === "swipe-up" ? -1 : 1;
+        const menu = entry.menu;
+        // Ring input has one scroll axis. Advance the tiles as the action list wraps.
+        if (entry.spec.kind === "metrics" && (!menu || menu.selectedIndex === (delta > 0 ? menu.items.length - 1 : 0))) {
+          const pages = this.currentPageCount(entry);
+          entry.pageIndex = menu
+            ? (entry.pageIndex + delta + pages) % pages
+            : Math.max(0, Math.min(pages - 1, entry.pageIndex + delta));
+        }
+        menu?.moveSelection(delta);
         break;
+      }
       case "click":
       case "swipe-right":
         this.activate(entry);

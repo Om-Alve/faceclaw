@@ -1,0 +1,464 @@
+import type { AgentSurfaceSpec } from "./agent-surface";
+
+/**
+ * Durable store for assistant background tasks and pre-dispatch Hermes
+ * confirmations. Persisted through an injected storage callback (settings-store
+ * in production) without credentials so it runs cleanly under plain Node tests
+ * and survives app restarts.
+ *
+ * Honesty about process restarts: Hermes runs are driven by open HTTP/SSE
+ * streams from the phone, and Hermes's OpenAI-compatible API has no server-side
+ * task-reattach endpoint. When the phone process restarts, any task that was
+ * "running" (or "awaiting_confirmation") is therefore marked "interrupted" on
+ * load rather than pretending it is still live.
+ */
+
+export const BACKGROUND_TASKS_STORAGE_KEY = "assistant.backgroundTasks";
+const MAX_PERSISTED_TASKS = 40;
+const SUMMARY_MAX_CHARS = 56;
+const ELLIPSIS = "…";
+
+export const INTERRUPTED_RUNNING_ERROR =
+  "Interrupted when Faceclaw restarted. Remote Hermes streams cannot reattach after a restart; retry or ask Hermes for status.";
+export const INTERRUPTED_CONFIRMATION_ERROR =
+  "Interrupted when Faceclaw restarted before confirmation. Nothing was sent to Hermes.";
+export const CANCELLED_BEFORE_DISPATCH_ERROR = "Cancelled before sending to Hermes.";
+export const CANCELLED_BY_USER_ERROR = "Cancelled by user.";
+
+export type BackgroundTaskStatus =
+  | "awaiting_confirmation"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export type BackgroundTaskSource = "hermes-delegate" | "hermes-interaction" | "hermes-detached";
+
+export type BackgroundTaskRecord = {
+  id: string;
+  /** Full task instruction (or formatted tap interaction) for Hermes. */
+  task: string;
+  /** Compact one-line summary for Activity lists and ambient cards. */
+  summary: string;
+  status: BackgroundTaskStatus;
+  source: BackgroundTaskSource;
+  /** Conversation ID in AssistantConversations that owns this task. */
+  conversationId: string;
+  /** Exact server-side Hermes session ID for session-bound resume and surface taps. */
+  hermesSessionId: string;
+  /** Whether the user/model requested background execution. */
+  background: boolean;
+  /** Why pre-dispatch confirmation was requested, when gated. */
+  confirmationReason?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  startedAtMs?: number;
+  finishedAtMs?: number;
+  resultText?: string;
+  error?: string;
+  surface?: AgentSurfaceSpec | null;
+  /** True until the user views Activity or opens/clears the item. */
+  unread: boolean;
+};
+
+export type ConfirmationDecision = "confirm" | "background" | "cancel";
+
+export type CreateBackgroundTaskInput = {
+  id?: string;
+  task: string;
+  summary?: string;
+  status: "awaiting_confirmation" | "running";
+  source: BackgroundTaskSource;
+  conversationId: string;
+  hermesSessionId: string;
+  background: boolean;
+  confirmationReason?: string;
+};
+
+type PersistedPayload = {
+  version: 1;
+  tasks: BackgroundTaskRecord[];
+};
+
+const VALID_STATUSES: readonly BackgroundTaskStatus[] = [
+  "awaiting_confirmation",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+];
+
+const VALID_SOURCES: readonly BackgroundTaskSource[] = [
+  "hermes-delegate",
+  "hermes-interaction",
+  "hermes-detached",
+];
+
+export function summarizeTaskLabel(task: string, maxChars = SUMMARY_MAX_CHARS): string {
+  const singleLine = task.replace(/\s+/g, " ").trim();
+  if (singleLine.length <= maxChars) return singleLine;
+  return singleLine.slice(0, Math.max(1, maxChars - ELLIPSIS.length)).trimEnd() + ELLIPSIS;
+}
+
+export function isTerminalTaskStatus(status: BackgroundTaskStatus): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled" || status === "interrupted";
+}
+
+export function formatTaskDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remSeconds = seconds % 60;
+  if (minutes < 60) return remSeconds > 0 ? `${minutes}m ${remSeconds}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+}
+
+export function formatTaskStatusLabel(status: BackgroundTaskStatus): string {
+  switch (status) {
+    case "awaiting_confirmation":
+      return "Confirm";
+    case "running":
+      return "Running";
+    case "completed":
+      return "Done";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    case "interrupted":
+      return "Interrupted";
+  }
+}
+
+export class BackgroundTaskStore {
+  private readonly tasks: BackgroundTaskRecord[] = [];
+  private readonly liveCancels = new Map<string, () => void>();
+  private readonly listeners = new Set<() => void>();
+  private sequence = 0;
+
+  constructor(
+    private readonly persist: (value: string) => void = () => {},
+    saved = "",
+    private readonly now: () => number = Date.now,
+  ) {
+    let recovered = false;
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved) as Partial<PersistedPayload>;
+        if (Array.isArray(parsed.tasks)) {
+          const ts = this.now();
+          for (const raw of parsed.tasks) {
+            const record = sanitizeRecord(raw);
+            if (!record) continue;
+            if (record.status === "running") {
+              record.status = "interrupted";
+              record.updatedAtMs = ts;
+              record.finishedAtMs = ts;
+              record.error = INTERRUPTED_RUNNING_ERROR;
+              record.unread = true;
+              recovered = true;
+            } else if (record.status === "awaiting_confirmation") {
+              record.status = "interrupted";
+              record.updatedAtMs = ts;
+              record.finishedAtMs = ts;
+              record.error = INTERRUPTED_CONFIRMATION_ERROR;
+              record.unread = true;
+              recovered = true;
+            }
+            this.tasks.push(record);
+          }
+          this.trim();
+        }
+      } catch {
+        // Ignore corrupt or uninitialized persisted JSON.
+      }
+    }
+    if (recovered) {
+      this.save();
+    }
+  }
+
+  onChanged(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Ordered with awaiting_confirmation first, then running, then newest-first by update time. */
+  list(): readonly BackgroundTaskRecord[] {
+    return [...this.tasks].sort((a, b) => {
+      const rankDiff = statusSortRank(a.status) - statusSortRank(b.status);
+      if (rankDiff !== 0) return rankDiff;
+      return b.updatedAtMs - a.updatedAtMs;
+    });
+  }
+
+  get(id: string): BackgroundTaskRecord | null {
+    return this.tasks.find((task) => task.id === id) ?? null;
+  }
+
+  runningCount(): number {
+    return this.tasks.filter((task) => task.status === "running").length;
+  }
+
+  pendingConfirmationCount(): number {
+    return this.tasks.filter((task) => task.status === "awaiting_confirmation").length;
+  }
+
+  unreadCount(): number {
+    return this.tasks.filter((task) => task.unread).length;
+  }
+
+  activeCount(): number {
+    return this.tasks.filter((task) => task.status === "running" || task.status === "awaiting_confirmation").length;
+  }
+
+  /** True when the glasses chrome or System menu should surface an unobtrusive Activity cue. */
+  hasAttention(): boolean {
+    return this.activeCount() > 0 || this.unreadCount() > 0;
+  }
+
+  createTask(input: CreateBackgroundTaskInput): BackgroundTaskRecord {
+    const ts = this.now();
+    const id = input.id?.trim() || `task-${ts.toString(36)}-${(++this.sequence).toString(36)}`;
+    const record: BackgroundTaskRecord = {
+      id,
+      task: input.task.trim(),
+      summary: input.summary?.trim() || summarizeTaskLabel(input.task),
+      status: input.status,
+      source: input.source,
+      conversationId: input.conversationId,
+      hermesSessionId: input.hermesSessionId,
+      background: input.background,
+      ...(input.confirmationReason ? { confirmationReason: input.confirmationReason } : {}),
+      createdAtMs: ts,
+      updatedAtMs: ts,
+      ...(input.status === "running" ? { startedAtMs: ts } : {}),
+      unread: input.status === "awaiting_confirmation",
+    };
+    this.tasks.unshift(record);
+    this.trim();
+    this.changed();
+    return record;
+  }
+
+  attachLiveCancel(id: string, cancel: () => void): void {
+    const task = this.get(id);
+    if (!task || task.status !== "running") return;
+    this.liveCancels.set(id, cancel);
+  }
+
+  requestRetryConfirmation(id: string, reason: string): boolean {
+    const task = this.get(id);
+    if (!task || !isTerminalTaskStatus(task.status) || task.status === "completed") return false;
+    task.status = "awaiting_confirmation";
+    task.confirmationReason = reason;
+    task.updatedAtMs = this.now();
+    task.unread = true;
+    task.finishedAtMs = undefined;
+    this.changed();
+    return true;
+  }
+
+  /** Transition an awaiting_confirmation (or existing) task to running with its assigned Hermes session. */
+  markRunning(id: string, options: { hermesSessionId?: string; background?: boolean; source?: BackgroundTaskSource } = {}): BackgroundTaskRecord | null {
+    const task = this.get(id);
+    if (!task) return null;
+    const ts = this.now();
+    if (task.status !== "running") task.startedAtMs = ts;
+    task.status = "running";
+    if (options.hermesSessionId) task.hermesSessionId = options.hermesSessionId;
+    if (options.background !== undefined) task.background = options.background;
+    if (options.source) task.source = options.source;
+    task.updatedAtMs = ts;
+    task.finishedAtMs = undefined;
+    task.error = undefined;
+    task.unread = false;
+    this.changed();
+    return task;
+  }
+
+  markCompleted(
+    id: string,
+    resultText: string,
+    surface: AgentSurfaceSpec | null = null,
+    hermesSessionId?: string,
+  ): BackgroundTaskRecord | null {
+    const task = this.get(id);
+    if (!task || isTerminalTaskStatus(task.status)) return null;
+    this.liveCancels.delete(id);
+    const ts = this.now();
+    task.status = "completed";
+    if (hermesSessionId) task.hermesSessionId = hermesSessionId;
+    task.resultText = resultText;
+    task.surface = surface ?? null;
+    task.error = undefined;
+    task.updatedAtMs = ts;
+    task.finishedAtMs = ts;
+    task.unread = true;
+    this.changed();
+    return task;
+  }
+
+  markFailed(id: string, error: string, hermesSessionId?: string): BackgroundTaskRecord | null {
+    const task = this.get(id);
+    if (!task || isTerminalTaskStatus(task.status)) return null;
+    this.liveCancels.delete(id);
+    const ts = this.now();
+    task.status = "failed";
+    if (hermesSessionId) task.hermesSessionId = hermesSessionId;
+    task.error = error;
+    task.updatedAtMs = ts;
+    task.finishedAtMs = ts;
+    task.unread = true;
+    this.changed();
+    return task;
+  }
+
+  /** Cancel a running or awaiting_confirmation task, aborting any live Hermes stream. */
+  cancelTask(id: string): boolean {
+    const task = this.get(id);
+    if (!task) return false;
+    const pending = task.status === "awaiting_confirmation";
+    if (!pending && task.status !== "running") return false;
+    const cancel = this.liveCancels.get(id);
+    this.liveCancels.delete(id);
+    const ts = this.now();
+    task.status = "cancelled";
+    task.error = pending ? CANCELLED_BEFORE_DISPATCH_ERROR : CANCELLED_BY_USER_ERROR;
+    task.updatedAtMs = ts;
+    task.finishedAtMs = ts;
+    task.unread = false;
+    this.changed();
+    try {
+      cancel?.();
+    } catch (error) {
+      console.warn("background task cancel failed", error);
+    }
+    return true;
+  }
+
+  markRead(id: string): void {
+    const task = this.get(id);
+    if (!task || !task.unread) return;
+    task.unread = false;
+    this.changed();
+  }
+
+  markAllRead(): void {
+    let dirty = false;
+    for (const task of this.tasks) {
+      if (task.unread && task.status !== "awaiting_confirmation") {
+        task.unread = false;
+        dirty = true;
+      }
+    }
+    if (dirty) this.changed();
+  }
+
+  removeTask(id: string): boolean {
+    const index = this.tasks.findIndex((task) => task.id === id);
+    if (index < 0) return false;
+    const task = this.tasks[index]!;
+    if (task.status === "running" || task.status === "awaiting_confirmation") {
+      this.cancelTask(id);
+    }
+    const afterIndex = this.tasks.findIndex((item) => item.id === id);
+    if (afterIndex >= 0) this.tasks.splice(afterIndex, 1);
+    this.changed();
+    return true;
+  }
+
+  clearFinished(): number {
+    const before = this.tasks.length;
+    for (let i = this.tasks.length - 1; i >= 0; i--) {
+      if (isTerminalTaskStatus(this.tasks[i]!.status)) {
+        this.tasks.splice(i, 1);
+      }
+    }
+    const removed = before - this.tasks.length;
+    if (removed > 0) this.changed();
+    return removed;
+  }
+
+  private trim(): void {
+    if (this.tasks.length <= MAX_PERSISTED_TASKS) return;
+    // Drop oldest terminal tasks first, never dropping active running/pending tasks.
+    const ordered = this.list();
+    const keepIds = new Set<string>();
+    for (const task of ordered) {
+      if (!isTerminalTaskStatus(task.status) || keepIds.size < MAX_PERSISTED_TASKS) {
+        keepIds.add(task.id);
+      }
+    }
+    for (let i = this.tasks.length - 1; i >= 0; i--) {
+      if (!keepIds.has(this.tasks[i]!.id)) {
+        this.tasks.splice(i, 1);
+      }
+    }
+  }
+
+  private save(): void {
+    const payload: PersistedPayload = { version: 1, tasks: this.tasks };
+    try {
+      this.persist(JSON.stringify(payload));
+    } catch (error) {
+      console.warn("background task persist failed", error);
+    }
+  }
+
+  private changed(): void {
+    this.save();
+    for (const listener of Array.from(this.listeners)) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn("background task listener failed", error);
+      }
+    }
+  }
+}
+
+function statusSortRank(status: BackgroundTaskStatus): number {
+  switch (status) {
+    case "awaiting_confirmation":
+      return 0;
+    case "running":
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+function sanitizeRecord(raw: unknown): BackgroundTaskRecord | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  if (typeof item.id !== "string" || !item.id.trim()) return null;
+  if (typeof item.task !== "string" || !item.task.trim()) return null;
+  if (!VALID_STATUSES.includes(item.status as BackgroundTaskStatus)) return null;
+  if (!VALID_SOURCES.includes(item.source as BackgroundTaskSource)) return null;
+  const createdAtMs = typeof item.createdAtMs === "number" && Number.isFinite(item.createdAtMs) ? item.createdAtMs : Date.now();
+  const updatedAtMs = typeof item.updatedAtMs === "number" && Number.isFinite(item.updatedAtMs) ? item.updatedAtMs : createdAtMs;
+  return {
+    id: item.id,
+    task: item.task,
+    summary: typeof item.summary === "string" && item.summary.trim() ? item.summary.trim() : summarizeTaskLabel(item.task),
+    status: item.status as BackgroundTaskStatus,
+    source: item.source as BackgroundTaskSource,
+    conversationId: typeof item.conversationId === "string" ? item.conversationId : "",
+    hermesSessionId: typeof item.hermesSessionId === "string" ? item.hermesSessionId : "",
+    background: item.background === true,
+    ...(typeof item.confirmationReason === "string" && item.confirmationReason ? { confirmationReason: item.confirmationReason } : {}),
+    createdAtMs,
+    updatedAtMs,
+    ...(typeof item.startedAtMs === "number" && Number.isFinite(item.startedAtMs) ? { startedAtMs: item.startedAtMs } : {}),
+    ...(typeof item.finishedAtMs === "number" && Number.isFinite(item.finishedAtMs) ? { finishedAtMs: item.finishedAtMs } : {}),
+    ...(typeof item.resultText === "string" ? { resultText: item.resultText } : {}),
+    ...(typeof item.error === "string" ? { error: item.error } : {}),
+    ...(item.surface && typeof item.surface === "object" ? { surface: item.surface as AgentSurfaceSpec } : {}),
+    unread: item.unread === true,
+  };
+}
