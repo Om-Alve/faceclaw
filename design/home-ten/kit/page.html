@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Faceclaw home: ten designs</title>
+<style>
+/*FONTS*/
+:root{--lens:#7dffa3}
+body{margin:0;font-family:var(--font-sans,system-ui);color:var(--foreground,#e8e8e8)}
+.wrap{max-width:1040px}
+.lens{position:relative;aspect-ratio:4/3;background:#000;border-radius:var(--radius,10px);overflow:hidden;color:var(--lens)}
+.lens svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.lens svg text{fill:currentColor}
+.photo .lens{background:center/cover url("/*PHOTO*/")}.photo .lens svg{mix-blend-mode:screen}
+.tabs{display:flex;gap:18px;margin:0 0 14px}.tabs:empty{display:none}.tabs button{all:unset;cursor:pointer;font-size:16px;color:var(--muted-foreground,#9a9a9a);padding:4px 0}.tabs button[aria-pressed=true]{color:var(--foreground,#fff);font-weight:600;box-shadow:0 2px 0 var(--primary,#7dffa3)}.tabs button:focus-visible{outline:2px solid var(--ring,#8af);outline-offset:3px}
+.pick{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.pick button{all:unset;cursor:pointer;display:block;font-size:13px;color:var(--muted-foreground,#9a9a9a)}
+.pick .lens{border-radius:6px;margin-bottom:5px}
+.pick button[aria-pressed=true]{color:var(--foreground,#fff);font-weight:600}.pick button[aria-pressed=true] .lens{outline:2px solid var(--primary,#7dffa3);outline-offset:2px}
+.pick button:focus-visible .lens{outline:2px solid var(--ring,#8af);outline-offset:2px}
+h2{font-size:24px;margin:28px 0 6px;font-weight:600}p{margin:0 0 8px;font-size:15px;line-height:1.5;max-width:68ch}
+.pc{color:var(--muted-foreground,#9a9a9a);font-size:14px}
+.pad{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px}
+.pad button{font:500 13px var(--font-sans,system-ui);color:var(--foreground,#eee);background:var(--secondary,#2a2a2a);border:1px solid var(--border,#444);border-radius:calc(var(--radius,10px) - 2px);padding:9px 12px;cursor:pointer}
+.pad button:hover{background:var(--accent,#383838)}.pad button:focus-visible{outline:2px solid var(--ring,#8af);outline-offset:2px}
+.say{min-height:22px;font-size:14px;color:var(--muted-foreground,#9a9a9a)}
+.all{display:grid;grid-template-columns:repeat(2,1fr);gap:14px 12px;margin-top:10px}
+.all figure{margin:0}.all figcaption{font-size:13px;color:var(--muted-foreground,#9a9a9a);margin-top:5px}
+h3{font-size:15px;margin:24px 0 0;font-weight:600}
+@media(max-width:520px){.pick{grid-template-columns:repeat(2,1fr)}.all{grid-template-columns:1fr}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><!--SYMBOLS-->
+<linearGradient id="eg"><stop offset="0" stop-color="#000"/><stop offset=".12" stop-color="#fff"/><stop offset=".88" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+<mask id="edge" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="480"><rect width="640" height="480" fill="url(#eg)"/></mask></defs></svg>
+<div class="wrap" id="wrap">
+  <div class="tabs" id="tabs"></div>
+  <div class="pick" id="pick"></div>
+  <h2 id="name"></h2><p id="idea"></p><p class="pc" id="pc"></p>
+  <div class="lens" id="live" style="margin-top:14px"><svg viewBox="0 0 640 480"></svg></div>
+  <div class="pad" id="pad"><button data-g="up">Scroll up</button><button data-g="down">Scroll down</button><button data-g="tap">Tap</button><button data-g="double">Double tap</button><button data-g="hold">Hold</button><button data-g="menu">Tap, then hold</button><button data-g="hey">Say “Hey Even”</button><button data-g="note">Notification arrives</button><button data-g="photo">See through / black</button></div>
+  <div class="say" id="say"></div>
+  <h3>All screens</h3><div class="all" id="all"></div>
+</div>
+<script>
+/*DESIGNS*/
+const $ = (i) => document.getElementById(i), svg = (h) => `<svg viewBox="0 0 640 480" role="img">${h}</svg>`;
+let DESIGNS = SETS[0].designs, cur = 0, scr = "glance", back = "glance", s = fresh(), goal = { sel: 0, run: 0, menu: 0 }, raf = 0, last = 0;
+const HINT = { dark: "Dark. Tap or double tap to wake.", glance: "Scroll for running apps. Tap for all apps. Double tap to go dark.", running: "Scroll to choose, tap to switch, double tap to go back.", drawer: "Scroll to choose, tap to open, double tap to go back.",
+  app: "Double tap for home. Tap, then hold for the app’s menu.", menu: "Scroll to choose, tap to pick, double tap to close.", listen: "The view clears first, so nothing sits behind your words. Tap to finish.", answer: "Hold to ask more. Double tap to clear.", note: "Tap to reply by voice. Double tap to clear." };
+const wrapN = (v, n) => ((v % n) + n) % n;
+function live() { $("live").firstElementChild.innerHTML = draw(DESIGNS[cur], scr, s); $("say").textContent = HINT[scr]; }
+function tick(t) { const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t; let busy = scr === "listen"; if (busy) s.t += dt;
+  for (const k of ["sel", "run", "menu"]) { const d = goal[k] - s[k]; if (Math.abs(d) > 0.004) { s[k] += d * Math.min(1, dt * 16); busy = true; } else s[k] = goal[k]; } live(); raf = busy ? requestAnimationFrame(tick) : 0; }
+const kick = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+function go(n) { if (n === "menu") s.menu = goal.menu = 0; if (n === "listen" && scr !== "listen" && scr !== "answer" && scr !== "note") back = scr === "drawer" || scr === "running" || scr === "dark" ? "glance" : scr === "menu" ? "app" : scr; if (n === "note" && !["note", "listen", "answer"].includes(scr)) back = scr; scr = n;
+  $("live").firstElementChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 }); kick(); live(); }
+function input(g) { const d = DESIGNS[cur], step = g === "down" ? 1 : g === "up" ? -1 : 0;
+  if (g === "photo") return $("wrap").classList.toggle("photo"); if (g === "hey") return go("listen"); if (g === "note") return go("note");
+  if (scr === "dark") return g === "tap" || g === "double" ? go("glance") : g === "hold" ? go("listen") : 0;
+  if (g === "hold") return go("listen"); if (g === "menu") return scr === "app" ? go("menu") : 0;
+  if (step) { if (scr === "glance") return go("running"); if (scr === "running") goal.run = Math.max(0, Math.min(RUN.length - 1, goal.run + step)); if (scr === "menu") goal.menu = Math.max(0, Math.min(MENU.length - 1, goal.menu + step)); if (scr === "drawer") goal.sel += step; return kick(); }
+  const tap = g === "tap"; if (scr === "glance") return go(tap ? "drawer" : "dark"); if (scr === "running") { if (tap) s.app = RUN[goal.run]; return go(tap ? "app" : "glance"); }
+  if (scr === "drawer") { if (tap) s.app = d.order[wrapN(goal.sel, d.order.length)]; return go(tap ? "app" : "glance"); } if (scr === "app") return tap ? 0 : go("glance"); if (scr === "menu") return go(tap && goal.menu === 3 ? "glance" : "app");
+  if (scr === "listen") return go(tap ? "answer" : back); if (scr === "answer") return go(back); if (scr === "note") return go(tap ? "listen" : back); }
+function choose(i) { cur = i; s = fresh(); goal = { sel: 0, run: 0, menu: 0 }; const d = DESIGNS[i]; [...$("pick").children].forEach((b, j) => b.setAttribute("aria-pressed", j === i)); $("name").textContent = `${i + 1}. ${d.name}`; $("idea").textContent = d.idea; $("pc").innerHTML = `Best at: ${d.good}<br>Trade-off: ${d.cost}`;
+  $("all").innerHTML = SCREENS.map(([k, l]) => `<figure><div class="lens">${svg(draw(d, k, fresh()))}</div><figcaption>${l}</figcaption></figure>`).join(""); back = "glance"; go("glance"); }
+function pickSet(i, first = 0) { DESIGNS = SETS[i].designs; [...$("tabs").children].forEach((b, j) => b.setAttribute("aria-pressed", j === i));
+  $("pick").innerHTML = DESIGNS.map((d, n) => `<button><div class="lens">${svg(draw(d, "glance", fresh()))}</div>${n + 1}. ${d.name}</button>`).join(""); [...$("pick").children].forEach((b, n) => (b.onclick = () => choose(n))); choose(first); }
+async function start() { const faces = [...document.fonts]; await Promise.all(faces.map((f) => f.load()));
+  if (SETS.length > 1) { $("tabs").innerHTML = SETS.map((t) => `<button>${t.name}</button>`).join(""); [...$("tabs").children].forEach((b, i) => (b.onclick = () => pickSet(i))); }
+  $("pad").onclick = (e) => e.target.dataset.g && input(e.target.dataset.g);
+  document.onkeydown = (e) => { const g = { ArrowUp: "up", ArrowDown: "down", Enter: "tap", Escape: "double", " ": "hold", m: "menu", h: "hey", n: "note" }[e.key]; if (g && !(e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " "))) { e.preventDefault(); input(g); } };
+  pickSet(0); window.ready = 1; }
+start();
+</script></body></html>
