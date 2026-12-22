@@ -46,6 +46,11 @@ export class TranscribeLayer implements Layer {
     if (replay) this.status = "Opening the recording...";
   }
 
+  /** Whether speech is being heard: the words are there to be read, hands free, so the screen stays on. */
+  get isListening(): boolean {
+    return this.listening;
+  }
+
   /** `isVisible` says whether the window is on screen (the level meter and replay clock repaint only then). */
   start(requestRender: () => void, isVisible: () => boolean): void {
     this.meter.start(requestRender, isVisible, this.source);

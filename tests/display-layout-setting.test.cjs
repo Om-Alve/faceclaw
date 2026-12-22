@@ -214,14 +214,11 @@ test('a screen with no rows to spare round a band has no Band modes: a RayNeo iO
   assert.equal(settingsFixture(new Map([['display.mode', '640x480'], ['deviceType', 'rayneo-io']])).displayLayoutSetting.get(), 'fullscreen');
 });
 
-test('Corner Minimal and direct assistant voice sends default on and respect stored preferences', () => {
+test('direct assistant voice sends default on and respect a stored preference', () => {
   const store = new Map();
-  const { launcherHomeModeSetting, assistantSkipConfirmationSetting } = settingsFixture(store);
-  assert.equal(launcherHomeModeSetting.get(), 'minimal');
+  const { assistantSkipConfirmationSetting } = settingsFixture(store);
   assert.equal(assistantSkipConfirmationSetting.get(), true);
-  launcherHomeModeSetting.set('grid');
   assistantSkipConfirmationSetting.set(false);
   const restored = settingsFixture(store);
-  assert.equal(restored.launcherHomeModeSetting.displayValue(), 'App Grid');
   assert.equal(restored.assistantSkipConfirmationSetting.get(), false);
 });

@@ -7,6 +7,7 @@ import { Layer, type LayerActions, type LayerContext } from "../layers";
 import { MicLevelMeter } from "../listening-header";
 import { type Menu } from "../menu-core";
 import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
+import { paintListening } from "./notice-view";
 // After native recognition finishes, a cloud final can still trail in.
 const FOLLOWUP_FINALIZE_TIMEOUT_MS = 1200;
 /** The capture hint while the press that started this utterance is still held. */
@@ -303,27 +304,30 @@ export class VoiceInputLayer implements Layer {
 
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
-    const inMenu = this.phase === "menu" && !this.pendingAutoSend;
-    if (inMenu) this.menu.setItems(this.menuRows());
-    const showMeter = this.capturing && this.listening && this.micMeter !== null;
-    paintInputDialog(image, {
-      title: this.capturing && this.listening ? "Voice ●" : "Voice",
+    if (this.phase === "menu" && !this.pendingAutoSend) {
+      this.menu.setItems(this.menuRows());
+      paintInputDialog(image, {
+        title: "Voice",
+        status: this.headerStatusText(),
+        text: this.displayText() || this.placeholderText(),
+        menu: this.menu,
+      });
+      return image;
+    }
+    const words = this.displayText();
+    paintListening(image, {
       status: this.headerStatusText(),
-      headerWidget: showMeter ? this.micMeter : null,
-      text: this.displayText() || this.placeholderText(),
-      menu: inMenu ? this.menu : null,
-      hint: inMenu ? undefined : this.hintText(),
+      words: words || this.placeholderText(),
+      wordsMuted: !words,
+      widget: this.capturing && this.listening ? this.micMeter?.mark() : null,
+      hint: this.pendingAutoSend ? undefined : this.hintText(),
     });
     return image;
   }
 
   private headerStatusText(): string {
     if (this.stoppingCapture) return "Finishing transcription...";
-    if (this.phase === "capturing" && this.capturing && this.listening && this.status === "Listening...") {
-      if (this.heldPress) return "Listening · release to send";
-      if (this.handsFree) return "Listening · pause to send";
-      if (this.finishOnClick) return "Listening · tap when done";
-    }
+    if (this.capturing && this.listening && this.status === "Listening...") return "Listening";
     return this.status;
   }
 
@@ -468,7 +472,7 @@ export class VoiceInputLayer implements Layer {
     this.finalizedText = text;
     this.liveText = "";
     this.phase = "menu";
-    this.menu.select(0);
+    this.menu.select(this.defaultTargetIndex);
     this.status = status;
     this.actions.requestRender();
   }
@@ -514,13 +518,13 @@ export class VoiceInputLayer implements Layer {
       case "capturing":
         // Only claim to listen when the mic is actually running; otherwise
         // the bridge's guidance (permission prompt on the phone, etc.), if any.
-        return this.listening ? "Listening..." : this.detail;
+        return this.listening ? "" : this.detail;
       case "continuing":
         return "Say more, or describe an edit...";
       case "refining":
-        return "Refining...";
+        return "";
       case "menu":
-        return "(no speech detected)";
+        return this.pendingAutoSend ? "" : "(no speech detected)";
     }
   }
 
@@ -528,9 +532,11 @@ export class VoiceInputLayer implements Layer {
     switch (this.phase) {
       case "capturing":
         if (this.heldPress) return HELD_PRESS_HINT;
+        // Hands-free, a pause ends it; the click is only a way to skip the wait.
+        if (this.handsFree) return `Pause to ${this.autoSend ? "send" : "finish"}   ${GESTURE_DOUBLE_CLICK} cancel`;
         return this.clickEndsCapture
-          ? gestureHints([[GESTURE_CLICK, "done"], [GESTURE_DOUBLE_CLICK, "close"]])
-          : `${GESTURE_DOUBLE_CLICK} close`;
+          ? gestureHints([[GESTURE_CLICK, "done"], [GESTURE_DOUBLE_CLICK, "cancel"]])
+          : `${GESTURE_DOUBLE_CLICK} cancel`;
       case "continuing":
         if (!this.capturing) return `${GESTURE_DOUBLE_CLICK} cancel`;
         if (this.continuationHeld) return HELD_PRESS_HINT;

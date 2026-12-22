@@ -82,6 +82,7 @@ internal fun GlassesSessionCore.driveSession(): Long {
                 clearPendingMessagesLocked("after CFW cleanup")
                 return 250
             }
+            if (sessionReady && isG2) maintainVoiceWakeLocked(now)
             if (sessionReady && isG2
                     && now - lastFaceclawFramebufferLeaseQueuedAtMs >= FACECLAW_WAKE_LEASE_RENEW_MS
                     && !hasPendingOrInflightKindLocked("framebuffer-lease-control")) {

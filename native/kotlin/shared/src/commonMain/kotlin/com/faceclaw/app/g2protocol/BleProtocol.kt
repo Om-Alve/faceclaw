@@ -212,6 +212,27 @@ class BleProtocol {
         const val COMPASS_FLAG_SAMPLE_MATCHED: Int = 0x80
 
         const val EVEN_AI_CMD_CTRL: Int = 1
+        const val EVEN_AI_CMD_CONFIG = 10
+        const val EVEN_AI_CMD_COMM_RSP = 161
+
+        // EvenAIConfig.voiceSwitch is inverted, whatever its name says: the
+        // firmware's SVC_EvenAICtrl (0x4a6362 in 2.3.0.24) drops a spoken wake
+        // while it is 1, silently, and accepts it at 0. Even's own app likewise
+        // sends 0 to turn "Hey Even" on and 1 to turn it off.
+        const val EVEN_AI_VOICE_SWITCH_WAKE_ON = 0
+        const val EVEN_AI_VOICE_SWITCH_WAKE_OFF = 1
+
+        /** The G2's default streamSpeed, resent because a config replaces every field. */
+        private const val EVEN_AI_DEFAULT_STREAM_SPEED = 32
+
+        /** EvenAIDataPackage.config (13): whether the glasses report "Hey Even". */
+        fun buildVoiceWakeConfig(magic: Int, enabled: Boolean): ByteArray {
+            val speed = encodeVarintField(2, EVEN_AI_DEFAULT_STREAM_SPEED)
+            // Wake on is the proto3 default, so (as in Even's app) it is omitted.
+            val config = if (enabled) speed else encodeVarintField(1, EVEN_AI_VOICE_SWITCH_WAKE_OFF) + speed
+            return encodeVarintField(1, EVEN_AI_CMD_CONFIG) + encodeVarintField(2, magic) +
+                encodeMessageField(13, config)
+        }
 
         const val EVEN_AI_STATUS_WAKE_UP: Int = 1
 

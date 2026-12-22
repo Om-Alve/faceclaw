@@ -688,6 +688,15 @@ function buildDetailMenu(notification: AndroidNotification, origin: SingleNotifi
   ];
 }
 
+/** A notification in one line: which app it is from, and who or what it says. */
+export function notificationSummary(notification: AndroidNotification): { source: string; text: string } {
+  const source = notification.appName || notification.packageName;
+  const title = notificationTitle(notification);
+  const body = primaryNotificationBody(notification).replace(/\s+/g, " ");
+  if (!body) return { source, text: title };
+  return { source, text: title === source ? body : `${title}: ${body}` };
+}
+
 function primaryNotificationBody(notification: AndroidNotification): string {
   const title = notificationTitle(notification);
   const body = notification.bigText || notification.text || notification.lines.join(" / ") || notification.summaryText || "";

@@ -70,6 +70,7 @@ export function createTranscribeAppWindow(options: TranscribeAppOptions): InProc
     appId: "transcribe",
     windowId: TRANSCRIBE_WINDOW_ID,
     title: "Transcribe",
+    keepsScreenOn: () => layer.isListening,
     iconLetter: "Tr",
     icon: "mic",
     closeable: true,

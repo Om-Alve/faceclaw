@@ -97,7 +97,6 @@ export class AssistantSession {
   private turnHandle: AssistantTurnHandle | null = null;
   readonly transcript: AssistantTranscriptEntry[] = [];
   status = "";
-  private turnInput: { task: string; startedAtMs: number } | null = null;
   private backgroundAvailable = false;
 
   private readonly listeners = new Set<() => void>();
@@ -182,10 +181,6 @@ export class AssistantSession {
     return this.backgroundAvailable && this.isTurnActive();
   }
 
-  activeTurn(): { task: string; startedAtMs: number; liveStep: string } | null {
-    return this.turnInput ? { ...this.turnInput, liveStep: this.status } : null;
-  }
-
   isTurnActive(): boolean {
     return this.turnHandle !== null;
   }
@@ -210,7 +205,6 @@ export class AssistantSession {
     const generation = ++this.turnGeneration;
     const reply: AssistantTranscriptEntry = { role: "assistant", text: "" };
     this.transcript.push({ role: "user", text }, reply);
-    this.turnInput = { task: text, startedAtMs: Date.now() };
     this.status = "Thinking...";
     // Install a sentinel before calling providers: some failures are synchronous.
     this.turnHandle = { cancel: () => {} };
@@ -219,7 +213,6 @@ export class AssistantSession {
     const finish = () => {
       ++this.turnGeneration;
       this.turnHandle = null;
-      this.turnInput = null;
       this.flushBackgroundReplies();
       this.changed();
     };
@@ -575,7 +568,6 @@ export class AssistantSession {
     ++this.turnGeneration;
     this.turnHandle.cancel();
     this.turnHandle = null;
-    this.turnInput = null;
     const reply = this.transcript[this.transcript.length - 1];
     if (reply?.role === "assistant" && reply.text) {
       this.messages.push({ role: "assistant", content: reply.text });

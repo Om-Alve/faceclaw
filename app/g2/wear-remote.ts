@@ -41,6 +41,7 @@ import {
   watchSoundEffectsSetting,
   watchVibrateOnInputSetting,
 } from "../ui/dashboard-settings";
+import { recordAppLaunch } from "../apps/launcher/launch-history-store";
 import { shell, type AssistantActivityEvent } from "../ui/shell/shell";
 import { voiceActivity } from "../ui/shell/voice-activity";
 import { FACECLAW_VERSION } from "../version";
@@ -481,6 +482,7 @@ export class WearRemote {
           return;
         }
         shell.wake("window");
+        recordAppLaunch(appId);
         await this.host.launchApp(appId);
         this.schedulePublish();
         ack(true, `Opened ${app.title}.`);

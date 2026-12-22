@@ -1413,14 +1413,3 @@ test('resizing a terminal reconnects with the new grid and ignores callbacks fro
   assert.equal(newSocket.messages[0].height, 16);
   assert.equal(client.state().status, 'Authenticating...');
 });
-
-test('Corner Minimal has no duplicate clock, window frame or invisible switcher hit targets', () => {
-  const { chrome, state } = chromeLayer(geometry(), { windows: 2 });
-  assert.ok(chrome.paintParts().length > 0);
-  state.minimalHome = true;
-  assert.equal(chrome.paintParts().length, 0);
-  assert.ok(chrome.paint().withDrawsBaked().pixels.every(value => value === 0));
-  assert.equal(chrome.windowIndexAt(40, 145, 2), null);
-  state.minimalHome = false;
-  assert.ok(chrome.paintParts().length > 0);
-});

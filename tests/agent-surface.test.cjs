@@ -759,7 +759,7 @@ test('shell layer stack: surface survives assistant overlay close and defers whi
       batteryIndicatorSettingsKey: () => 'b', onAnySettingChanged: () => () => {},
       brightnessSetting: { get: () => 'auto' }, wakeWordActionSetting: { get: () => 'assistant' },
     }, { get: (t, p) => (p in t ? t[p] : { get: () => '' }) }),
-    './ambient-cards': { onAmbientCardsChanged: () => () => {} },
+    './ambient-cards': { onAmbientCardsChanged: () => () => {}, setHermesResultHandler() {} },
     '../../g2/wake-gestures': require('../.test-build/app/g2/wake-gestures.js'),
     '../wake-gesture-settings': { wakeGestures: () => ({}), wakeGestureDestination: () => 'default', wakeListenUntil: () => 'click' },
     '../long-press-settings': { longPressActionSetting: { get: () => 'voice-input' }, longPressListenUntilSetting: { get: () => 'click' } },

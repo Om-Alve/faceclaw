@@ -179,6 +179,14 @@ class MessageBuilder {
         )
     }
 
+    fun setVoiceWake(enabled: Boolean): OutboundMessage {
+        val magic = magicPool.allocate()
+        return OutboundMessage(
+            "voice-wake", "Hey Even enabled=$enabled", BleProtocol.SID_EVEN_AI, BleProtocol.FLAG_REQUEST,
+            magic, BleProtocol.buildVoiceWakeConfig(magic, enabled), ACK_TIMEOUT_MS, -1, false,
+        )
+    }
+
     fun setWearDetection(enabled: Boolean): OutboundMessage {
         var magic: Int = magicPool.allocate()
         return OutboundMessage(

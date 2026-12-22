@@ -725,10 +725,7 @@ export class FaceclawCommunicatorBridge {
     );
   }
 
-  /**
-   * Whether the glasses' own wake word reaches Faceclaw: on a RayNeo iO, its
-   * "Hey RayNeo" switch (G2 glasses use the wake lease above instead).
-   */
+  /** Configure the glasses' own wake word detector. */
   async setVoiceWakeEnabled(enabled: boolean): Promise<void> {
     await this.enqueueJavaCall(() => this.communicator.setVoiceWakeEnabled(enabled));
   }

@@ -509,6 +509,7 @@ test('consequential delegation pauses before Hermes dispatch, handles tap cancel
       postAmbientCard: c => cards.push(c),
       dismissAmbientCard() {},
       onAmbientCardsChanged: () => () => {},
+      setHermesResultHandler() {},
     },
     './bridge-client': { assistantBridge: {} },
     '../../assistant/tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },
@@ -691,6 +692,7 @@ test('AssistantLayer formats tool progress, shows fast-path timing, and triggers
   const { AssistantLayer } = loader({ setInterval: () => 0, clearInterval: () => {} }, {
     '../gestures': { GESTURE_CLICK: '●', GESTURE_DOUBLE_CLICK: '●●', gestureHints: pairs => pairs.map(([g, a]) => `${g} ${a}`).join('   ') },
     '../layers': {},
+    './notice-view': { paintListening: (_image, options) => painted.push(options) },
     './input-dialog': {
       createInputDialogMenu: (items = []) => new Menu({ items, selectedIndex: 0, wrap: true, getHeight: () => 1, draw() {} }),
       paintInputDialog: (_image, options) => painted.push(options),
@@ -703,10 +705,11 @@ test('AssistantLayer formats tool progress, shows fast-path timing, and triggers
     onClose: () => picked.push('done'),
     onCancel: () => picked.push('cancel'),
   });
-  layer.startTurn();
+  layer.startTurn('Take me home');
   layer.onToolActivity('nav.start_navigation');
   layer.paint({}, () => ({}));
   assert.equal(painted.at(-1).status, 'Starting navigation...');
+  assert.equal(painted.at(-1).words, 'Take me home', 'the request stays up while there is no reply');
 
   layer.setTurnMeta({ fastPath: true, elapsedMs: 7 });
   layer.setQuickActions([{ id: 'nav-stop', label: 'Stop navigation', onSelect: () => picked.push('stop-nav') }]);
@@ -769,10 +772,16 @@ test('ActivityLayer lists tasks, supports detail inspection, cancellation, retry
   assert.equal(painted.at(-1).title, 'Activity');
   assert.match(painted.at(-1).status, /1 running/);
 
-  // Click opens task detail -> click triggers "Cancel task"
+  // Click opens task detail on Back, so a stray tap cancels nothing; "Cancel task" is a scroll away.
   layer.handleInput({ type: 'click' }, {});
   layer.paint({}, () => ({}));
   assert.equal(painted.at(-1).title, 'Task · Running');
+  layer.handleInput({ type: 'click' }, {});
+  layer.paint({}, () => ({}));
+  assert.equal(painted.at(-1).title, 'Activity');
+  assert.deepEqual(events, []);
+  layer.handleInput({ type: 'click' }, {});
+  layer.handleInput({ type: 'scroll-down' }, {});
   layer.handleInput({ type: 'click' }, {});
   assert.deepEqual(events, [['cancel', running.id]]);
   assert.equal(store.get(running.id).status, 'cancelled');
@@ -831,9 +840,10 @@ test('VoiceInputLayer shows mode-specific listening status and drives MicLevelMe
         width = 46;
         start(_req, _vis, src) { this.unsub = src.onMicLevel(() => {}); }
         stop() { this.unsub?.(); }
-        paint() {}
+        mark() { return { width: 32, paint() {} }; }
       },
     },
+    './notice-view': { paintListening: (_image, options) => painted.push(options) },
     './input-dialog': {
       createInputDialogMenu: (items = []) => new Menu({ items, selectedIndex: 0, wrap: true, getHeight: () => 1, draw() {} }),
       paintInputDialog: (_image, options) => painted.push(options),
@@ -851,8 +861,9 @@ test('VoiceInputLayer shows mode-specific listening status and drives MicLevelMe
   assert.ok(micListener, 'mic meter subscribed when onMicLevel is available');
   statusListener({ status: 'Listening...', listening: true, detail: '' });
   layer.paint({}, () => ({}));
-  assert.equal(painted.at(-1).status, 'Listening · pause to send');
-  assert.ok(painted.at(-1).headerWidget, 'headerWidget carries MicLevelMeter while listening');
+  assert.equal(painted.at(-1).status, 'Listening');
+  assert.match(painted.at(-1).hint, /^Pause to finish/, 'without auto-send a pause leads to the review menu');
+  assert.ok(painted.at(-1).widget, 'the level mark shows while listening');
   layer.onRemoved();
   assert.equal(micListener, null, 'mic meter unsubscribed on close');
 });
@@ -880,4 +891,22 @@ test('explicit play and pause commands only toggle when the state must change', 
   assert.equal(toggles, 1);
   await control({ target: 'paused' });
   assert.equal(toggles, 2);
+});
+
+test('clearing finished tasks keeps one whose approval is still waiting', () => {
+  const { BackgroundTaskStore } = loader({})('app/assistant/background-tasks.ts');
+  const store = new BackgroundTaskStore();
+  const make = (surface) => {
+    const task = store.createTask({ task: 'x', status: 'running', source: 'hermes-delegate', conversationId: 'c', hermesSessionId: 's', background: true });
+    store.markCompleted(task.id, 'done', surface);
+    return task.id;
+  };
+  const waiting = make({ kind: 'card', title: 'Send?', lines: [], draftId: 'd' });
+  assert.equal(store.hasClearable(), false);
+  const finished = make(null);
+  assert.equal(store.clearFinished(), 1);
+  assert.equal(store.get(finished), null);
+  assert.ok(store.get(waiting));
+  store.markRead(waiting);
+  assert.equal(store.clearFinished(), 1);
 });

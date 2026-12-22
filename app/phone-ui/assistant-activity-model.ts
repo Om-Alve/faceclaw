@@ -77,6 +77,44 @@ export function summarizeActivityBanner(store: BackgroundTaskStore, nowMs = Date
   return { visible: true, title, body, moreSubtitle };
 }
 
+/** Most tasks the phone's main screen lists; the rest are in Activity. */
+const NOW_MAX_ROWS = 3;
+
+export type NowState = {
+  title: string;
+  /** Under the title when there is nothing to list. */
+  idleHint: string;
+  rows: Array<{ title: string; meta: string }>;
+};
+
+/** The top of the phone's main screen: what needs the wearer, then what is running, then what has finished. */
+export function summarizeNow(store: BackgroundTaskStore): NowState {
+  const tasks = store.list();
+  const waiting = tasks.filter(needsApproval);
+  const running = tasks.filter((task) => task.status === "running");
+  const finished = tasks.filter((task) => task.unread && !waiting.includes(task) && !running.includes(task));
+  const listed = [...waiting, ...running, ...finished];
+
+  const parts: string[] = [];
+  if (waiting.length) parts.push(waiting.length === 1 ? "1 needs you" : `${waiting.length} need you`);
+  if (running.length) parts.push(`${running.length} running`);
+  if (finished.length) parts.push(`${finished.length} finished`);
+
+  const rows = listed.slice(0, NOW_MAX_ROWS).map((task) => ({
+    title: task.summary,
+    meta: needsApproval(task) ? "Needs you"
+      : task.status === "running" ? task.liveStep || "Working"
+        : formatTaskStatusLabel(task.status),
+  }));
+  const unlisted = listed.length - rows.length;
+  if (unlisted > 0) parts.push(`${unlisted} more in Activity`);
+  return {
+    title: parts.join(" · ") || "Nothing needs you",
+    idleHint: listed.length ? "" : "Say “Hey Even”, or type below",
+    rows,
+  };
+}
+
 export function presentPhoneTask(task: BackgroundTaskRecord, nowMs = Date.now()): PhoneTaskPresentation {
   const statusLabel = task.status === "completed" && needsApproval(task) ? "Approval ready" : formatTaskStatusLabel(task.status);
   const metaParts: string[] = [statusLabel];

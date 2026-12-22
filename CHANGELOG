@@ -3,6 +3,17 @@
 ## 0.9.2 - Future
 
 * Add Gemini as a transcription provider for voice input, Transcribe and Translate. It works with a free Google AI Studio key: add it in Settings > API Keys, then choose Gemini in Settings > Voice
+* Voice input shows your words in large type at the bottom of the view, without a box, and they stay up while the assistant works
+* New notifications, assistant alerts and Hermes results share one style at the bottom of the view. A notification starts as one line: tap to open it with its actions, double-tap to clear it and any waiting behind it. Notifications wait while you are speaking, typing or reading a reply
+* Alerts from apps, such as glucose alerts, show ahead of phone notifications and are no longer cleared along with them
+* Transcribe, Translate and turn-by-turn navigation keep the screen on while in use
+* What you say while the assistant is still working is sent when it is done, and "stop" or "cancel" stops it. Without an assistant set up, commands such as "open music" still work
+* A finished Hermes task wakes the glasses with a notice that a tap opens. Clearing finished tasks keeps approvals that are still waiting, and opening a task no longer preselects cancelling or sending it
+* Android: Fix the Watch and Ring tabs in the Remote sheet
+* G2: Fix "Hey Even" not waking the glasses when its detector had been left off
+* The launcher's first row shows the five apps you are likeliest to want, from what you opened recently and at this time of day. Kept on the phone only
+* "Open music" and the like open the app at once, without a model
+* Android: The phone's main screen starts with what needs you and what is running. The live mirror starts minimized in portrait
 * G2 firmware 46 lets you remove old keyboard pairings from the glasses under Settings > Keyboard > Bluetooth keyboard > Manage pairings. A full pairing table now has its own error message.
 * Improve BLE bandwidth usage, animation framerates and screen-wake times
 * Terminal scroll gestures now reach apps that capture the mouse wheel. Fix missing shell history in g2mirror and after resizing tmux panes. Shift+PageUp and Shift+PageDown still browse terminal history

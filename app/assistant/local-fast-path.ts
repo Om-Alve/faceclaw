@@ -1,9 +1,10 @@
+import { NON_WORD_RUN } from "../util/unicode-class";
 import type { ToolRegistry, ToolResult } from "./tool-registry";
 
 /**
  * High-confidence local native fast path for common on-glasses commands:
  * timers/alarms/stopwatch, display brightness, music/media transport,
- * navigation, and background activity checks.
+ * navigation, background activity checks, and opening an app by name.
  *
  * Design principles:
  * - Zero model calls when matched: runs in milliseconds on-phone.
@@ -16,7 +17,7 @@ import type { ToolRegistry, ToolResult } from "./tool-registry";
  *   it either reports that directly or falls back cleanly.
  */
 
-export type FastPathDomain = "timer" | "brightness" | "music" | "navigation" | "activity";
+export type FastPathDomain = "timer" | "brightness" | "music" | "navigation" | "activity" | "app";
 
 export type FastPathQuickActionHint =
   | { kind: "utterance"; id: string; label: string; utterance: string }
@@ -27,6 +28,8 @@ export type FastPathHost = {
   getBrightness?: () => "auto" | number;
   /** Set brightness to "auto" or numeric percent; returns applied display label (e.g. "60%" or "Auto"). */
   setBrightness?: (value: "auto" | number) => { ok: boolean; label?: string; detail?: string; error?: string };
+  /** The apps that can be opened, for "open <app>". */
+  apps?: () => ReadonlyArray<{ appId: string; title: string }>;
   /** Skip to previous media track when supported by the active session. */
   previousTrack?: () => Promise<ToolResult>;
   /** Open the glasses Activity view (or summarize active background tasks). */
@@ -115,7 +118,8 @@ export function matchLocalFastPath(utterance: string): FastPathMatch | null {
     matchBrightnessFastPath(cleaned) ??
     matchTimerFastPath(cleaned) ??
     matchMusicFastPath(cleaned) ??
-    matchNavigationFastPath(cleaned)
+    matchNavigationFastPath(cleaned) ??
+    matchAppFastPath(cleaned)
   );
 }
 
@@ -180,6 +184,30 @@ async function callRegistryTool(
   return {
     ok: result.ok,
     reply: result.ok ? result.content ?? "Done." : result.error ?? "Command failed.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// App fast path
+
+/** Case, spacing and punctuation don't matter: "even hub" opens EvenHub. */
+function appNameKey(name: string): string {
+  return name.toLowerCase().split(NON_WORD_RUN).join("");
+}
+
+/** "Open music": only an exact app name; anything else is the model's to work out. */
+function matchAppFastPath(text: string): FastPathMatch | null {
+  const name = /^(?:open|launch)\s+(?:up\s+)?(?:(?:the|my)\s+)?(.+?)(?:\s+app)?$/i.exec(text)?.[1];
+  if (!name) return null;
+  return {
+    domain: "app",
+    immediateStatus: `Opening ${name}...`,
+    execute: async (registry, host) => {
+      const key = appNameKey(name);
+      const app = host.apps?.().find((candidate) => appNameKey(candidate.title) === key || appNameKey(candidate.appId) === key);
+      if (!key || !app) return { ok: false, reply: "", fallbackToModel: true };
+      return callRegistryTool(registry, "apps.launch", { app_id: app.appId });
+    },
   };
 }
 
