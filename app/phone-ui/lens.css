@@ -762,6 +762,24 @@ Switch.lens-switch {
   color: #F1F1F0;
 }
 
+.lens-now {
+  padding: 20 16;
+}
+
+.lens-now-title {
+  font-family: "SpaceGrotesk-Bold";
+  font-size: 22;
+  color: #151515;
+}
+
+.ns-dark .lens-now-title {
+  color: #F1F1F0;
+}
+
+.lens-now-row {
+  margin-top: 14;
+}
+
 .lens-row-title-red {
   font-family: "SpaceGrotesk-SemiBold";
   font-size: 16;

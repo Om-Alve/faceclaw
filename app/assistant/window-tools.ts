@@ -27,6 +27,7 @@ import {
   installedEvenHubAppId,
 } from "../apps/evenhub/installed-apps";
 import { onAnySettingChanged } from "../ui/dashboard-settings";
+import { recordAppLaunch } from "../apps/launcher/launch-history-store";
 import { toolRegistry, type ToolRegistry, type ToolResult } from "./tool-registry";
 
 export type WindowToolsOptions = {
@@ -65,6 +66,7 @@ function registerTools(options: WindowToolsOptions, registry: ToolRegistry): voi
     apps.set(installedEvenHubAppId(app.packageId), app.name);
   }
   const appIds = Array.from(apps.keys()).sort();
+  shell.setFastPathHostExtras?.({ apps: () => Array.from(apps, ([appId, title]) => ({ appId, title })) });
   /** An id plus its display name, when the name isn't obvious from the id. */
   const describeApp = (appId: string): string => {
     const title = apps.get(appId);
@@ -97,6 +99,7 @@ function registerTools(options: WindowToolsOptions, registry: ToolRegistry): voi
         return err(`Unknown app: ${appId}. Available apps: ${appIds.join(", ")}`);
       }
       shell.wake("window");
+      recordAppLaunch(appId);
       await options.launchApp(appId);
       return ok(`Opened ${describeApp(appId)}.`);
     },

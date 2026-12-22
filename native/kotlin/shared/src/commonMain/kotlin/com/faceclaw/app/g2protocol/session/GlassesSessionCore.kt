@@ -961,6 +961,60 @@ class GlassesSessionCore(
         }
     }
 
+    // The G2 wake lease routes an existing wake event. The detector itself
+    // has a separate switch. The dashboard supplies its preference before start.
+    private var g2VoiceWakeWanted: Boolean? = null
+
+    fun setVoiceWakeEnabled(enabled: Boolean) {
+        if (isIo) return ioSetVoiceWakeEnabled(enabled)
+        if (!isG2) return
+        monitor.withLock {
+            if (g2VoiceWakeWanted == enabled) return
+            g2VoiceWakeWanted = enabled
+            voiceWakeRetries = 0
+            if (sessionReady) queueVoiceWakeLocked(enabled)
+        }
+        interruptibleSleep.interrupt()
+    }
+
+    private var voiceWakeDueAtMs = 0L
+    private var voiceWakeRetries = 0
+
+    internal fun maintainVoiceWakeLocked(now: Long) {
+        if (voiceWakeDueAtMs != 0L && now >= voiceWakeDueAtMs && !shutdownRequested && !chargingMode) {
+            g2VoiceWakeWanted?.let { queueVoiceWakeLocked(it) }
+        }
+    }
+
+    private fun queueVoiceWakeLocked(enabled: Boolean) {
+        voiceWakeDueAtMs = 0L
+        clearMessagesOfKindLocked("voice-wake")
+        val message = messageBuilder.setVoiceWake(enabled)
+        message.onAck = MessageCallback {
+            // A transport ACK can still carry an Even AI rejection. Only retry
+            // FAIL, and only while this is still the requested setting.
+            val pb = BleProtocol.stripTrailingCrc(message.ackPayload)
+            val command = BleProtocol.readVarintFieldValue(pb, 1, -1)
+            val error = when (command) {
+                BleProtocol.EVEN_AI_CMD_COMM_RSP -> BleProtocol.readFieldBytes(pb, 12)?.let {
+                    BleProtocol.readVarintFieldValue(it, 1, 0)
+                }
+                BleProtocol.EVEN_AI_CMD_CONFIG -> BleProtocol.readFieldBytes(pb, 13)?.let {
+                    BleProtocol.readVarintFieldValue(it, 3, 0)
+                }
+                else -> null
+            }
+            if (error == 7 && voiceWakeRetries < 2 && g2VoiceWakeWanted == enabled) {
+                voiceWakeRetries++
+                voiceWakeDueAtMs = now() + 3000L * voiceWakeRetries
+                logLine("Hey Even rejected, scheduling retry $voiceWakeRetries")
+            } else if (error != null && error != 0) {
+                logLine("Hey Even configuration failed error=$error")
+            }
+        }
+        pendingMessages.addLast(message)
+    }
+
     /**
      * Whether the glasses mic is enabled right now. The enable lives in the
      * current EvenHub session, so it dies with a transport drop, the charging
@@ -968,15 +1022,6 @@ class GlassesSessionCore(
      * that track a capture across those events must check this rather than
      * assume their earlier enable still holds.
      */
-    /**
-     * Whether the glasses' own wake word should reach Faceclaw (its configured wake action).
-     * RayNeo iO: the launcher's "Hey RayNeo" switch, and the stock session it opens is
-     * ended in favor of Faceclaw's. G2 glasses use the wake lease instead (no-op here).
-     */
-    fun setVoiceWakeEnabled(enabled: Boolean) {
-        if (isIo) ioSetVoiceWakeEnabled(enabled)
-    }
-
     fun isAudioCaptureActive(): Boolean {
         monitor.withLock {
             return running && sessionReady && !shutdownRequested && audioCaptureActive
@@ -2359,6 +2404,24 @@ class GlassesSessionCore(
                     return
                 }
             }
+            if (frame.ok && frame.sid == BleProtocol.SID_EVEN_AI) {
+                val payload = BleProtocol.stripTrailingCrc(frame.pb)
+                val command = BleProtocol.readVarintFieldValue(payload, 1, -1)
+                if (command == BleProtocol.EVEN_AI_CMD_CONFIG) {
+                    BleProtocol.readFieldBytes(payload, 13)?.let { config ->
+                        val voiceSwitch = BleProtocol.readVarintFieldValue(config, 1, BleProtocol.EVEN_AI_VOICE_SWITCH_WAKE_ON)
+                        logLine("Hey Even config echo wake=" + (if (voiceSwitch == BleProtocol.EVEN_AI_VOICE_SWITCH_WAKE_ON) "on" else "off")
+                            + " error=" + BleProtocol.readVarintFieldValue(config, 3, 0))
+                    }
+                } else if (command == BleProtocol.EVEN_AI_CMD_COMM_RSP) {
+                    val error = BleProtocol.readFieldBytes(payload, 12)?.let {
+                        BleProtocol.readVarintFieldValue(it, 1, 0)
+                    }
+                    logLine("Even AI response error=" + (error ?: "missing"))
+                } else {
+                    logLine("Even AI command=$command flag=${frame.flag} right=${address.equals(rightAddress, ignoreCase = true)}")
+                }
+            }
             if (frame.ok && frame.sid == BleProtocol.SID_GLASSES_CASE) {
                 // Read replies and the glasses' own pushes (flag 0x01, which
                 // skips the ack path below) carry the same reading.
@@ -2711,6 +2774,10 @@ class GlassesSessionCore(
                     BleProtocol.FACECLAW_FB_OP_ACQUIRE,
                     true
                 )
+                // Even AI can return FAIL (7) during startup. Let the G2 finish
+                // initializing without holding up the first frame or wake lease.
+                voiceWakeRetries = 0
+                voiceWakeDueAtMs = if (g2VoiceWakeWanted != null) now() + 1500L else 0L
                 if (faceclawWakeLeaseEnabled) {
                     enqueueFaceclawWakeControlLocked(
                         BleProtocol.FACECLAW_WAKE_OP_ACQUIRE,

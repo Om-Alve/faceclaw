@@ -43,6 +43,11 @@ export class TranslateLayer implements Layer {
   /** `stamp` names the saved transcript; `retry` re-runs the app's setup check. */
   constructor(private readonly stamp: string, private readonly retry: () => void) {}
 
+  /** Whether speech is being heard: the words are there to be read, hands free, so the screen stays on. */
+  get isListening(): boolean {
+    return this.listening;
+  }
+
   /** `isVisible` says whether the window is on screen (the level meter repaints only then). */
   start(requestRender: () => void, isVisible: () => boolean): void {
     this.requestRender = requestRender;

@@ -333,6 +333,7 @@ function backgroundSink(
     postAmbientCard({
       id: cardId,
       source: "hermes",
+      ...(trackedTaskId ? { taskId: trackedTaskId } : {}),
       title,
       lines: wrapCardLines(cardText),
       expiresAtMs: Date.now() + HERMES_CARD_TTL_MS,

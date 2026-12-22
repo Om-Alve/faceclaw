@@ -47,6 +47,7 @@ test('apps.launch follows the paired glasses', async () => {
   const { registerWindowTools } = load('app/assistant/window-tools.ts', {
     '../ui/shell/shell': { shell: { wake() {} } },
     '../apps/launcher/launcher-folders': {},
+    '../apps/launcher/launch-history-store': { recordAppLaunch() {}, currentLikelyApps: () => [] },
     '../apps/evenhub/installed-apps': installedApps,
     '../ui/dashboard-settings': { onAnySettingChanged: (listener) => listeners.push(listener) },
     './tool-registry': { toolRegistry: null },

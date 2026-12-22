@@ -156,10 +156,15 @@ private class FakeLink(private val platform: ProtocolPlatform) : SessionLink {
         return true
     }
 
+    @Volatile var rejectVoiceWake = false
+
     private fun ackFrame(sid: Int, magic: Int, kind: String?): ByteArray {
         val extension = firmwareExtension
         val body = if (sid == BleProtocol.SID_SECURITY_AUTH)
             BleProtocol.encodeVarintField(1, 4) + BleProtocol.encodeVarintField(2, magic) + byteArrayOf(0x1a, 0x00)
+        else if (kind == "voice-wake" && rejectVoiceWake)
+            BleProtocol.encodeVarintField(1, 161) + BleProtocol.encodeVarintField(2, magic) +
+                BleProtocol.encodeBytesField(12, byteArrayOf(8, 7))
         else if (kind == "battery" && (extension != null || headsetCharging))
             BleProtocol.encodeVarintField(1, 1) + BleProtocol.encodeVarintField(2, magic) +
                 BleProtocol.encodeBytesField(4,
@@ -348,7 +353,76 @@ private class Session {
     }
 }
 
+/** EvenAIConfig {streamSpeed = 32}: voiceSwitch is inverted, so omitted (0) is on. */
+private val VOICE_WAKE_ON_CONFIG = byteArrayOf(16, 32)
+/** EvenAIConfig {voiceSwitch = 1, streamSpeed = 32}: the firmware drops "Hey Even". */
+private val VOICE_WAKE_OFF_CONFIG = byteArrayOf(8, 1, 16, 32)
+
 class GlassesSessionCoreTest {
+    @Test fun voiceWakeRetriesFirmwareFailureTwiceThenStops() {
+        val s = Session()
+        s.link.rejectVoiceWake = true
+        s.core.setVoiceWakeEnabled(true)
+        s.startAndAwaitLayout()
+        try {
+            for (attempt in 1..2) {
+                s.platform.offsetMs += 8000
+                assertTrue(waitUntil(3000) { s.host.hasLog("Hey Even rejected, scheduling retry $attempt") })
+            }
+            s.platform.offsetMs += 8000
+            assertTrue(waitUntil(3000) { s.host.hasLog("Hey Even configuration failed error=7") })
+            s.core.monitor.withLock {
+                s.core.maintainVoiceWakeLocked(s.platform.elapsedRealtimeMs() + 30000)
+                assertFalse(s.core.pendingMessages.any { it.kind == "voice-wake" })
+            }
+            assertEquals(3, s.link.writes.count { it.sid == BleProtocol.SID_EVEN_AI })
+        } finally {
+            s.core.disconnect()
+        }
+    }
+
+    @Test fun voiceWakeDisabledDuringStartupSupersedesPendingEnable() {
+        val s = Session()
+        s.core.setVoiceWakeEnabled(true)
+        s.startAndAwaitLayout()
+        try {
+            fun configs() = s.link.writes.filter { it.sid == BleProtocol.SID_EVEN_AI }
+            assertTrue(configs().isEmpty())
+            s.core.setVoiceWakeEnabled(false)
+            assertTrue(waitUntil(3000) { configs().isNotEmpty() })
+            s.platform.offsetMs += 2000
+            s.core.monitor.withLock { s.core.maintainVoiceWakeLocked(s.platform.elapsedRealtimeMs()) }
+            assertContentEquals(VOICE_WAKE_OFF_CONFIG, BleProtocol.readFieldBytes(configs().single().pb, 13))
+            assertFalse(s.core.monitor.withLock { s.core.pendingMessages.any { it.kind == "voice-wake" } })
+        } finally {
+            s.core.disconnect()
+        }
+    }
+
+    @Test fun voiceWakeConfiguresTheDetectorAndDeliversWakeWhileAsleep() {
+        val s = Session()
+        s.core.setVoiceWakeEnabled(true)
+        s.startAndAwaitLayout()
+        try {
+            fun configs() = s.link.writes.filter { it.sid == BleProtocol.SID_EVEN_AI }
+            assertTrue(waitUntil(3000) { configs().isNotEmpty() })
+            val first = configs().first()
+            assertEquals(RIGHT, first.address)
+            assertEquals(10, BleProtocol.readVarintFieldValue(first.pb, 1, -1))
+            assertContentEquals(VOICE_WAKE_ON_CONFIG, BleProtocol.readFieldBytes(first.pb, 13))
+            assertTrue(s.core.suspendEvenHubSession())
+            val wake = byteArrayOf(8, 1, 16, 42, 26, 2, 8, 1)
+            val packet = BleProtocol.framePb(wake, BleProtocol.SID_EVEN_AI, BleProtocol.FLAG_NOTIFY, 7).first()
+            s.core.onNotification(RIGHT, BleProtocol.NOTIFY_CHAR_UUID, packet)
+            assertTrue(s.listener.events.contains("even-ai:1"), s.listener.events.toString())
+            s.core.setVoiceWakeEnabled(false)
+            assertTrue(waitUntil(3000) { configs().size == 2 })
+            assertContentEquals(VOICE_WAKE_OFF_CONFIG, BleProtocol.readFieldBytes(configs().last().pb, 13))
+        } finally {
+            s.core.disconnect()
+        }
+    }
+
     @Test fun brightnessConfigPrecedesFirstFrameAndSleepWakeFollowsComposites() {
         val s = Session()
         s.core.configureBrightness(false, 70, 2, 100, "0:0,1000:100", 280)

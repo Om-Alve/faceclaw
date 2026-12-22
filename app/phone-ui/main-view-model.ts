@@ -30,7 +30,7 @@ import { formatErrorMessage } from "../util/format-error";
 import { FACECLAW_VERSION } from "../version";
 import { screenHeight, screenWidth } from "../ui/shell/geometry";
 import { shell } from "../ui/shell/shell";
-import { summarizeActivityBanner } from "./assistant-activity-model";
+import { summarizeActivityBanner, summarizeNow, type NowState } from "./assistant-activity-model";
 
 /** The paired glasses' screen aspect (4:3 on the G2, 27:11 on the RayNeo iO). */
 function lensAspectRatio(): number {
@@ -110,7 +110,10 @@ export class MainViewModel extends RemoteControlsViewModel {
   readonly caseCard = new BatteryCardModel("Case battery", null, caseBatteryStatus(null, null, "disconnected"));
   private _mainTab: MainTab = lastMainTab;
   private _remoteSheetVisible = false;
-  private _mirrorMinimized = ApplicationSettings.getBoolean(MIRROR_MINIMIZED_KEY, false);
+  // What the mirror's toggle was last set to; null until it is first used.
+  private _mirrorMinimizedChoice: boolean | null = ApplicationSettings.hasKey(MIRROR_MINIMIZED_KEY)
+    ? ApplicationSettings.getBoolean(MIRROR_MINIMIZED_KEY, true)
+    : null;
   private _pageHeight = 0;
   private _headerHeight = 76;
 
@@ -192,7 +195,34 @@ export class MainViewModel extends RemoteControlsViewModel {
   private _assistantActivityBannerBody = "";
   private _assistantActivityRowSubtitle = "Background tasks & continue on phone";
 
+  private _now: NowState = { title: "", idleHint: "", rows: [] };
+
+  get nowTitle(): string {
+    return this._now.title;
+  }
+
+  get nowIdleHint(): string {
+    return this._now.idleHint;
+  }
+
+  get nowIdleHintVisibility(): "visible" | "collapse" {
+    return this._now.idleHint ? "visible" : "collapse";
+  }
+
+  get nowRows(): NowState["rows"] {
+    return this._now.rows;
+  }
+
+  private refreshNow(): void {
+    this._now = summarizeNow(shell.getBackgroundTasks());
+    this.notifyPropertyChange("nowTitle", this.nowTitle);
+    this.notifyPropertyChange("nowIdleHint", this.nowIdleHint);
+    this.notifyPropertyChange("nowIdleHintVisibility", this.nowIdleHintVisibility);
+    this.notifyPropertyChange("nowRows", this.nowRows);
+  }
+
   private refreshAssistantActivity(): void {
+    this.refreshNow();
     const state = summarizeActivityBanner(shell.getBackgroundTasks());
     this._assistantActivityBannerVisible = state.visible;
     this._assistantActivityBannerTitle = state.title;
@@ -333,26 +363,32 @@ export class MainViewModel extends RemoteControlsViewModel {
   // the page's preview predicate is false, so the controller stops producing
   // mirror frames; recording has its own consumer and keeps working.
 
+  /** Until the toggle is used: minimized in portrait, where Now leads; shown in landscape, which is for watching it. */
   get mirrorMinimized(): boolean {
-    return this._mirrorMinimized;
+    return this._mirrorMinimizedChoice ?? this._layoutOrientation === "portrait";
   }
 
   get mirrorExpandedVisibility(): "visible" | "collapse" {
-    return this._mirrorMinimized ? "collapse" : "visible";
+    return this.mirrorMinimized ? "collapse" : "visible";
   }
 
   get mirrorMinimizedVisibility(): "visible" | "collapse" {
-    return this._mirrorMinimized ? "visible" : "collapse";
+    return this.mirrorMinimized ? "visible" : "collapse";
   }
 
   get mirrorToggleLabel(): string {
-    return this._mirrorMinimized ? "Show live mirror" : "Minimize live mirror";
+    return this.mirrorMinimized ? "Show live mirror" : "Minimize live mirror";
   }
 
   onMirrorToggleTap(): void {
-    this._mirrorMinimized = !this._mirrorMinimized;
+    const minimized = !this.mirrorMinimized;
+    this._mirrorMinimizedChoice = minimized;
     // Persisted so the phone comes back the way it was left.
-    ApplicationSettings.setBoolean(MIRROR_MINIMIZED_KEY, this._mirrorMinimized);
+    ApplicationSettings.setBoolean(MIRROR_MINIMIZED_KEY, minimized);
+    this.notifyMirrorMinimized();
+  }
+
+  private notifyMirrorMinimized(): void {
     this.notifyPropertyChange("mirrorMinimized", this.mirrorMinimized);
     this.notifyPropertyChange("mirrorExpandedVisibility", this.mirrorExpandedVisibility);
     this.notifyPropertyChange("mirrorMinimizedVisibility", this.mirrorMinimizedVisibility);
@@ -362,7 +398,7 @@ export class MainViewModel extends RemoteControlsViewModel {
 
   /** In landscape the strip keeps a fixed column; minimized, it takes the width. */
   get landscapeColumns(): string {
-    return this._mirrorMinimized ? "0,*" : "*,360";
+    return this.mirrorMinimized ? "0,*" : "*,360";
   }
 
   /**
@@ -376,7 +412,7 @@ export class MainViewModel extends RemoteControlsViewModel {
     if (this._layoutOrientation === "landscape") {
       return Math.min(556, Math.round(Screen.mainScreen.heightDIPs - 16));
     }
-    const available = this._pageHeight > 0 && !this._mirrorMinimized
+    const available = this._pageHeight > 0 && !this.mirrorMinimized
       ? Math.round(this._pageHeight - this._headerHeight - this.displayPreviewHeight - 16)
       : 556;
     return Math.max(320, Math.min(556, available));
@@ -468,6 +504,7 @@ export class MainViewModel extends RemoteControlsViewModel {
       this._layoutOrientation = nextOrientation;
       this.notifyPropertyChange("portraitLayoutVisibility", this.portraitLayoutVisibility);
       this.notifyPropertyChange("landscapeLayoutVisibility", this.landscapeLayoutVisibility);
+      this.notifyMirrorMinimized();
     }
     this.notifyPropertyChange("displayPreviewHeight", this.displayPreviewHeight);
     this.notifyPropertyChange("landscapeDisplayPreviewWidth", this.landscapeDisplayPreviewWidth);

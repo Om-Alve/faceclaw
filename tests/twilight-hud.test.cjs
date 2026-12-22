@@ -176,6 +176,7 @@ test('stripHudMarkdown cleans formatting without breaking math, and AssistantLay
         options.onPageInfo?.({ page: options.pageIndex ?? 0, pages: 3 });
       },
     },
+    './notice-view': {},
   })('app/ui/shell/assistant.ts');
 
   const layer = new AssistantLayer({ requestRender() {} }, { onFollowUp() {}, onCancel() {}, onClose() {} });
@@ -370,7 +371,7 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
       LOCAL_MODEL: { id: 'qwen', label: 'Qwen' },
     },
     '../ui/shell/ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {} },
-    './ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {}, onAmbientCardsChanged: () => () => {} },
+    './ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {}, onAmbientCardsChanged: () => () => {}, setHermesResultHandler() {} },
     './bridge-client': { assistantBridge: {} },
     '../../assistant/tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },
     './tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },
@@ -492,14 +493,13 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
   assert.ok(shell.assistantLayer);
   hermes.at(-1).onToolActivity('slack_search');
   const session = shell.getAssistantConversations().current().session;
-  assert.equal(session.activeTurn().liveStep, 'Running slack search...');
-  assert.equal(session.activeTurn().task, 'Prepare a draft');
+  assert.equal(session.status, 'Running slack search...');
   await shell.receiveInput({ type: 'click', source: 'ring', timestampMs: Date.now() });
   assert.equal(shell.assistantLayer, null);
   const tasks = shell.getBackgroundTasks();
   assert.equal(tasks.runningCount(), 1);
   const [detached] = tasks.list();
-  assert.equal(session.activeTurn(), null);
+  assert.equal(session.isTurnActive(), false);
   assert.equal(detached.liveStep, 'Running slack search...');
   hermes.at(-1).onToolActivity('calendar.list_events');
   assert.equal(detached.liveStep, 'Checking calendar...');
