@@ -30,7 +30,7 @@
                 </GridLayout>
             </GridLayout>
 
-            <!-- Watch / Ring pills (the shared view model's tab classes) -->
+            <!-- Watch / Ring pills: the Phone input style setting. -->
             <GridLayout row="2" columns="*,*" rows="auto" class="lens-segment" marginTop="12">
                 <Button col="0" text="Watch" textWrap="false" marginRight="4" class="{{ watchTabClass }}" tap="{{ onWatchTabTap }}" />
                 <Button col="1" text="Ring" textWrap="false" marginLeft="4" class="{{ ringTabClass }}" tap="{{ onRingTabTap }}" />
@@ -42,7 +42,7 @@
 
                 <!-- Watch pad: tap = select, double-tap or two fingers = back,
                      hold = menu, swipes navigate. -->
-                <GridLayout visibility="{{ watchTabVisibility }}" width="{{ watchFaceWidth }}" height="{{ watchFaceHeight }}"
+                <GridLayout visibility="{{ watchPadVisibility }}" width="{{ watchFaceWidth }}" height="{{ watchFaceHeight }}"
                     rows="*,auto,auto,auto,*" horizontalAlignment="center" verticalAlignment="center" class="lens-pad"
                     android:tap="{{ onPadTap }}" android:doubleTap="{{ onPadDoubleTap }}" android:longPress="{{ onPadLongPress }}"
                     android:swipe="{{ onPadSwipe }}" touch="{{ onPadTouch }}">
@@ -52,7 +52,7 @@
                 </GridLayout>
 
                 <!-- Ring pad: portrait strip with the six cosmetic markings. -->
-                <GridLayout visibility="{{ ringTabVisibility }}" width="96" height="{{ ringTouchpadHeight }}"
+                <GridLayout visibility="{{ ringPadVisibility }}" width="96" height="{{ ringTouchpadHeight }}"
                     rows="*,auto,*,auto,*,auto,*,auto,*,auto,*,auto,*" horizontalAlignment="center" verticalAlignment="center"
                     class="lens-pad lens-ring-pad"
                     android:tap="{{ onRingPadTap }}" android:doubleTap="{{ onRingPadDoubleTap }}" android:longPress="{{ onRingPadLongPress }}"
@@ -67,7 +67,7 @@
             </GridLayout>
 
             <!-- Legend chips for the active pad -->
-            <FlexboxLayout row="4" flexWrap="wrap" class="lens-legend" visibility="{{ watchTabVisibility }}">
+            <FlexboxLayout row="4" flexWrap="wrap" class="lens-legend" visibility="{{ watchPadVisibility }}">
                 <StackLayout orientation="horizontal" class="lens-chip">
                     <Label text="Tap" class="lens-chip-key" />
                     <Label text="select" class="lens-chip-value" />
@@ -86,7 +86,7 @@
                 </StackLayout>
             </FlexboxLayout>
 
-            <FlexboxLayout row="4" flexWrap="wrap" class="lens-legend" visibility="{{ ringTabVisibility }}">
+            <FlexboxLayout row="4" flexWrap="wrap" class="lens-legend" visibility="{{ ringPadVisibility }}">
                 <StackLayout orientation="horizontal" class="lens-chip">
                     <Label text="Swipe up/down" class="lens-chip-key" />
                     <Label text="scroll" class="lens-chip-value" />

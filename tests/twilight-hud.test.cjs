@@ -176,6 +176,7 @@ test('stripHudMarkdown cleans formatting without breaking math, and AssistantLay
         options.onPageInfo?.({ page: options.pageIndex ?? 0, pages: 3 });
       },
     },
+    './notice-view': {},
   })('app/ui/shell/assistant.ts');
 
   const layer = new AssistantLayer({ requestRender() {} }, { onFollowUp() {}, onCancel() {}, onClose() {} });
@@ -370,7 +371,7 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
       LOCAL_MODEL: { id: 'qwen', label: 'Qwen' },
     },
     '../ui/shell/ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {} },
-    './ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {}, onAmbientCardsChanged: () => () => {} },
+    './ambient-cards': { postAmbientCard: c => cards.push(c), dismissAmbientCard() {}, onAmbientCardsChanged: () => () => {}, setHermesResultHandler() {} },
     './bridge-client': { assistantBridge: {} },
     '../../assistant/tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },
     './tool-registry': { toolRegistry: { listTools: () => [], callTool: async () => ({ ok: true, content: '' }) } },

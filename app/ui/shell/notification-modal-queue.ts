@@ -10,6 +10,8 @@
 export interface NotificationModalHost<M> {
   /** Create and stack a modal showing this notification. */
   open(notificationKey: string): M;
+  /** Take a modal off the stack for an urgent one; its notification waits and opens again after. */
+  displace(modal: M): void;
   /** Whether a queued notification is still worth opening (not dismissed, popups still on). */
   isAvailable(notificationKey: string): boolean;
   /** Put the screen back to sleep. */
@@ -20,6 +22,8 @@ interface Entry {
   readonly notificationKey: string;
   /** Whether this notification woke the screen, so closing the last modal sleeps again. */
   readonly wokeScreen: boolean;
+  /** An alert found nowhere else (a glucose alert): shows ahead of the rest, and only closing it clears it. */
+  readonly urgent: boolean;
 }
 
 export class NotificationModalQueue<M> {
@@ -31,17 +35,26 @@ export class NotificationModalQueue<M> {
   /**
    * A notification was posted. Opens it now, or queues it behind the open
    * modal. A repost of the open notification needs nothing: its modal repaints
-   * from the live notification.
+   * from the live notification. An urgent one takes the place of an open
+   * notification that isn't, which waits behind it.
    */
-  post(notificationKey: string, wokeScreen: boolean): void {
-    if (this.current) {
-      if (this.current.notificationKey !== notificationKey
-          && !this.queued.some((entry) => entry.notificationKey === notificationKey)) {
-        this.queued.push({ notificationKey, wokeScreen });
-      }
+  post(notificationKey: string, wokeScreen: boolean, urgent = false): void {
+    const current = this.current;
+    if (!current) {
+      this.current = { modal: this.host.open(notificationKey), notificationKey, wokeScreen, urgent };
       return;
     }
-    this.current = { modal: this.host.open(notificationKey), notificationKey, wokeScreen };
+    if (current.notificationKey === notificationKey
+        || this.queued.some((entry) => entry.notificationKey === notificationKey)) return;
+    if (urgent && !current.urgent) {
+      this.queued.unshift({ notificationKey: current.notificationKey, wokeScreen: current.wokeScreen, urgent: false });
+      this.current = null;
+      this.host.displace(current.modal);
+      this.current = { modal: this.host.open(notificationKey), notificationKey, wokeScreen, urgent };
+      return;
+    }
+    const firstOrdinary = urgent ? this.queued.findIndex((entry) => !entry.urgent) : -1;
+    this.queued.splice(firstOrdinary < 0 ? this.queued.length : firstOrdinary, 0, { notificationKey, wokeScreen, urgent });
   }
 
   /**
@@ -56,6 +69,17 @@ export class NotificationModalQueue<M> {
     if (!this.openNext(current.wokeScreen) && current.wokeScreen) {
       this.host.sleep();
     }
+  }
+
+  /**
+   * The user cleared `modal` and the notifications waiting behind it (they
+   * stay in the Notifications app). Urgent ones are not cleared unseen.
+   */
+  dismissedAll(modal: M): void {
+    if (this.current?.modal !== modal) return;
+    const urgent = this.queued.filter((entry) => entry.urgent);
+    this.queued.splice(0, this.queued.length, ...urgent);
+    this.closed(modal);
   }
 
   /**
@@ -89,7 +113,7 @@ export class NotificationModalQueue<M> {
     return this.current !== null;
   }
 
-  /** Notifications waiting behind the open modal (for diagnostics and tests). */
+  /** Notifications waiting behind the open modal. */
   queuedKeys(): string[] {
     return this.queued.map((entry) => entry.notificationKey);
   }
@@ -98,7 +122,7 @@ export class NotificationModalQueue<M> {
     while (this.queued.length > 0) {
       const next = this.queued.shift()!;
       if (!this.host.isAvailable(next.notificationKey)) continue;
-      this.post(next.notificationKey, wokeScreen || next.wokeScreen);
+      this.post(next.notificationKey, wokeScreen || next.wokeScreen, next.urgent);
       return true;
     }
     return false;

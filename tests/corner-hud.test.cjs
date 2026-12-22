@@ -46,9 +46,12 @@ function home(width, height, smallFont = small, clockFont = medium) {
     '../../graphics/ui-fonts': { getDefaultSmallFont: () => smallFont, getDefaultMediumFont: () => clockFont },
     '../../graphics/image': { GrayImage: Frame },
     '../../graphics/icons': {}, '../../graphics/glyph-wire': {}, '../../graphics/display-list': {},
-    '../../ui/icon-grid': { IconGrid: class { enterRowMode() {} onFocus() {} paint() {} } },
+    '../../ui/icon-grid': { IconGrid: class { constructor(options) { this.options = options; }
+      // In row mode, where backing out leaves the grid.
+      handleInput(event, ctx) { if (event.type === 'double-click') this.options.onBack(ctx); } enterRowMode() {} resetSelection() {} onFocus() {} paint() {} } },
     '../../ui/menu': {}, '../../ui/window-menu': {}, '../../ui/menu-animation-pref': {},
     '../../ui/dashboard-settings': settings, './dashboard-settings': settings, '../../ui/shell/shell': { shell },
+    './launch-history-store': { recordAppLaunch() {}, currentLikelyApps: () => [] },
     './launcher-folders': { getFolderStateFingerprint: () => '' }, './folder-transition': {},
     '../../ui/shell/in-process-window': { createInProcessWindow(options) {
       layer = options.baseLayer;

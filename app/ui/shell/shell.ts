@@ -38,7 +38,7 @@ import {
   DELEGATION_CONFIRM_SURFACE_PREFIX,
   parseDelegationConfirmActionId,
 } from "../../assistant/delegation-guard";
-import type { FastPathHost } from "../../assistant/local-fast-path";
+import { matchLocalFastPath, runLocalFastPath, type FastPathHost } from "../../assistant/local-fast-path";
 import { AssistantSession, type AssistantBackendConfig } from "../../assistant/session";
 import { resolveAssistantModel, resolveHermesDelegation, type AssistantModel } from "../../assistant/models";
 import { AssistantConversations, type ReasoningLevel } from "../../assistant/conversations";
@@ -55,7 +55,7 @@ import {
   type AgentSurfaceState,
 } from "../../assistant/agent-surface";
 import { AgentSurfaceLayer } from "./agent-surface-layer";
-import { SingleNotificationLayer } from "../notifications";
+import { notificationSummary, SingleNotificationLayer } from "../notifications";
 import {
   anthropicApiKeySetting,
   assistantConfirmDelegationSetting,
@@ -106,7 +106,7 @@ import {
   type SystemMenuAction,
   type SystemMenuEntry,
 } from "../system-menu";
-import { onAmbientCardsChanged } from "./ambient-cards";
+import { type AmbientCard, onAmbientCardsChanged, setHermesResultHandler } from "./ambient-cards";
 import {
   sameStatusItem,
   ShellChromeLayer,
@@ -117,7 +117,9 @@ import {
 } from "./chrome-layer";
 import { ShellModalLayer } from "./modal-layer";
 import { NotificationModalQueue } from "./notification-modal-queue";
+import { NotificationPopupLayer } from "./notification-popup-layer";
 import { NotificationPopupTimeout } from "./notification-popup-timeout";
+import { paintNotice } from "./notice-view";
 import { ALL_NOTIFICATIONS, readActiveNotifications, replyToNotification } from "../../native/notification-icons";
 import { ToolDebugMenuLayer } from "./tool-debug-layer";
 import type { InProcessWindow } from "./in-process-window";
@@ -126,8 +128,6 @@ import { toolRegistry } from "../../assistant/tool-registry";
 import { formatDateTime } from "../../assistant/date-format";
 import {
   appViewportRect,
-  minWindowHeight,
-  minWindowTop,
   sidebarWidth,
   switcherPosition,
   switcherRowHeight,
@@ -338,10 +338,10 @@ export type TrayWidget = {
 };
 
 /**
- * A new-notification popup: the shell modal, and the notification view inside
- * it (null for an app notification, which brings its own layer).
+ * A new-notification popup: its layer on the shell stack, and the notification
+ * view inside it (null for an app notification, which brings its own layer).
  */
-type NotificationPopup = { modal: ShellModalLayer; content: SingleNotificationLayer | null };
+type NotificationPopup = { modal: Layer; content: SingleNotificationLayer | null };
 
 /**
  * The app switcher's selection while it is on a status bar item rather than
@@ -398,6 +398,16 @@ export type AppNotification = {
   createLayer: (close: () => void) => Layer;
 };
 
+/**
+ * A result that has a screen of its own (a finished Hermes run): shown as a
+ * line that a tap opens there. Unlike an AppNotification it can be found
+ * again, so it waits its turn and closes by itself like a phone notification.
+ */
+type ResultNotice = { key: string; source: string; text: string; open: () => void };
+
+/** Said over a working assistant, this stops it rather than waiting its turn. */
+const STOP_REQUEST_RE = /^(?:please\s+)?(?:stop|cancel|never\s?mind)(?:\s+(?:that|it))?[.!]*$/i;
+
 const noopActions: LayerActions = noopLayerActions;
 
 /**
@@ -444,12 +454,12 @@ class ShellOverlayMenuLayer extends MenuLayer {
 
 /** How long a show_alert popup stays before auto-dismissing. */
 const ALERT_DISMISS_MS = 6000;
-const ALERT_X = 40;
-/** Alert width: the screen less ALERT_X on each side. */
-function alertW(): number {
-  return screenWidth() - 2 * ALERT_X;
-}
-const ALERT_H = 96;
+/** How long an untouched Hermes result notice stays up; the result stays in Activity. */
+const RESULT_NOTICE_MS = 15_000;
+/** How long after the wearer finishes speaking, typing or reading before a notification held back for it shows. */
+const HELD_NOTIFICATION_DELAY_MS = 500;
+/** How long a reply stays readable before the request that waited for it is sent. */
+const QUEUED_SPEECH_DELAY_MS = 3000;
 
 /**
  * A brief text popup on the shell surface (the assistant's show_alert tool and
@@ -459,7 +469,7 @@ const ALERT_H = 96;
 class ShellAlertLayer implements Layer {
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly text: string, private readonly onDismiss: () => void) {
+  constructor(private readonly text: string, private readonly source: string, private readonly onDismiss: () => void) {
     this.timer = setTimeout(() => {
       this.timer = null;
       this.onDismiss();
@@ -468,20 +478,7 @@ class ShellAlertLayer implements Layer {
 
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
-    const font = getDefaultSmallFont();
-    // Positioned within the min-height window band, like the other shell overlays.
-    const alertY = minWindowTop() + Math.floor((minWindowHeight() - ALERT_H) / 2);
-    image.fillRect(ALERT_X, alertY, alertW(), ALERT_H, 1);
-    image.drawRect(ALERT_X, alertY, alertW(), ALERT_H, 90);
-    image.drawText(font, ALERT_X + 16, alertY + 12, "Assistant", 200);
-    image.drawTextWrapped({
-      font,
-      x: ALERT_X + 16,
-      y: alertY + 18 + font.lineHeight + 4,
-      width: alertW() - 32,
-      text: this.text,
-      value: 235,
-    });
+    paintNotice(image, { source: this.source, text: this.text });
     return image;
   }
 
@@ -572,13 +569,23 @@ class Shell {
   private readonly appNotifications = new Map<string, AppNotification>();
   private readonly notificationModals = new NotificationModalQueue<NotificationPopup>({
     open: (notificationKey) => this.pushNotificationModal(notificationKey),
-    isAvailable: (notificationKey) => {
-      if (this.appNotifications.has(notificationKey)) return true;
-      const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === notificationKey);
-      return !!notification && shouldPopUpNewNotification(notification.packageName);
+    displace: (popup) => { this.stack.remove(popup.modal); },
+    isAvailable: (notificationKey) => this.isNotificationAvailable(notificationKey),
+    sleep: () => {
+      // Replying to it: the screen stays on until that is done.
+      if (this.inputDialogOpen()) this.sleepWhenIdle = true;
+      else this.sleep();
     },
-    sleep: () => this.sleep(),
   });
+  /** Finished Hermes runs that are open, queued or held, by key. */
+  private readonly resultNotices = new Map<string, ResultNotice>();
+  /** The screen came on for something that has since closed; it goes off again once nothing is open over the app. */
+  private sleepWhenIdle = false;
+  /** Said while the assistant was still working on the last request; sent once it is done. */
+  private queuedSpeech: string | null = null;
+  private queuedSpeechSubscribed = false;
+  /** Phone notifications waiting for the wearer to finish what they are doing. */
+  private readonly heldNotifications = new Set<string>();
   private conversations: AssistantConversations | null = null;
   private backgroundTasks: BackgroundTaskStore | null = null;
   private activityLayer: ActivityLayer | null = null;
@@ -689,6 +696,26 @@ class Shell {
         this.config.requestShellRender();
       }
     });
+    setHermesResultHandler((card) => this.showHermesResult(card));
+  }
+
+  /** A background Hermes run finished: say so, waking the screen as a phone notification does. */
+  private showHermesResult(card: AmbientCard): void {
+    // Corner Minimal, when in view, shows it itself.
+    if (this.screenOn && this.focus === "window" && this.foregroundWindow()?.isMinimalHome?.()) return;
+    const { taskId } = card;
+    this.resultNotices.set(card.id, {
+      key: card.id,
+      source: card.title,
+      text: card.lines.join(" "),
+      open: () => {
+        const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
+        if (task && needsApproval(task) && this.openBackgroundTaskSurface(task.id)) return;
+        this.openActivity(taskId);
+      },
+    });
+    const wokeScreen = this.screenOn ? false : this.wake("sidebar");
+    this.openNotificationModal(card.id, wokeScreen);
   }
 
   private subscribeToChromeSettings(): void {
@@ -944,6 +971,7 @@ class Shell {
   /** Turn the screen on (if off) and set focus. Returns whether it was off. */
   wake(focus: FocusKind, nowMs = Date.now()): boolean {
     this.lastInputAtMs = nowMs;
+    this.sleepWhenIdle = false;
     if (!this.screenOn && this.foregroundWindow()?.isMinimalHome?.()) focus = "window";
     const gaining = focus === "window" ? this.foregroundWindow() : undefined;
     const alreadyFocused = this.isFocusTarget(gaining);
@@ -976,7 +1004,11 @@ class Shell {
     this.shellPressHeld = false;
     this.screenOn = false;
     this.pendingAgentSurface = null;
+    this.heldNotifications.clear();
+    this.resultNotices.clear();
+    this.queuedSpeech = null;
     this.stack.clearToBase();
+    this.sleepWhenIdle = false;
     for (const window of this.windows) {
       window.setScreenOn?.(false);
     }
@@ -988,6 +1020,7 @@ class Shell {
   focusWindow(windowId: string): void {
     const index = this.windows.findIndex((w) => w.windowId === windowId);
     if (index < 0) return;
+    this.sleepWhenIdle = false;
     const target = this.windows[index];
     const alreadyFocused = this.isFocusTarget(target);
     this.setSelectedIndex(index);
@@ -1001,6 +1034,8 @@ class Shell {
 
   /** Idle timeout: sleep if the configured timeout elapsed. Returns whether it slept. */
   applyScreenTimeout(nowMs = Date.now()): boolean {
+    // An app's own voice capture ends without telling the shell.
+    this.showHeldNotifications();
     const timeoutMs = this.config.getScreenTimeoutMs();
     if (timeoutMs === null || !this.screenOn) return false;
     // An open voice dialog suspends the timeout: a long dictation or refine
@@ -1030,8 +1065,49 @@ class Shell {
    */
   openNotificationModal(notificationKey: string, wokeScreen: boolean): void {
     if (!this.screenOn) return;
-    this.notificationModals.post(notificationKey, wokeScreen);
+    // Apps' own notifications (glucose alerts, say) never wait.
+    if (this.wearerEngaged() && !this.appNotifications.has(notificationKey)) {
+      this.heldNotifications.add(notificationKey);
+      return;
+    }
+    this.notificationModals.post(notificationKey, wokeScreen, this.appNotifications.has(notificationKey));
     this.config.requestShellRender();
+  }
+
+  private inputDialogOpen(): boolean {
+    return !!(this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending);
+  }
+
+  /** Whether the wearer is speaking, typing, reading a reply or deciding on an approval, which a phone notification should not cover. */
+  private wearerEngaged(): boolean {
+    return !!(this.inputDialogOpen() || this.assistantLayer || this.agentSurfaceLayer || this.activityLayer ||
+      this.foregroundWindow()?.isVoiceCapturing?.());
+  }
+
+  /** Turn a screen off again that only came on for something now closed (see sleepWhenIdle). */
+  private sleepIfIdle(): void {
+    if (!this.sleepWhenIdle || !this.screenOn || this.inputDialogOpen() || !this.stack.isAtBase()) return;
+    this.sleep();
+    this.config.requestShellRender();
+  }
+
+  /** Show the notifications held back while the wearer was busy, once they no longer are. */
+  private flushHeldNotifications(): void {
+    if (!this.heldNotifications.size && !this.sleepWhenIdle) return;
+    // Sending what was said closes one overlay and opens the next: wait that out.
+    setTimeout(() => {
+      this.showHeldNotifications();
+      this.sleepIfIdle();
+    }, HELD_NOTIFICATION_DELAY_MS);
+  }
+
+  private showHeldNotifications(): void {
+    if (!this.screenOn || this.wearerEngaged() || !this.heldNotifications.size) return;
+    const held = Array.from(this.heldNotifications);
+    this.heldNotifications.clear();
+    for (const key of held) {
+      if (this.isNotificationAvailable(key)) this.openNotificationModal(key, false);
+    }
   }
 
   /**
@@ -1043,6 +1119,7 @@ class Shell {
    * notification it dismissed.
    */
   notificationRemoved(notificationKey: string): void {
+    this.heldNotifications.delete(notificationKey);
     const popup = this.notificationModals.withdrawn(notificationKey);
     if (popup && !popup.content?.outlivesNotification()) {
       this.closeNotificationModal(popup, notificationKey);
@@ -1059,8 +1136,15 @@ class Shell {
     this.openNotificationModal(notification.key, wokeScreen);
   }
 
+  private isNotificationAvailable(notificationKey: string): boolean {
+    if (this.appNotifications.has(notificationKey) || this.resultNotices.has(notificationKey)) return true;
+    const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === notificationKey);
+    return !!notification && shouldPopUpNewNotification(notification.packageName);
+  }
+
   private pushNotificationModal(notificationKey: string): NotificationPopup {
     const appNotification = this.appNotifications.get(notificationKey);
+    const result = this.resultNotices.get(notificationKey);
     const close = () => this.closeNotificationModal(popup, notificationKey);
     const content = appNotification
       ? null
@@ -1070,7 +1154,8 @@ class Shell {
     // stays on the phone and in the status bar. An app's own notification
     // (e.g. a Nightscout alert) is nowhere else to be found, so it stays up.
     const timeout = new NotificationPopupTimeout(
-      appNotification ? null : newNotificationDisplayTimeoutMs(newNotificationDisplaySetting.get()),
+      appNotification ? null
+        : result ? RESULT_NOTICE_MS : newNotificationDisplayTimeoutMs(newNotificationDisplaySetting.get()),
       () => {
         // Something over the popup (a voice dialog) is in use; count that
         // as interaction rather than closing underneath it.
@@ -1080,19 +1165,36 @@ class Shell {
     );
     const popup: NotificationPopup = {
       content,
-      modal: new ShellModalLayer(
-        appNotification ? appNotification.createLayer(close) : content!,
-        this.config.actions,
-        {
-          removed: () => {
-            timeout.stop();
-            this.appNotifications.delete(notificationKey);
-            this.notificationModals.removed(popup, this.screenOn);
-            this.flushPendingAgentSurface();
-          },
-          input: () => timeout.restart(),
+      modal: new NotificationPopupLayer({
+        // An app's own notification opens in full: its layer is all there is of it.
+        summary: () => {
+          if (appNotification) return null;
+          if (result) return result;
+          const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === notificationKey);
+          return notification ? notificationSummary(notification) : null;
         },
-      ),
+        waiting: () => this.notificationModals.queuedKeys().length,
+        full: new ShellModalLayer(appNotification ? appNotification.createLayer(close) : content!, this.config.actions),
+        onDismissAll: () => {
+          this.notificationModals.dismissedAll(popup);
+          this.resultNotices.clear();
+          this.stack.remove(popup.modal);
+          this.config.requestShellRender();
+        },
+        // Not through close(), which could put a screen it woke back to sleep.
+        onOpen: result ? () => {
+          this.resultNotices.delete(notificationKey);
+          this.stack.remove(popup.modal);
+          result.open();
+        } : undefined,
+        onInput: () => timeout.restart(),
+        onRemoved: () => {
+          timeout.stop();
+          this.appNotifications.delete(notificationKey);
+          this.notificationModals.removed(popup, this.screenOn);
+          this.flushPendingAgentSurface();
+        },
+      }),
     };
     this.stack.push(popup.modal);
     timeout.restart();
@@ -1101,6 +1203,7 @@ class Shell {
 
   private closeNotificationModal(popup: NotificationPopup, notificationKey: string): void {
     this.appNotifications.delete(notificationKey);
+    this.resultNotices.delete(notificationKey);
     // The queue first: it opens the next notification or puts the screen back
     // to sleep, and then ignores the removal below. remove() rather than a
     // pop, so a menu opened over the modal doesn't leave it stuck.
@@ -1197,6 +1300,7 @@ class Shell {
       }
 
       this.lastInputAtMs = Date.now();
+      this.sleepWhenIdle = false;
       const wokeScreen = !this.screenOn && this.wake("sidebar");
       if (action === "voice-input" && !this.activeVoiceLayer && !this.activeKeyboardLayer) {
         if (this.assistantLayer) {
@@ -1217,6 +1321,9 @@ class Shell {
       return { shell: gesture !== null && this.wakeByGesture(gesture), window: false };
     }
 
+    // Input with nothing open over the app: the wearer is using the screen now.
+    if (this.stack.isAtBase()) this.sleepWhenIdle = false;
+
     // A new press: whatever happened to the one the shell last took for
     // itself, the release that follows this one is not it.
     if (event.type === "long-press" || event.type === "short-then-long-press") {
@@ -1230,6 +1337,12 @@ class Shell {
       return this.routeLongPress(event, frameId);
     }
     if (event.type === "long-press-release") {
+      const recording = this.foregroundWindow();
+      if (!this.shellPressHeld && recording?.isVoiceCapturing?.()) {
+        // It ends the app's own recording, whatever has opened above it since.
+        await recording.handleInput(event, frameId);
+        return { shell: false, window: true };
+      }
       this.activeVoiceLayer?.pressReleased();
       if (this.shellPressHeld) {
         // A press the shell took (it woke the screen, or started voice
@@ -1787,7 +1900,8 @@ class Shell {
         }
       },
       dismiss: () => {
-        this.stack.popIfTop((top) => top === layer);
+        // Wherever it sits: an alert may have opened over it.
+        this.stack.remove(layer);
       },
       sendTargets: targets,
       defaultTargetIndex: defaultIndex,
@@ -1819,7 +1933,7 @@ class Shell {
       targets.push({
         id: "assistant",
         label: "Send to Assistant",
-        onSend: (text) => this.sendToAssistant(text),
+        onSend: (text) => this.say(text),
       });
     }
     if (this.foregroundWindow()?.receiveTextInput) {
@@ -1829,12 +1943,13 @@ class Shell {
         onSend: (text) => this.sendTextToForegroundWindow(text),
       });
     }
-    // Guarantee at least one destination so the dialog is never a dead end.
+    // Nowhere to type and no assistant: "open music" and the like still work,
+    // and anything else says what to set up.
     if (targets.length === 0) {
       targets.push({
-        id: "app",
-        label: "Type Into App",
-        onSend: (text) => this.sendTextToForegroundWindow(text),
+        id: "assistant",
+        label: "Send",
+        onSend: (text) => this.sendToAssistant(text),
       });
     }
     return targets;
@@ -1943,10 +2058,10 @@ class Shell {
           // Phone-only, the overlay can close while the dialog is open; the
           // text then starts a fresh overlay on the same conversation.
           onSend: (text) => {
-            if (this.assistantLayer === assistantLayer) {
+            if (this.assistantLayer === assistantLayer && !assistantSession.isTurnActive()) {
               this.runAssistantTurn(assistantSession, assistantLayer, text);
             } else {
-              this.sendToAssistant(text);
+              this.say(text);
             }
           },
         },
@@ -2128,6 +2243,7 @@ class Shell {
         return { ok: true, label: `${applied}%`, ...(detail ? { detail } : {}) };
       },
       previousTrack: this.fastPathHostExtras.previousTrack,
+      apps: this.fastPathHostExtras.apps,
       openActivity: () => {
         this.openActivity();
         return { ok: true, content: this.summarizeActivityText() };
@@ -2213,6 +2329,7 @@ class Shell {
       },
       onRemoved: () => {
         if (this.activityLayer === layer) this.activityLayer = null;
+        this.flushHeldNotifications();
       },
     }, focusTaskId);
     this.activityLayer = layer;
@@ -2390,6 +2507,65 @@ class Shell {
   }
 
   /**
+   * Send what the wearer said or typed. While the assistant is still working
+   * on the last request it waits its turn, and "stop" stops that request.
+   */
+  private say(text: string): void {
+    text = text.trim();
+    if (!text) return;
+    const session = this.getAssistantConversations().current().session;
+    if (!session?.isTurnActive()) {
+      this.sendToAssistant(text);
+      return;
+    }
+    if (STOP_REQUEST_RE.test(text)) {
+      this.queuedSpeech = null;
+      if (this.assistantLayer) {
+        this.assistantLayer.cancelTurn();
+      } else {
+        session.cancel();
+        this.showAlert("Cancelled", "Assistant");
+      }
+      return;
+    }
+    // Several said in a row go together, in order.
+    this.queuedSpeech = this.queuedSpeech ? `${this.queuedSpeech}\n${text}` : text;
+    this.subscribeToQueuedSpeech();
+    this.showAlert("Sending this after the current reply", "Assistant");
+  }
+
+  private subscribeToQueuedSpeech(): void {
+    if (this.queuedSpeechSubscribed) return;
+    this.queuedSpeechSubscribed = true;
+    this.getAssistantConversations().onChanged(() => {
+      if (!this.queuedSpeech || this.assistantSession?.isTurnActive()) return;
+      // At the least, let the finished turn's own callbacks run first.
+      setTimeout(() => {
+        const queued = this.queuedSpeech;
+        if (!queued || this.assistantSession?.isTurnActive()) return;
+        this.queuedSpeech = null;
+        this.sendToAssistant(queued);
+      }, this.assistantLayer ? QUEUED_SPEECH_DELAY_MS : 0);
+    });
+  }
+
+  /** Run a request that needs no model ("open music", a timer) without an assistant set up. False when it isn't one. */
+  private runLocalCommand(text: string): boolean {
+    const match = assistantFastPathSetting.get() ? matchLocalFastPath(text) : null;
+    if (!match) return false;
+    void runLocalFastPath(match, toolRegistry, this.buildFastPathHost()).then((outcome) => {
+      if (!outcome.handled) {
+        this.showAlert(this.assistantSetupHint());
+        return;
+      }
+      const { domain, ok, reply } = outcome.result;
+      // What it opened is on screen and speaks for itself.
+      if (!ok || (domain !== "app" && domain !== "activity")) this.showAlert(reply, "Assistant");
+    });
+    return true;
+  }
+
+  /**
    * Start (or continue) an assistant conversation from a finalized utterance.
    * Opens the assistant overlay if it isn't already up; a follow-up reuses the
    * existing session and overlay.
@@ -2404,7 +2580,7 @@ class Shell {
     if (!text) return;
     const session = this.ensureAssistantSession();
     if (!session) {
-      this.showAlert(this.assistantSetupHint());
+      if (route !== "assistant" || !this.runLocalCommand(text)) this.showAlert(this.assistantSetupHint());
       return;
     }
     if (session.isTurnActive()) {
@@ -2455,8 +2631,11 @@ class Shell {
         onRemoved: () => {
           // Removed by any path (Done, or the screen sleeping mid-conversation):
           // stop the turn and drop the overlay reference; keep shared history.
+          // Closed mid-turn, what was waiting for that turn goes with it.
+          if (this.assistantSession?.isTurnActive()) this.queuedSpeech = null;
           this.assistantSession?.cancel();
           if (this.assistantLayer === created) this.assistantLayer = null;
+          this.flushHeldNotifications();
           this.emitAssistantActivity({ phase: "closed", text: "" });
         },
       });
@@ -2536,7 +2715,9 @@ class Shell {
         this.emitAssistantActivity({ phase: "done", text: replySoFar });
         const toolDrewSurface = this.surfaceApplySeq !== surfaceSeqBefore;
         const openedActivity = lastMeta?.domain === "activity" && !!this.activityLayer;
-        if (!surface && !toolDrewSurface && !openedActivity) return;
+        // The app is on screen: a reply saying so would only cover it.
+        const openedApp = lastMeta?.domain === "app";
+        if (!surface && !toolDrewSurface && !openedActivity && !openedApp) return;
         // Always remove the assistant overlay (never popThrough, which would
         // destroy an open AgentSurfaceLayer sitting above it).
         if (layer && layer === this.assistantLayer) this.removeAssistantLayerOnly();
@@ -2568,7 +2749,7 @@ class Shell {
   private runAssistantTurn(session: AssistantSession, layer: AssistantLayer | null, text: string,
       route: AssistantRoute = "assistant"): void {
     if (session.isTurnActive()) return;
-    layer?.startTurn();
+    layer?.startTurn(text);
     this.emitAssistantActivity({ phase: "thinking", text: "" });
     const callbacks = this.createTurnCallbacks(layer, { text, route });
     if (route === "hermes") {
@@ -2592,7 +2773,7 @@ class Shell {
       requireSession?: boolean;
     },
   ): boolean {
-    layer?.startTurn();
+    layer?.startTurn(options.task);
     this.emitAssistantActivity({ phase: "thinking", text: "" });
     const route: AssistantRoute = options.sessionId ? { kind: "hermes", sessionId: options.sessionId } : "hermes";
     const callbacks = this.createTurnCallbacks(layer, { text: options.task, route });
@@ -2641,6 +2822,7 @@ class Shell {
         },
         onRemoved: () => {
           if (this.agentSurfaceLayer === created) this.agentSurfaceLayer = null;
+          this.flushHeldNotifications();
         },
       });
       layer = created;
@@ -2659,6 +2841,7 @@ class Shell {
   }
 
   private flushPendingAgentSurface(): void {
+    this.flushHeldNotifications();
     const pending = this.pendingAgentSurface;
     if (!pending || this.surfaceBlocked()) return;
     this.pendingAgentSurface = null;
@@ -2806,10 +2989,17 @@ class Shell {
         }
       },
       dismiss: () => {
-        this.stack.popIfTop((top) => top === voice);
+        this.stack.remove(voice);
       },
       sendTargets: [
-        { id: "assistant", label: "Send", onSend: (text) => this.runAssistantTurn(session, layer, text) },
+        {
+          id: "assistant",
+          label: "Send",
+          onSend: (text) => {
+            if (session.isTurnActive()) this.say(text);
+            else this.runAssistantTurn(session, layer, text);
+          },
+        },
       ],
       finishOnClick: !handsFree,
       handsFree,
@@ -2846,9 +3036,9 @@ class Shell {
     return closed;
   }
 
-  /** Show a brief text popup on the lenses (assistant show_alert / notices). */
-  showAlert(text: string): void {
-    if (!this.screenOn) this.wake("sidebar");
+  /** Show a brief notice on the lenses; `source` says who it is from. */
+  showAlert(text: string, source = "Faceclaw"): void {
+    if (!this.screenOn && this.wake("sidebar")) this.sleepWhenIdle = true;
     for (const listener of Array.from(this.alertListeners)) {
       try {
         listener(text);
@@ -2856,9 +3046,10 @@ class Shell {
         console.warn("alert listener failed", error);
       }
     }
-    const layer = new ShellAlertLayer(text, () => {
+    const layer = new ShellAlertLayer(text, source, () => {
       this.stack.remove(layer);
       this.config.requestShellRender();
+      this.sleepIfIdle();
     });
     this.stack.push(layer);
     this.config.requestShellRender();

@@ -3,6 +3,10 @@ import { brightnessSetting, displayLayoutSetting, type BrightnessSetting, phoneI
 import type { PhoneUiButton } from '../apps/evenhub/manager';
 import type { GlassesPadStatus } from '../g2/glasses-display-state';
 
+function tabClass(selected: boolean): string {
+  return selected ? "tab-button tab-button-selected" : "tab-button";
+}
+
 /** Shared state and actions for remote-controls.xml; transport stays in the host. */
 export class RemoteControlsViewModel extends Observable {
   // The pad on screen. Cached so a settings-store change only notifies (and the
@@ -21,6 +25,29 @@ export class RemoteControlsViewModel extends Observable {
     return this._inputStyle === "ring" ? "visible" : "collapse";
   }
 
+  // The Lens remote sheet's Watch / Ring pills.
+
+  get watchTabClass(): string {
+    return tabClass(this._inputStyle === "watch");
+  }
+
+  get ringTabClass(): string {
+    return tabClass(this._inputStyle === "ring");
+  }
+
+  onWatchTabTap(): void {
+    this.setInputStyle("watch");
+  }
+
+  onRingTabTap(): void {
+    this.setInputStyle("ring");
+  }
+
+  private setInputStyle(style: PhoneInputStyle): void {
+    if (phoneInputStyleSetting.get() !== style) phoneInputStyleSetting.set(style);
+    this.refreshInputStyle();
+  }
+
   /** Re-read the input style; the host calls this when any setting changes (it can change from the glasses too). */
   public refreshInputStyle(): void {
     const style = phoneInputStyleSetting.get();
@@ -28,6 +55,8 @@ export class RemoteControlsViewModel extends Observable {
     this._inputStyle = style;
     this.notifyPropertyChange("watchPadVisibility", this.watchPadVisibility);
     this.notifyPropertyChange("ringPadVisibility", this.ringPadVisibility);
+    this.notifyPropertyChange("watchTabClass", this.watchTabClass);
+    this.notifyPropertyChange("ringTabClass", this.ringTabClass);
   }
 
   // ---- the watch face's status lines ----

@@ -22,6 +22,8 @@ import {
   unusedNewFolderName,
 } from "./launcher-folders";
 import { shell, type ShellWindow } from "../../ui/shell/shell";
+import { currentLikelyApps, recordAppLaunch } from "./launch-history-store";
+import { likeliestInMiddle } from "./launch-history";
 import { cornerStatus, nextCornerUpdate, paintCornerHud } from "./corner-hud";
 import { folderTransitionList, type FolderTransition } from "./folder-transition";
 
@@ -170,6 +172,7 @@ class LauncherLayer implements Layer {
   constructor(readonly options: LauncherOptions) {}
 
   onFocus(lastInput: InputEvent | null): void {
+    if (!this.folder) this.likely = null;
     this.grid.onFocus(lastInput);
     this.folder?.onFocus(lastInput);
   }
@@ -190,8 +193,25 @@ class LauncherLayer implements Layer {
     for (const app of apps) {
       if (!assignments[app.appId]) entries.push(appCell(app));
     }
-    return entries.sort((a, b) => a.label.localeCompare(b.label));
+    return [...this.likelyCells(apps), ...entries.sort((a, b) => a.label.localeCompare(b.label))];
   }
+
+  /**
+   * The grid's first row: the apps likeliest to be wanted now. They keep
+   * their places in the alphabetical grid below too, so nothing there moves.
+   * Only ever a whole row, which that grid then starts beneath.
+   */
+  private likelyCells(apps: readonly LauncherAppEntry[]): LauncherAppCell[] {
+    const columns = this.grid.columns;
+    if (apps.length <= columns) return [];
+    const byAppId = new Map(apps.map((app) => [app.appId, app]));
+    this.likely ??= currentLikelyApps(apps.map((app) => app.appId), columns);
+    const known = this.likely.map((appId) => byAppId.get(appId)).filter((app): app is LauncherAppEntry => !!app);
+    return known.length === columns ? likeliestInMiddle(known).map(appCell) : [];
+  }
+
+  /** The first row's apps, likeliest first; settled when the grid is entered so they don't move under the selection. */
+  private likely: string[] | null = null;
 
   /** A folder's apps, in label order. */
   folderApps(name: string): LauncherAppCell[] {
@@ -223,6 +243,7 @@ class LauncherLayer implements Layer {
 
   async launch(appId: string): Promise<void> {
     this.grid.enterRowMode();
+    recordAppLaunch(appId);
     await this.options.launchApp(appId);
   }
 
@@ -397,12 +418,10 @@ class LauncherLayer implements Layer {
       else if (event.type === "scroll-up" || event.type === "scroll-down") {
         this.stopClock();
         this.home = false;
+        this.likely = null;
+        this.grid.resetSelection();
         this.grid.onFocus(event);
       }
-      return;
-    }
-    if (event.type === "double-click" && launcherHomeModeSetting.get() === "minimal") {
-      this.resetHome(ctx.stack);
       return;
     }
     await this.grid.handleInput(event, ctx);

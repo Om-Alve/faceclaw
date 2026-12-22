@@ -2,8 +2,8 @@
     <!--
       The Tonal phone UI. The header, input bar and bottom nav are fixed; the
       middle is one of three tabs (Glasses / Devices / More), and the Glasses
-      tab scrolls the mirror card, its minimized row, the issue cards and the
-      status cards. The action bar is drawn in-page (actionBarHidden) so it can
+      tab scrolls the issue cards, Now, the mirror card (or its minimized row)
+      and the status cards. The action bar is drawn in-page (actionBarHidden) so it can
       follow the theme and the mockup exactly.
 
       iOS does not use this file (main-page.ios.ts builds its page in code);
@@ -42,6 +42,59 @@
                 <!-- Glasses tab -->
                 <ScrollView id="homeScroll" visibility="{{ glassesPanelVisibility }}">
                     <StackLayout>
+
+                        <!-- Issue cards; the block collapses when nothing is wrong. -->
+                        <StackLayout id="issuesBlock" visibility="{{ warningIconVisibility }}">
+                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ evenAppConflictWarningVisibility }}">
+                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
+                                <Label col="1" text="{{ evenAppConflictMessage }}" textWrap="true" class="lens-issue-body" verticalAlignment="center" />
+                                <Button col="2" text="Open" class="lens-fix" tap="{{ onOpenEvenAppSettingsTap }}" verticalAlignment="center" />
+                            </GridLayout>
+                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ firmwareWarningVisibility }}">
+                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
+                                <Label col="1" text="{{ firmwareWarningMessage }}" textWrap="true" class="lens-issue-body" verticalAlignment="center" />
+                                <Button col="2" text="Install" class="lens-fix" tap="{{ onInstallFirmwareTap }}" verticalAlignment="center" />
+                            </GridLayout>
+                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ batteryOptimizationWarningVisibility }}">
+                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
+                                <StackLayout col="1" verticalAlignment="center">
+                                    <Label text="Background use is restricted" textWrap="true" class="lens-issue-title" />
+                                    <Label text="Android will slow Faceclaw to a crawl when the phone screen is off unless it is exempt from battery optimization." textWrap="true" class="lens-issue-body" />
+                                </StackLayout>
+                                <Button col="2" text="Fix" class="lens-fix" tap="{{ onAllowBackgroundUsageTap }}" verticalAlignment="center" />
+                            </GridLayout>
+                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ fontsMissingWarningVisibility }}">
+                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
+                                <StackLayout col="1" verticalAlignment="center">
+                                    <Label text="G2 fonts not prepared" textWrap="true" class="lens-issue-title" />
+                                    <Label text="The G2 fonts have not been extracted, so EvenHub apps will render with fallback fonts. Preparing them downloads the official firmware to extract its fonts; your glasses are not reflashed." textWrap="true" class="lens-issue-body" />
+                                </StackLayout>
+                                <Button col="2" text="Prepare" class="lens-fix" tap="{{ onPrepareFontsTap }}" verticalAlignment="center" />
+                            </GridLayout>
+                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ alarmReliabilityWarningVisibility }}">
+                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
+                                <Label col="1" text="{{ alarmReliabilityMessage }}" textWrap="true" class="lens-issue-body" verticalAlignment="center" />
+                                <Button col="2" text="Open" class="lens-fix" tap="{{ onFixAlarmReliabilityTap }}" verticalAlignment="center" />
+                            </GridLayout>
+                        </StackLayout>
+
+                        <!-- Now: what needs the wearer and what is running. -->
+                        <StackLayout class="lens-row lens-now" tap="{{ onAssistantActivityTap }}"
+                            accessible="true" accessibilityRole="button" accessibilityLabel="Open assistant activity">
+                            <Label text="{{ nowTitle }}" class="lens-now-title" textWrap="true" />
+                            <Label text="{{ nowIdleHint }}" class="lens-row-secondary" textWrap="true" visibility="{{ nowIdleHintVisibility }}" />
+                            <Repeater items="{{ nowRows }}">
+                                <Repeater.itemsLayout>
+                                    <StackLayout />
+                                </Repeater.itemsLayout>
+                                <Repeater.itemTemplate>
+                                    <StackLayout class="lens-now-row">
+                                        <Label text="{{ title }}" class="lens-row-title" textWrap="true" />
+                                        <Label text="{{ meta }}" class="lens-row-secondary" textWrap="false" />
+                                    </StackLayout>
+                                </Repeater.itemTemplate>
+                            </Repeater>
+                        </StackLayout>
 
                         <!-- Live mirror in a rounded card; the controls float on it. -->
                         <GridLayout rows="*" height="{{ displayPreviewHeight }}" visibility="{{ mirrorExpandedVisibility }}" class="lens-mirror">
@@ -88,50 +141,6 @@
                                 <Image src="res://ic_lens_record" class="lens-icon" horizontalAlignment="center" verticalAlignment="center" />
                             </GridLayout>
                             <Button col="2" text="STOP" class="lens-stop" verticalAlignment="center" visibility="{{ stopRecordingButtonVisibility }}" tap="{{ onStopRecordingTap }}" />
-                        </GridLayout>
-
-                        <!-- Issue cards; the block collapses when nothing is wrong. -->
-                        <StackLayout id="issuesBlock" visibility="{{ warningIconVisibility }}">
-                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ evenAppConflictWarningVisibility }}">
-                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
-                                <Label col="1" text="{{ evenAppConflictMessage }}" textWrap="true" class="lens-issue-body" verticalAlignment="center" />
-                                <Button col="2" text="Open" class="lens-fix" tap="{{ onOpenEvenAppSettingsTap }}" verticalAlignment="center" />
-                            </GridLayout>
-                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ firmwareWarningVisibility }}">
-                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
-                                <Label col="1" text="{{ firmwareWarningMessage }}" textWrap="true" class="lens-issue-body" verticalAlignment="center" />
-                                <Button col="2" text="Install" class="lens-fix" tap="{{ onInstallFirmwareTap }}" verticalAlignment="center" />
-                            </GridLayout>
-                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ batteryOptimizationWarningVisibility }}">
-                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
-                                <StackLayout col="1" verticalAlignment="center">
-                                    <Label text="Background use is restricted" textWrap="true" class="lens-issue-title" />
-                                    <Label text="Android will slow Faceclaw to a crawl when the phone screen is off unless it is exempt from battery optimization." textWrap="true" class="lens-issue-body" />
-                                </StackLayout>
-                                <Button col="2" text="Fix" class="lens-fix" tap="{{ onAllowBackgroundUsageTap }}" verticalAlignment="center" />
-                            </GridLayout>
-                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ fontsMissingWarningVisibility }}">
-                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
-                                <StackLayout col="1" verticalAlignment="center">
-                                    <Label text="G2 fonts not prepared" textWrap="true" class="lens-issue-title" />
-                                    <Label text="The G2 fonts have not been extracted, so EvenHub apps will render with fallback fonts. Preparing them downloads the official firmware to extract its fonts; your glasses are not reflashed." textWrap="true" class="lens-issue-body" />
-                                </StackLayout>
-                                <Button col="2" text="Prepare" class="lens-fix" tap="{{ onPrepareFontsTap }}" verticalAlignment="center" />
-                            </GridLayout>
-                            <GridLayout columns="auto,*,auto" rows="auto" class="lens-issue-card" visibility="{{ alarmReliabilityWarningVisibility }}">
-                                <Image col="0" src="res://ic_lens_warning" class="lens-icon-warn-lg" verticalAlignment="center" marginRight="12" />
-                                <Label col="1" text="{{ alarmReliabilityMessage }}" textWrap="true" class="lens-issue-body" verticalAlignment="center" />
-                                <Button col="2" text="Open" class="lens-fix" tap="{{ onFixAlarmReliabilityTap }}" verticalAlignment="center" />
-                            </GridLayout>
-                        </StackLayout>
-
-                        <GridLayout columns="*,auto" rows="auto" class="lens-row" marginBottom="8" visibility="{{ assistantActivityBannerVisibility }}"
-                            tap="{{ onAssistantActivityTap }}" accessible="true" accessibilityRole="button" accessibilityLabel="Open assistant activity">
-                            <StackLayout col="0" verticalAlignment="center">
-                                <Label text="{{ assistantActivityBannerTitle }}" class="lens-row-title" textWrap="true" />
-                                <Label text="{{ assistantActivityBannerBody }}" class="lens-row-secondary" textWrap="true" />
-                            </StackLayout>
-                            <Button col="1" text="Open" class="lens-fix" tap="{{ onAssistantActivityTap }}" verticalAlignment="center" />
                         </GridLayout>
 
                         <lens:lens-status-grid />

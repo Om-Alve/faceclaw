@@ -384,6 +384,7 @@ test('the overlay offers a click to background only while a delegation can be de
     '../gestures': { GESTURE_CLICK: '●', GESTURE_DOUBLE_CLICK: '●●', gestureHints: pairs => pairs.map(([g, a]) => `${g} ${a}`).join('   ') },
     '../layers': {},
     './input-dialog': { createInputDialogMenu: () => ({ select() {} }), paintInputDialog: (_image, options) => painted.push(options) },
+    './notice-view': { paintListening: (_image, options) => painted.push(options) },
   })('app/ui/shell/assistant.ts');
   let backgrounded = 0, cancelled = 0;
   const layer = new AssistantLayer({ requestRender() {} }, {

@@ -144,7 +144,7 @@ test('unselected sidebar icons retain -2 depth through shell cropping, including
     '../../graphics/shell-scene':shellScene,'../../graphics/image':graphics,'../../graphics/display-list':require('../.test-build/app/graphics/display-list.js'),
     '../../graphics/screen-size':{isRayNeoIoConfigured:()=>false},
     '../../graphics/ui-fonts':{getDefaultSmallFont:()=>font,getDefaultMediumFont:()=>font},
-    '../../graphics/textwrap':{},'./ambient-cards':{},'../../graphics/battery':{},
+    '../../graphics/textwrap':{},'./ambient-cards':{},'./notice-view':{},'../../graphics/battery':{},
     '../../native/notification-icons':{},'../../native/notification-icon-size':{notificationIconSize:()=>25},'../../native/phone-battery':{},'../../util/render-freshness':{},
     '../../graphics/icons':{},'../dashboard-settings':{},'../clock-format':{},'../../graphics/bdffont':{},
     '../layers':{LayerStack},'../menu':{scrollToKeepSelectionVisible:()=>0},'../metrics':{},

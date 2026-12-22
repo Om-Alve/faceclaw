@@ -380,3 +380,15 @@ test('a single match navigates straight away', async () => {
   assert.equal(h.state().choice, null);
   assert.equal(h.state().phase, 'navigating');
 });
+
+test('the screen is held on from asking for a route to arriving', async () => {
+  const h = fixture();
+  const holds = () => h.messages.filter(message => message.type === 'set-keeps-screen-on').map(message => message.keepsScreenOn);
+  const starting = h.startNavigation('Test park', 'walking');
+  assert.deepEqual(holds(), [true]);
+  h.fix(37.7); await starting; await flush();
+  assert.deepEqual(holds(), [true]);
+  h.fix(37.71);
+  assert.equal(h.state().phase, 'arrived');
+  assert.deepEqual(holds(), [true, false]);
+});

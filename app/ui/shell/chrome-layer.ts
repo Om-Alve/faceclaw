@@ -715,7 +715,7 @@ export class ShellChromeLayer implements Layer {
     const state = this.getState();
     this.statusEntries = [];
     if (state.minimalHome) {
-      drawAmbientCards(image, screenWidth(), undefined, true);
+      drawAmbientCards(image, screenWidth());
       return image;
     }
     this.bottomBar = this.layoutBottomBar(state);
@@ -741,7 +741,7 @@ export class ShellChromeLayer implements Layer {
     const state = this.getState(), parts: Plane[] = [];
     this.statusEntries = [];
     if (state.minimalHome) {
-      drawAmbientCards(new GrayImage(screenWidth(), screenHeight(), 0), screenWidth(), parts, true);
+      drawAmbientCards(new GrayImage(screenWidth(), screenHeight(), 0), screenWidth(), parts);
       return parts;
     }
     this.bottomBar = this.layoutBottomBar(state);
@@ -1336,7 +1336,7 @@ const AMBIENT_MAX_LINES_PER_CARD = 3;
  * clipped. `right` is the top bar's right edge, which the cards align to.
  */
 const ambientKeys = new Map<string, number>();
-function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[], minimalHome = false): void {
+function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[]): void {
   const cards = activeAmbientCards();
   if (!cards.length) return;
   const font = getDefaultSmallFont();
@@ -1347,14 +1347,12 @@ function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[], mini
   const textWidth = AMBIENT_CARD_WIDTH - 2 * AMBIENT_CARD_PADDING_X;
   let bottom = bandBottom - AMBIENT_CARD_MARGIN;
   for (const card of cards) {
-    if (minimalHome && card.source === "hermes") continue;
     const lines = [card.title, ...card.lines].slice(0, 1 + AMBIENT_MAX_LINES_PER_CARD);
     const height = 2 * AMBIENT_CARD_PADDING_Y + lines.length * lineStep(font);
     const y = bottom - height;
     if (y < bandTop + windowHeaderHeight()) break;
     const target = parts ? new GrayImage(image.width, image.height, 0) : image;
     target.fillRect(x, y, AMBIENT_CARD_WIDTH, height, SHELL_OPAQUE_BLACK);
-    target.drawRect(x, y, AMBIENT_CARD_WIDTH, height, 90);
     for (let index = 0; index < lines.length; index++) {
       target.drawText(
         font,
@@ -1365,12 +1363,17 @@ function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[], mini
       );
     }
     if (parts) {
-      let key = ambientKeys.get(card.id);
-      if (key === undefined) { key = LayerStack.allocateShellKey(); ambientKeys.set(card.id, key); }
-      parts.push(shellCrop(target, x, y, AMBIENT_CARD_WIDTH, height, key));
+      parts.push(shellCrop(target, x, y, AMBIENT_CARD_WIDTH, height, ambientKey(card.id)));
     }
     bottom = y - AMBIENT_CARD_GAP;
   }
+}
+
+/** The card's surface key, kept for as long as the app runs. */
+function ambientKey(id: string): number {
+  let key = ambientKeys.get(id);
+  if (key === undefined) { key = LayerStack.allocateShellKey(); ambientKeys.set(id, key); }
+  return key;
 }
 
 /** The sidebar attention marker, cached per fill value (deferred-image source). */

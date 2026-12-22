@@ -111,6 +111,11 @@ export function needsApproval(task: BackgroundTaskRecord): boolean {
     (task.status === "completed" && task.unread && isApprovalCardSurface(task.surface));
 }
 
+/** Finished, with no approval still waiting on the wearer. */
+function isClearable(task: BackgroundTaskRecord): boolean {
+  return isTerminalTaskStatus(task.status) && !needsApproval(task);
+}
+
 export function isTerminalTaskStatus(status: BackgroundTaskStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled" || status === "interrupted";
 }
@@ -430,10 +435,15 @@ export class BackgroundTaskStore {
     return true;
   }
 
+  /** Whether "Clear finished" has anything to clear. */
+  hasClearable(): boolean {
+    return this.tasks.some(isClearable);
+  }
+
   clearFinished(): number {
     const before = this.tasks.length;
     for (let i = this.tasks.length - 1; i >= 0; i--) {
-      if (isTerminalTaskStatus(this.tasks[i]!.status)) {
+      if (isClearable(this.tasks[i]!)) {
         this.tasks.splice(i, 1);
       }
     }
@@ -444,11 +454,11 @@ export class BackgroundTaskStore {
 
   private trim(): void {
     if (this.tasks.length <= MAX_PERSISTED_TASKS) return;
-    // Drop oldest terminal tasks first, never dropping active running/pending tasks.
+    // Drop oldest terminal tasks first, never dropping active tasks or ones awaiting approval.
     const ordered = this.list();
     const keepIds = new Set<string>();
     for (const task of ordered) {
-      if (!isTerminalTaskStatus(task.status) || keepIds.size < MAX_PERSISTED_TASKS) {
+      if (!isClearable(task) || keepIds.size < MAX_PERSISTED_TASKS) {
         keepIds.add(task.id);
       }
     }

@@ -15,6 +15,8 @@ function makeHost(unavailable = new Set()) {
     },
     isAvailable: (notificationKey) => !unavailable.has(notificationKey),
     sleep() { host.sleeps++; },
+    displaced: [],
+    displace(modal) { host.displaced.push(modal.notificationKey); },
   };
   return host;
 }
@@ -121,4 +123,36 @@ test("a withdrawn notification leaves the queue; the open one is handed back to 
   assert.deepEqual(host.opened.map((modal) => modal.notificationKey), ["a", "c"]);
   queue.closed(queue.withdrawn("c"));
   assert.equal(host.sleeps, 1, "the screen the withdrawn notification woke sleeps again");
+});
+
+test("an urgent notification goes first and is never cleared unseen", () => {
+  const host = makeHost();
+  const queue = new NotificationModalQueue(host);
+  const opened = () => host.opened.map((modal) => modal.notificationKey);
+  queue.post("chat", true);
+  queue.post("mail", false);
+  queue.post("glucose", false, true);
+  assert.deepEqual(host.displaced, ["chat"]);
+  assert.deepEqual(opened(), ["chat", "glucose"]);
+  assert.deepEqual(queue.queuedKeys(), ["chat", "mail"]);
+  // A second alert waits behind the first, ahead of the notifications.
+  queue.post("bolus", false, true);
+  assert.deepEqual(queue.queuedKeys(), ["bolus", "chat", "mail"]);
+  queue.dismissedAll(host.opened[1]);
+  assert.deepEqual(opened(), ["chat", "glucose", "bolus"]);
+  assert.equal(host.sleeps, 0);
+  queue.closed(host.opened[2]);
+  assert.equal(queue.isShowing(), false);
+});
+
+test("a displaced notification comes back, and still puts the screen it woke to sleep", () => {
+  const host = makeHost();
+  const queue = new NotificationModalQueue(host);
+  queue.post("chat", true);
+  queue.post("glucose", false, true);
+  queue.closed(host.opened[1]);
+  assert.equal(host.opened[2].notificationKey, "chat");
+  assert.equal(host.sleeps, 0);
+  queue.closed(host.opened[2]);
+  assert.equal(host.sleeps, 1);
 });

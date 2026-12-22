@@ -5,6 +5,7 @@ import { type GrayImage } from "../../graphics/image";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, gestureHints, type InputEvent } from "../gestures";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
 import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
+import { paintListening } from "./notice-view";
 
 /** How often the elapsed progress counter refreshes while a turn is running. */
 const ELAPSED_TICK_MS = 1000;
@@ -55,6 +56,8 @@ export class AssistantLayer implements Layer {
 
   private phase: AssistantPhase = "thinking";
   private replyText = "";
+  /** What the wearer asked, shown while there is no reply yet. */
+  private request = "";
   private status = "Thinking...";
   /** The turn is waiting on a Hermes delegation that can move to the background. */
   private canBackground = false;
@@ -72,8 +75,9 @@ export class AssistantLayer implements Layer {
   ) {}
 
   /** Shell: a new turn (initial utterance or follow-up) is starting. */
-  startTurn(): void {
+  startTurn(request = ""): void {
     this.phase = "thinking";
+    this.request = request;
     this.canBackground = false;
     this.replyText = "";
     this.status = "Thinking...";
@@ -149,6 +153,20 @@ export class AssistantLayer implements Layer {
     const inMenu = this.phase !== "thinking";
 
     const cleanText = stripHudMarkdown(this.replyText);
+    const hint = this.backgroundable()
+      ? gestureHints([[GESTURE_CLICK, "background"], [GESTURE_DOUBLE_CLICK, "cancel"]])
+      : `${GESTURE_DOUBLE_CLICK} cancel`;
+    if (!inMenu && !cleanText.trim()) {
+      // Carries on from the listening view, with the wearer's words in place.
+      paintListening(image, {
+        status: stripHudMarkdown(this.status),
+        words: this.request,
+        wordsMuted: true,
+        badge: this.headerRightText(),
+        hint,
+      });
+      return image;
+    }
     const headerRight = () => this.headerRightText();
     paintInputDialog(image, {
       title: this.phase === "thinking" ? "Assistant ●" : "Assistant",
@@ -167,11 +185,21 @@ export class AssistantLayer implements Layer {
         this.totalPages = pages;
         if (changed) this.syncMenuRows();
       },
-      hint: inMenu ? undefined : this.backgroundable()
-        ? gestureHints([[GESTURE_CLICK, "background"], [GESTURE_DOUBLE_CLICK, "cancel"]])
-        : `${GESTURE_DOUBLE_CLICK} cancel`,
+      hint: inMenu ? undefined : hint,
     });
     return image;
+  }
+
+  /** Stop the turn in progress and say so. */
+  cancelTurn(): void {
+    if (this.phase !== "thinking") return;
+    this.stopElapsedTicker();
+    this.callbacks.onCancel();
+    this.phase = "done";
+    this.status = "Cancelled";
+    this.syncMenuRows();
+    this.menu.select(0);
+    this.actions.requestRender();
   }
 
   handleInput(event: InputEvent, _ctx: LayerContext): void {
@@ -182,13 +210,7 @@ export class AssistantLayer implements Layer {
         return;
       }
       if (event.type === "double-click") {
-        this.stopElapsedTicker();
-        this.callbacks.onCancel();
-        this.phase = "done";
-        this.status = "Cancelled";
-        this.syncMenuRows();
-        this.menu.select(0);
-        this.actions.requestRender();
+        this.cancelTurn();
       }
       return;
     }

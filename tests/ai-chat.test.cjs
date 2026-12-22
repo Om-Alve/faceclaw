@@ -300,10 +300,12 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
     clearTimeout: (timer) => { const index = timers.indexOf(timer); if (index >= 0) timers.splice(index, 1); },
   };
   const systemMenu = load('app/ui/system-menu.ts', { '../native/settings-store': { getStringSetting: (_key, fallback) => fallback } });
-  const voiceDialogs = [];
+  const localCommands = [], voiceDialogs = [], popups = [], phoneNotifications = [];
   let voiceStops = 0;
   const settings = { wakeWordActionSetting: { get: () => wakeAction }, brightnessSetting: { get: () => 'auto' },
-    assistantSkipConfirmationSetting: { get: () => skipConfirmation } };
+    assistantFastPathSetting: { get: () => true },
+    assistantSkipConfirmationSetting: { get: () => skipConfirmation },
+    shouldPopUpNewNotification: () => true, newNotificationDisplaySetting: { get: () => '15s' }, newNotificationDisplayTimeoutMs: () => 15_000 };
   const { shell, rawInputEventToInputEvent } = load('app/ui/shell/shell.ts', {
     '../../graphics/shell-scene': { encodeShellScene: () => new Uint8Array([0, 0]) },
     '../../native/frame-timings': { runWithFrame: (frameId, fn) => fn(), spanCurrent: (name, fn) => fn() },
@@ -318,21 +320,30 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
       pressReleased() { this.options.releases = (this.options.releases ?? 0) + 1; }
       onRemoved() { this.options.onClosed(); }
     } }, './keyboard-input': {}, './voice-activity': { voiceActivity: { setActive() {} } }, './activity-layer': {}, './assistant': {},
-    '../../assistant/background-tasks': { BACKGROUND_TASKS_STORAGE_KEY: 'assistant.backgroundTasks', BackgroundTaskStore: class { onChanged() { return () => {}; } hasAttention() { return false; } } },
+    '../../assistant/local-fast-path': {
+      matchLocalFastPath: (text) => text.startsWith('open') ? { domain: 'app' } : null,
+      runLocalFastPath: async (match) => { localCommands.push(match.domain); return { handled: true, result: { domain: match.domain, ok: true, reply: 'Opened' } }; },
+    },
+    '../../assistant/background-tasks': { needsApproval: () => false, BACKGROUND_TASKS_STORAGE_KEY: 'assistant.backgroundTasks', BackgroundTaskStore: class { onChanged() { return () => {}; } hasAttention() { return false; } } },
     '../../assistant/delegation-guard': { DELEGATION_CONFIRM_SURFACE_PREFIX: 'confirm-delegation-', parseDelegationConfirmActionId: () => null },
     '../../assistant/conversations': {}, '../../assistant/models': {}, '../../native/settings-store': {},
     '../../assistant/agent-surface': {}, './agent-surface-layer': {},
-    '../notifications': {}, '../dashboard-settings': settings, './ambient-cards': {},
+    '../notifications': { SingleNotificationLayer: class { outlivesNotification() { return false; } } }, '../dashboard-settings': settings, './ambient-cards': {},
+    './notification-popup-layer': { NotificationPopupLayer: class {
+      constructor(options) { this.options = options; popups.push(this); }
+      handleInput() {}
+      onRemoved() { popups.splice(popups.indexOf(this), 1); this.options.onRemoved(); }
+    } }, './notice-view': {},
     '../../g2/wake-gestures': require('../.test-build/app/g2/wake-gestures.js'),
     '../wake-gesture-settings': { wakeGestures: () => wake, wakeGestureDestination: (gesture) => wake[gesture],
       wakeListenUntil: (gesture) => wakeGestureRules.listenUntilFor(gesture, wake.listenUntil) },
     '../long-press-settings': { longPressActionSetting: { get: () => longPress.action },
       longPressListenUntilSetting: { get: () => longPress.listenUntil } },
     '../system-menu': systemMenu,
-    './chrome-layer': { ShellChromeLayer: class {} }, './modal-layer': {}, './tool-debug-layer': {},
+    './chrome-layer': { ShellChromeLayer: class {} }, './modal-layer': { ShellModalLayer: class {} }, './tool-debug-layer': {},
     './brightness-picker-layer': {}, './notification-modal-queue': load('app/ui/shell/notification-modal-queue.ts', {}),
-    './notification-popup-timeout': {},
-    '../../native/notification-icons': {}, '../../native/notification-sources': {},
+    './notification-popup-timeout': { NotificationPopupTimeout: class { restart() {} stop() {} } },
+    '../../native/notification-icons': { readActiveNotifications: () => phoneNotifications.map((key) => ({ key, packageName: 'app' })) }, '../../native/notification-sources': {},
     '../../assistant/tool-registry': {}, '../../assistant/date-format': {}, './geometry': {
       sidebarWidth: () => 64, minWindowTop: () => 96, switcherPosition: () => 'left', uiDepth: () => 0,
       screenWidth: () => 640, screenHeight: () => 480,
@@ -365,7 +376,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
   shell.registerWindow(app.window);
   shell.focusWindow('ai-chat');
   return {
-    shell, app, input, menus, voiceDialogs, voiceStops: () => voiceStops, rawInputEventToInputEvent, microphone: () => microphone,
+    shell, app, input, menus, localCommands, voiceDialogs, popups, phoneNotifications, runTimers() { for (const timer of timers.splice(0)) timer.run(); }, voiceStops: () => voiceStops, rawInputEventToInputEvent, microphone: () => microphone,
     event: (type) => gestures.makeInputEvent({ type }),
     // The window's open context menu (null when closed), and the stack context its entries are picked with.
     contextMenu: () => app.stack.topMatches((layer) => layer instanceof ContextMenu) ? app.stack.layers.at(-1) : null,
@@ -887,4 +898,166 @@ test('a minimal launcher wakes with window focus and yields to the switcher unti
   shell.wake('sidebar');
   await shell.receiveInput(event('scroll-up'));
   assert.deepEqual(inputs, ['scroll-up']);
+});
+
+test('a phone notification waits while the wearer is speaking, unless it is an app alert', async () => {
+  const env = shellEnv();
+  env.shell.isAssistantAvailable = () => true;
+  env.phoneNotifications.push('chat', 'gone');
+  await env.shell.receiveInput(env.event('wakeword'));
+  await new Promise(setImmediate);
+  assert.equal(env.voiceDialogs.length, 1);
+  env.shell.openNotificationModal('chat', false);
+  env.shell.openNotificationModal('gone', false);
+  assert.equal(env.popups.length, 0, 'nothing covers the listening view');
+  env.shell.postAppNotification({ key: 'glucose', createLayer: () => ({}) });
+  assert.equal(env.popups.length, 1, 'an alert does not wait');
+  env.popups[0].options.onDismissAll();
+
+  // One is dismissed on the phone meanwhile; the other shows once the dialog has closed.
+  env.phoneNotifications.pop();
+  env.shell.notificationRemoved('gone');
+  env.voiceDialogs[0].dismiss();
+  assert.equal(env.popups.length, 0);
+  env.runTimers();
+  assert.equal(env.popups.length, 1);
+  assert.equal(env.popups[0].options.waiting(), 0);
+
+  // Going to sleep forgets what is held: it is still in the notification list.
+  env.popups[0].options.onDismissAll();
+  await env.shell.receiveInput(env.event('wakeword'));
+  await new Promise(setImmediate);
+  env.shell.openNotificationModal('chat', false);
+  env.shell.sleep();
+  env.runTimers();
+  assert.equal(env.popups.length, 0);
+});
+
+/** A shell whose assistant is on a turn that `finish` ends; `sent` is what reached it. */
+function busyAssistant() {
+  const env = shellEnv();
+  const { shell } = env;
+  const sent = [], alerts = [], listeners = [];
+  let active = true, cancels = 0;
+  const session = { isTurnActive: () => active, cancel() { cancels++; active = false; } };
+  shell.conversations = { current: () => ({ session }), onChanged: (listener) => { listeners.push(listener); return () => {}; } };
+  shell.isAssistantAvailable = () => true;
+  shell.sendToAssistant = (text) => sent.push(text);
+  shell.showAlert = (text) => alerts.push(text);
+  return { ...env, sent, alerts, cancels: () => cancels, finish() { active = false; for (const listener of listeners) listener(); } };
+}
+
+test('what is said while the assistant works is sent once it is done, and "stop" stops it', async () => {
+  const env = busyAssistant();
+  env.shell.assistantLayer = { cancelTurn() {} };
+  env.shell.startAssistantFollowUp(true);
+  const send = env.voiceDialogs[0].sendTargets[0].onSend;
+  env.shell.stack.clearToBase();
+  send('make it Tuesday');
+  send('and tell Priya');
+  assert.deepEqual(env.sent, []);
+  assert.equal(env.alerts.length, 2, 'the wearer is told it is waiting');
+  env.finish();
+  env.runTimers();
+  assert.deepEqual(env.sent, ['make it Tuesday\nand tell Priya']);
+  env.finish();
+  env.runTimers();
+  assert.equal(env.sent.length, 1, 'once');
+
+  const stopped = busyAssistant();
+  stopped.shell.say('Cancel that.');
+  assert.equal(stopped.cancels(), 1);
+  stopped.finish();
+  stopped.runTimers();
+  assert.deepEqual(stopped.sent, []);
+});
+
+test('without an assistant, a spoken command still runs and anything else says what to set up', async () => {
+  const env = shellEnv();
+  const alerts = [];
+  env.shell.ensureAssistantSession = () => null;
+  env.shell.isAssistantAvailable = () => false;
+  env.shell.assistantSetupHint = () => 'Set it up';
+  env.shell.showAlert = (text) => alerts.push(text);
+  env.app.window.receiveTextInput = undefined;
+  await env.shell.receiveInput(env.event('wakeword'));
+  await new Promise(setImmediate);
+  const { sendTargets, autoSend } = env.voiceDialogs[0];
+  assert.equal(autoSend, true);
+  sendTargets[0].onSend('open music');
+  await new Promise(setImmediate);
+  assert.deepEqual(env.localCommands, ['app']);
+  assert.deepEqual(alerts, []);
+  sendTargets[0].onSend('write a poem');
+  assert.deepEqual(alerts, ['Set it up']);
+});
+
+test("an alert over an app's recording neither waits for it nor takes its release", async () => {
+  const env = shellEnv();
+  env.phoneNotifications.push('chat');
+  await env.shell.receiveInput(env.event('long-press'));
+  assert.equal(env.microphone(), true);
+  env.shell.openNotificationModal('chat', false);
+  assert.equal(env.popups.length, 0, 'a phone notification waits for the recording');
+  env.shell.postAppNotification({ key: 'glucose', createLayer: () => ({}) });
+  assert.equal(env.popups.length, 1);
+  await env.shell.receiveInput(env.event('long-press-release'));
+  assert.equal(env.microphone(), false);
+  env.popups[0].options.onDismissAll();
+  env.shell.applyScreenTimeout();
+  assert.equal(env.popups.length, 1, 'and shows once it is over');
+});
+
+test('an alert over the voice dialog does not keep the dialog open after it has sent', async () => {
+  const env = shellEnv();
+  env.shell.isAssistantAvailable = () => true;
+  await env.shell.receiveInput(env.event('wakeword'));
+  await new Promise(setImmediate);
+  env.shell.postAppNotification({ key: 'glucose', createLayer: () => ({}) });
+  env.voiceDialogs[0].dismiss();
+  assert.equal(env.shell.activeVoiceLayer, null);
+  env.popups[0].options.onDismissAll();
+  assert.equal(env.shell.stack.isAtBase(), true);
+});
+
+test('a finished Hermes run wakes the screen, opens in Activity on a tap, and otherwise lets it sleep again', () => {
+  const result = { id: 'hermes-1', source: 'hermes', taskId: 't1', title: 'Hermes', lines: ['Table booked'] };
+  const env = shellEnv();
+  const opened = [];
+  env.shell.getBackgroundTasks = () => ({ get: () => null });
+  env.shell.openActivity = (taskId) => opened.push(taskId);
+  env.shell.sleep();
+  env.shell.showHermesResult(result);
+  assert.equal(env.shell.isScreenOn(), true);
+  assert.equal(env.popups[0].options.summary().text, 'Table booked');
+  env.popups[0].options.onDismissAll();
+  assert.equal(env.shell.isScreenOn(), false);
+  env.shell.showHermesResult(result);
+  env.popups[0].options.onOpen();
+  assert.deepEqual(opened, ['t1']);
+  assert.equal(env.shell.isScreenOn(), true);
+
+  // It waits for an approval the wearer is looking at.
+  env.shell.agentSurfaceLayer = {};
+  env.shell.showHermesResult(result);
+  assert.equal(env.popups.length, 0);
+  env.shell.agentSurfaceLayer = null;
+  env.shell.applyScreenTimeout();
+  assert.equal(env.popups.length, 1);
+});
+
+test('replying to a notification that woke the screen keeps it on until the reply is done', () => {
+  const env = shellEnv();
+  env.phoneNotifications.push('chat');
+  env.shell.sleep();
+  env.shell.openNotificationModal('chat', env.shell.wake('sidebar'));
+  assert.equal(env.popups.length, 1);
+  // The reply keyboard opens, and then the notification closes.
+  env.shell.activeKeyboardLayer = {};
+  env.popups[0].options.onDismissAll();
+  assert.equal(env.shell.isScreenOn(), true);
+  env.shell.activeKeyboardLayer = null;
+  env.shell.flushPendingAgentSurface();
+  env.runTimers();
+  assert.equal(env.shell.isScreenOn(), false);
 });

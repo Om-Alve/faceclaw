@@ -17,6 +17,11 @@ const RECORDING_ICON_GAP = 4;
 const TRAY_RECORDING_ICON_GAP = 2;
 const LIT_GRAY = 200;
 const UNLIT_GRAY = 45;
+/** The listening view's level mark: bars about their middle, the centre ones tallest. */
+const MARK_PROFILE = [0.45, 0.75, 1, 0.75, 0.45] as const;
+const MARK_BAR_WIDTH = 4;
+const MARK_BAR_GAP = 3;
+const MARK_MIN_HEIGHT = 4;
 /** How often the meter may ask for a repaint (each one is a frame over BLE). */
 const TICK_MS = 200;
 /** Per tick, the shown level falls to this fraction without louder audio (~1 s to empty). */
@@ -88,6 +93,20 @@ export class MicLevelMeter {
     this.unsubscribe = null;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /** The level as a small mark of rising bars, for the shell's listening view. */
+  mark(): { width: number; paint: (image: GrayImage, x: number, baseline: number, height: number) => void } {
+    return {
+      width: MARK_PROFILE.length * (MARK_BAR_WIDTH + MARK_BAR_GAP) - MARK_BAR_GAP,
+      paint: (image, x, baseline, height) => {
+        MARK_PROFILE.forEach((share, index) => {
+          const barHeight = Math.max(MARK_MIN_HEIGHT, Math.round(height * share * (this.lit / SEGMENTS)));
+          const y = baseline - Math.round((height + barHeight) / 2);
+          image.fillRect(x + index * (MARK_BAR_WIDTH + MARK_BAR_GAP), y, MARK_BAR_WIDTH, barHeight, LIT_GRAY);
+        });
+      },
+    };
   }
 
   /** Draw the segments with their bottoms on `baseline`, `height` tall. */

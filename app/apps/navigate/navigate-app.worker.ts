@@ -402,6 +402,7 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
       stopNavigation("");
       window = null;
       reconcileCompass();
+      reconcileScreenHold();
       break;
     case "input":
       if (!window || window.windowId !== message.windowId) {
@@ -829,6 +830,20 @@ function waitForFix(): Promise<TrackedLocation> {
 // Head heading (glasses compass)
 
 /** Hold the magnetometer only while its reading is actually on screen. */
+/** The screen stays on from asking for a route to arriving: directions are read hands free. */
+let keepsScreenOn = false;
+
+function reconcileScreenHold(): void {
+  if (!window) {
+    keepsScreenOn = false;
+    return;
+  }
+  const wanted = phase === "acquiring" || phase === "routing" || phase === "navigating";
+  if (wanted === keepsScreenOn) return;
+  keepsScreenOn = wanted;
+  post({ type: "set-keeps-screen-on", windowId: window.windowId, keepsScreenOn });
+}
+
 function reconcileCompass(): void {
   const wanted =
     window !== null && window.foreground && screenOn && (phase === "navigating" || phase === "map") && mapMode === "follow";
@@ -1997,6 +2012,7 @@ function renderAndSubmit(win: NavWindow, inputFrameId: number): void {
   // Every state change funnels through here, so it doubles as the point where
   // the compass claim tracks foreground/phase/mode.
   reconcileCompass();
+  reconcileScreenHold();
   if (!win.foreground && inputFrameId === 0) return;
   const frameId = inputFrameId > 0 ? inputFrameId : frameTimings.startFrame(`render:${win.windowId}`);
   try {

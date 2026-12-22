@@ -4,7 +4,6 @@ import { stripHudMarkdown } from "../../assistant/hud-text";
 import {
   formatTaskDuration,
   formatTaskStatusLabel,
-  isTerminalTaskStatus,
   needsApproval,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
@@ -133,7 +132,7 @@ export class ActivityLayer implements Layer {
     const previewTask = highlighted && highlighted.taskId !== CLEAR_FINISHED_ROW_ID
       ? this.store.get(highlighted.taskId)
       : null;
-    const summaryText = previewTask ? previewSummary(previewTask) : "Clear finished tasks, including approval cards.";
+    const summaryText = previewTask ? previewSummary(previewTask) : "Clear finished tasks. Approvals stay.";
     paintInputDialog(image, {
       title: "Activity",
       status: statusParts.join(" · "),
@@ -262,7 +261,7 @@ export class ActivityLayer implements Layer {
         dim: task.status === "cancelled",
       };
     });
-    if (tasks.some((task) => isTerminalTaskStatus(task.status))) {
+    if (this.store.hasClearable()) {
       rows.push({ taskId: CLEAR_FINISHED_ROW_ID, label: "Clear finished", dim: false });
     }
     const index = rows.findIndex((row) => row.taskId === selected);
@@ -279,8 +278,10 @@ export class ActivityLayer implements Layer {
         this.actions.requestRender();
       },
     };
+    // Back comes first where the other rows act on the task, so a stray tap does nothing.
     if (task.status === "awaiting_confirmation") {
       return [
+        backRow,
         {
           label: "Send now",
           dim: false,
@@ -306,11 +307,11 @@ export class ActivityLayer implements Layer {
             this.actions.requestRender();
           },
         },
-        backRow,
       ];
     }
     if (task.status === "running") {
       return [
+        backRow,
         {
           label: "Cancel task",
           dim: false,
@@ -319,7 +320,6 @@ export class ActivityLayer implements Layer {
             this.actions.requestRender();
           },
         },
-        backRow,
       ];
     }
     const rows: ActivityActionRow[] = [];

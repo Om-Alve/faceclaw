@@ -61,7 +61,7 @@ export function registerSystemTools(registry: ToolRegistry = toolRegistry): void
     (args) => {
       const text = String(args?.text ?? "").trim();
       if (!text) return err("show_alert requires non-empty text");
-      shell.showAlert(text);
+      shell.showAlert(text, "Assistant");
       return ok("Displayed.");
     },
   );

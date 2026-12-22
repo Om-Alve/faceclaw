@@ -73,6 +73,7 @@ export function createTranslateAppWindow(options: TranslateAppOptions): InProces
     appId: "translate",
     windowId: TRANSLATE_WINDOW_ID,
     title: "Translate",
+    keepsScreenOn: () => layer.isListening,
     iconLetter: "Tl",
     icon: "languages",
     closeable: true,

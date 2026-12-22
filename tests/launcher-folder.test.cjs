@@ -133,6 +133,7 @@ function launcher({ speed = 'normal', folders = { app03: 'AAA', app04: 'AAA', ap
     state.menuItems = options.menuItems;
     return { window: { windowId: options.windowId }, stack, requestRender: () => { state.renders++; } };
   } };
+  mocks['./launch-history-store'] = { recordAppLaunch() {}, currentLikelyApps: () => [] };
   const { createLauncherWindow } = load('app/apps/launcher/launcher-app.ts');
   const { flattenPlanesWithDraws } = load('app/graphics/plane.ts');
   const { paintDisplayList, DrawOp } = load('app/graphics/display-list.ts');
