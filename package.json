@@ -21,7 +21,9 @@
     "clean": "rm -rf platforms",
     "test": "tsc -p tests/tsconfig.json && node --test tests/*.test.cjs",
     "test:kotlin:ios": "bash scripts/test-kotlin.sh iosSimulatorArm64Test compileKotlinIosArm64",
-    "postinstall": "node scripts/install-hooks.cjs"
+    "postinstall": "node scripts/install-hooks.cjs",
+    "sim": "node tools/simulator/server.cjs",
+    "sim:run": "node tools/simulator/run.cjs"
   },
   "dependencies": {
     "@evenrealities/pretext": "^0.1.4",
@@ -37,10 +39,13 @@
     "upng-js": "^2.1.0"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@nativescript/android": "9.1.1",
     "@nativescript/ios": "9.0.3",
     "@nativescript/types": "~9.0.0",
     "@nativescript/webpack": "~5.0.25",
+    "@sinonjs/fake-timers": "^15.5.0",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.85.0",
     "oxlint-tsgolint": "^7.0.2003",
     "typescript": "~5.4.0"
