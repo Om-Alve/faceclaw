@@ -389,6 +389,7 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
         renderTimer: null,
       };
       post({ type: "set-tools", windowId: message.windowId, tools: T3_TOOLS });
+      post({ type: "set-text-input", windowId: message.windowId, context: textInputContext() });
       syncClients();
       updateListRefreshTimer();
       break;
@@ -427,8 +428,17 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
     case "key":
       // Only windows opened with acceptsKeys are sent keys.
       break;
+    case "voice-input-cancelled":
+      if (window?.windowId === message.windowId && threadView) {
+        threadView.voiceAnswer = null;
+        threadView.steerNext = false;
+      }
+      break;
     case "text-input":
-      if (window && window.windowId === message.windowId) handleTextInput(message.text.trim());
+      if (window && window.windowId === message.windowId) {
+        if (message.context && message.context !== textInputContext()) showNotice("Input changed. Text not sent.");
+        else handleTextInput(message.text.trim());
+      }
       break;
     case "render":
       if (!window || window.windowId !== message.windowId) break;
@@ -652,11 +662,17 @@ function noteAttention(client: T3EnvironmentClient): void {
 // ---------------------------------------------------------------------------
 // Screens
 
+function textInputContext(): string | null {
+  if (screen.kind === "thread") return threadKey(screen.envId, screen.threadId);
+  return screen.kind === "pair" || screen.kind === "compose" ? screen.kind : null;
+}
+
 function setScreen(next: Screen): void {
   leaveScreenSideEffects();
   if (next.kind !== "thread") closeThreadView();
   if (next.kind !== "compose") compose = null;
   screen = next;
+  if (window) post({ type: "set-text-input", windowId: window.windowId, context: textInputContext() });
   busyText = "";
   screenError = "";
   if (next.kind === "list" || next.kind === "environments" || next.kind === "compose") listMenu?.select(0);

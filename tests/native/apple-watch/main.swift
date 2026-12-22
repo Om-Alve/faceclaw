@@ -134,7 +134,7 @@ do {
      "screenOn":true,"locked":false,"worn":null,"listening":false,"battery":78,"charging":false,"silentMode":false,
      "caseBattery":64,"caseCharging":null,"foreground":{"appId":"music","title":"Music"},
      "windows":[{"windowId":"w1","title":"Music","appId":"music","focused":true,"closeable":false,"acceptsText":true}],
-     "apps":[{"appId":"timer","title":"Timer"}],"remoteEnabled":true,"vibrateOnInput":false,"soundEffects":true,"canUnlock":false,
+     "apps":[{"appId":"timer","title":"Timer"}],"remoteEnabled":true,"crownClockwiseNext":true,"vibrateOnInput":false,"soundEffects":true,"canUnlock":false,
      "mirrorAssistant":true,"assistantAvailable":true}
     """
     let state = PhoneState.parse(json, updatedAt: 42)
@@ -145,6 +145,8 @@ do {
     check(state?.foreground == AppEntry(appId: "music", title: "Music"), "foreground")
     check(state?.windows.first?.acceptsText == true && state?.windows.first?.closeable == false, "window flags")
     check(state?.apps.map(\.appId) == ["timer"], "apps")
+    check(state?.crownClockwiseNext == true, "crownClockwiseNext parses")
+    check(state?.crownGesture(clockwise: true) == .scrollDown && state?.crownGesture(clockwise: false) == .scrollUp, "clockwise=next mapping")
     check(state?.vibrateOnInput == false && state?.soundEffects == true && state?.canUnlock == false, "settings")
     check(state?.updatedAt == 42, "updatedAt")
 }
@@ -154,6 +156,8 @@ do {
     let state = PhoneState.parse("{\"battery\":140,\"unknownField\":[1,2]}", updatedAt: 0)
     check(state?.battery == nil, "out-of-range percentage is unknown")
     check(state?.remoteEnabled == true && state?.canUnlock == true, "permissive defaults")
+    check(state?.crownClockwiseNext == false, "crownClockwiseNext defaults to false")
+    check(state?.crownGesture(clockwise: true) == .scrollUp && state?.crownGesture(clockwise: false) == .scrollDown, "default clockwise=previous mapping")
     check(state?.vibrateOnInput == true && state?.soundEffects == false, "feedback defaults")
     check(state?.phase == "disconnected" && state?.takesInput == false, "disconnected default")
     check(PhoneState.parse("not json", updatedAt: 0) == nil, "garbage is rejected")
@@ -182,6 +186,22 @@ do {
     mirror = mirror.applying(phase: "closed", text: "")
     check(mirror == AssistantMirror(phase: "idle", text: "Hel"), "closed keeps the text to read")
     check(mirror.applying(phase: "bogus", text: "x") == mirror, "unknown phases change nothing")
+
+    // Issue 29: refused queries restore the prior view; mirroring off leaves thinking and explains where the reply is.
+    let prior = AssistantMirror(phase: "streaming", text: "Earlier")
+    let thinking = AssistantMirror(phase: "thinking", text: "")
+    let refused = Ack(seq: 1, ok: false, jsReady: true, message: "The glasses are locked.")
+    check(thinking.resolvingQueryAck(refused, previous: prior, mirrorAssistant: true) == prior, "refusal restores prior state")
+    let noMirrorAck = Ack(seq: 2, ok: true, jsReady: true, message: "Answer is on the glasses.")
+    check(thinking.resolvingQueryAck(noMirrorAck, previous: AssistantMirror(), mirrorAssistant: false) ==
+          AssistantMirror(phase: "idle", text: "Answer is on the glasses."), "mirroring off leaves thinking with ack text")
+    let afterClosed = thinking.applying(phase: "closed", text: "")
+    check(afterClosed.resolvingQueryAck(noMirrorAck, previous: AssistantMirror(), mirrorAssistant: false) ==
+          AssistantMirror(phase: "idle", text: "Answer is on the glasses."), "ack after closed still shows glasses note")
+    let olderPhoneAck = Ack(seq: 3, ok: true, jsReady: true, message: "")
+    check(thinking.resolvingQueryAck(olderPhoneAck, previous: AssistantMirror(), mirrorAssistant: false) ==
+          AssistantMirror(phase: "idle", text: AssistantMirror.answerOnGlasses), "older phone with mirroring off still leaves thinking")
+    check(thinking.resolvingQueryAck(olderPhoneAck, previous: AssistantMirror(), mirrorAssistant: true) == thinking, "mirroring on stays thinking")
 }
 
 // MARK: - Status line

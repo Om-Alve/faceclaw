@@ -60,6 +60,7 @@ type Segment = {
   peakRms: number;
   text: string;
   final: boolean;
+  provisional?: boolean;
   closed: boolean;
   paragraphBreakAfter: boolean;
   /** Emit a final even when empty: the end of push-to-talk needs one. */
@@ -237,6 +238,7 @@ export class WhisperServerSttClient implements CloudSttClient {
       }
       // Keep the capture alive and keep whatever the interim pass heard.
       this.options.onStatus(`Whisper server request failed: ${describeError(error)}`);
+      segment.provisional = true;
       this.finalize(segment, segment.text, segment.paragraphBreakAfter, segment.required);
     }
   }
@@ -285,7 +287,8 @@ export class WhisperServerSttClient implements CloudSttClient {
       const last = run[run.length - 1]!;
       const text = run.map((segment) => segment.text.trim()).filter(Boolean).join(" ");
       if (!text && !last.required) continue;
-      this.options.onTranscript({ text, isFinal: true, paragraphBreakAfter: last.paragraphBreakAfter });
+      this.options.onTranscript({ text, isFinal: true, paragraphBreakAfter: last.paragraphBreakAfter,
+        ...(run.some(segment => segment.provisional) ? { provisional: true } : {}) });
     }
     const pending = this.segments.filter((segment) => segment.text.trim());
     if (!pending.length) return;

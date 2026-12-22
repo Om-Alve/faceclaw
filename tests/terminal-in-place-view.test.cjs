@@ -745,3 +745,12 @@ test('the shell host resizes the surface before answering with the new viewport'
   await tick();
   assert.equal(surfaces.length, count);
 });
+
+test('Terminal changes dictation capability when switching between hub and session', () => {
+  const t = terminal();
+  t.openWindow(HUB, MIN);
+  t.selectFirstSession(); t.input('click'); t.answerHeight(MAX);
+  assert.ok(t.repliesOf('set-text-input').at(-1)?.context);
+  t.input('double-click'); t.answerHeight(MIN);
+  assert.equal(t.repliesOf('set-text-input').at(-1).context, null);
+});

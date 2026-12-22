@@ -315,6 +315,7 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
     case "text-input":
     case "key":
     case "tool-call":
+    case "voice-input-cancelled":
       break;
   }
 };

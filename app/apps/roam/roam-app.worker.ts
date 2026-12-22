@@ -227,6 +227,7 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
       frameTimings.logFrame(message.frameId, `input received in ${message.windowId} worker`);
       handleInput(window, message.event as InputEvent, message.frameId);
       break;
+    case "voice-input-cancelled":
     case "key":
       // Only windows opened with acceptsKeys are sent keys.
       break;

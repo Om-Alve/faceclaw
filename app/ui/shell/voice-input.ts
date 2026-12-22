@@ -10,8 +10,9 @@ import { MicLevelMeter } from "../listening-header";
 import { type Menu } from "../menu-core";
 import { createInputDialogMenu, inputDialogParts, paintInputDialog, type InputDialogContent, type InputDialogRow } from "./input-dialog";
 import { LISTENING_STATUS, type ListeningContent, listeningViewParts, paintListening } from "./notice-view";
-// After native recognition finishes, a cloud final can still trail in.
-const FOLLOWUP_FINALIZE_TIMEOUT_MS = 1200;
+// Includes both Whisper server attempts and the retry delay.
+const FINALIZE_TIMEOUT_MS = 30000;
+const SILENCE_NOTICE_MS = 1800;
 /** The capture hint while the press that started this utterance is still held. */
 const HELD_PRESS_HINT = "Release when done";
 
@@ -33,13 +34,15 @@ type VoiceMenuRow = InputDialogRow & { onSelect: () => void };
 export type VoiceSendTarget = {
   id: string;
   label: string;
+  unavailable?: () => string | undefined;
   onSend: (text: string) => void;
 };
 
 export type VoiceInputLayerOptions = {
   actions: LayerActions;
   /** Post-removal cleanup (also fires when the screen turns off). */
-  onClosed: () => void;
+  onClosed: (sentTo?: string) => void;
+  onSilence?: () => void;
   /** Pop this layer off the shell stack. */
   dismiss: () => void;
   /** Ordered send destinations shown as the first menu rows. */
@@ -103,25 +106,29 @@ export class VoiceInputLayer implements Layer {
   private continuationHeld = false;
   /** Whether the mic is running (capture bookkeeping, not UI state). */
   private capturing = false;
-  /** Continuation stopped; waiting for the trailing final transcript. */
-  private followupFinalizeTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingFollowup = false;
+  private finalizeTimer: ReturnType<typeof setTimeout> | null = null;
+  private receivedFinal = false;
+  private provisional = false;
   private stoppingCapture = false;
   private stopGeneration = 0;
   private acceptingTranscript = true;
   private refineHandle: AnthropicStreamHandle | null = null;
   /** The send / Continue / Discard menu; its rows are rebuilt on every paint and input. */
+  private pageIndex = 0;
+  private totalPages = 1;
   private readonly menu: Menu<VoiceMenuRow>;
   /** Auto-send is waiting to fire. */
   private pendingAutoSend = false;
-  private autoSendTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeTranscript: (() => void) | null = null;
   private unsubscribeStatus: (() => void) | null = null;
   private unsubscribeSpeechEnd: (() => void) | null = null;
   private micMeter: MicLevelMeter | null = null;
 
   private readonly actions: LayerActions;
-  private readonly onClosed: () => void;
+  private sentTo?: string;
+  private readonly onClosed: (sentTo?: string) => void;
+  private readonly onSilence?: () => void;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly dismiss: () => void;
   private readonly sendTargets: VoiceSendTarget[];
   private readonly defaultTargetIndex: number;
@@ -135,6 +142,7 @@ export class VoiceInputLayer implements Layer {
     this.actions = options.actions;
     this.onClosed = options.onClosed;
     this.dismiss = options.dismiss;
+    this.onSilence = options.onSilence;
     this.sendTargets = options.sendTargets;
     this.finishOnClick = options.finishOnClick ?? false;
     this.handsFree = options.handsFree ?? false;
@@ -151,7 +159,12 @@ export class VoiceInputLayer implements Layer {
     this.unsubscribeTranscript = voiceControlBridge.onTranscript((event) => this.onTranscript(event));
     this.unsubscribeStatus = voiceControlBridge.onStatus((state) => {
       // The refine stage owns the status line ("Refining...", error text).
-      if (this.phase === "refining") return;
+      if (!this.acceptingTranscript) return;
+      if (state.failed) {
+        this.detail = state.detail;
+        this.failCapture(state.status);
+        return;
+      }
       this.status = state.status;
       this.listening = state.listening;
       this.detail = state.detail;
@@ -168,8 +181,20 @@ export class VoiceInputLayer implements Layer {
     }
     this.capturing = true;
     this.startMicMeter();
-    void this.actions.startVoiceCapture(this.handsFree);
+    this.startMic(this.handsFree);
     this.actions.requestRender();
+  }
+
+  private startMic(endpointing = false): void {
+    const generation = this.stopGeneration;
+    try {
+      const started = this.actions.startVoiceCapture(endpointing);
+      if (started) void started.catch(error => {
+        if (generation === this.stopGeneration) this.failCapture(String(error));
+      });
+    } catch (error) {
+      this.failCapture(String(error));
+    }
   }
 
   private startMicMeter(): void {
@@ -204,73 +229,84 @@ export class VoiceInputLayer implements Layer {
   /** Button released (or click when clickEndsCapture): stop the mic. */
   endCapture(): void {
     if (!this.capturing) return;
-    if (this.phase === "continuing") {
-      this.endContinuationCapture();
-      return;
-    }
     this.capturing = false;
     this.stopMicMeter();
-    this.phase = "menu";
-    if (this.autoSend && this.sendTargets.length) {
-      // Skip confirmation: send to the default target as soon as the
-      // transcript finalizes, or after a short wait for the trailing final.
-      this.pendingAutoSend = true;
-      this.status = "Sending...";
-    } else if (this.status.endsWith("...")) {
-      // A progress status ("Starting microphone...", "Listening...") gives
-      // way to the menu prompt; an error (ending in ".") stays visible.
-      this.status = "Send, continue, or discard?";
+    if (this.phase !== "continuing") {
+      this.phase = "menu";
+      this.pendingAutoSend = this.autoSend && this.sendTargets.length > 0;
     }
-    this.stopCapture(() => {
-      if (this.pendingAutoSend) {
-        this.autoSendTimer = setTimeout(() => this.performAutoSend(), FOLLOWUP_FINALIZE_TIMEOUT_MS);
-      }
+    this.status = "Finishing transcription...";
+    this.stoppingCapture = true;
+    const generation = ++this.stopGeneration;
+    const afterStop = () => {
+      if (generation !== this.stopGeneration || !this.stoppingCapture) return;
+      if (this.receivedFinal) this.finishCapture();
+      else this.finalizeTimer = setTimeout(() => this.finishCapture(), FINALIZE_TIMEOUT_MS);
+    };
+    const stopped = this.actions.stopVoiceCapture();
+    if (stopped) void stopped.then(afterStop, error => {
+      if (generation === this.stopGeneration) this.finishCapture(String(error));
     });
+    else afterStop();
     this.actions.requestRender();
   }
 
-  /** Native stop can outlast its synchronous join while Whisper is decoding. */
-  private stopCapture(onStopped: () => void): void {
-    const generation = ++this.stopGeneration;
-    this.stoppingCapture = true;
-    const afterStop = () => {
-      if (generation !== this.stopGeneration) return;
-      this.stoppingCapture = false;
-      onStopped();
-      this.actions.requestRender();
-    };
-    const stopped = this.actions.stopVoiceCapture();
-    if (!stopped) {
-      afterStop();
-      return;
-    }
-    void stopped.then(afterStop, (error) => {
-      if (generation !== this.stopGeneration) return;
-      this.stoppingCapture = false;
-      this.pendingAutoSend = false;
+  private failCapture(message: string): void {
+    if (!this.acceptingTranscript) return;
+    if (this.capturing) {
+      this.capturing = false;
+      this.stopMicMeter();
       this.acceptingTranscript = false;
-      this.backToMenu(this.phase === "continuing" ? this.baseText : this.displayText(), String(error));
-    });
+      void this.actions.stopVoiceCapture();
+    }
+    this.finishCapture(message);
   }
 
-  /** Fire the queued skip-confirmation send (or fall back to the menu). */
-  private performAutoSend(): void {
-    if (this.autoSendTimer !== null) {
-      clearTimeout(this.autoSendTimer);
-      this.autoSendTimer = null;
-    }
-    if (!this.pendingAutoSend) return;
-    this.pendingAutoSend = false;
+  private clearFinalization(): void {
+    ++this.stopGeneration;
+    this.stoppingCapture = this.pendingAutoSend = this.acceptingTranscript = false;
+    if (this.finalizeTimer !== null) clearTimeout(this.finalizeTimer);
+    this.finalizeTimer = null;
+  }
+
+  private finishCapture(error = ""): void {
+    const send = this.pendingAutoSend;
+    this.clearFinalization();
+    const confirmed = this.receivedFinal && !this.provisional && !error;
     const text = this.displayText().trim();
-    const target = this.sendTargets[this.defaultTargetIndex];
-    if (text && target) {
-      this.dismiss();
-      target.onSend(text);
-    } else {
-      // Nothing heard; fall back to the menu so the user can retry or discard.
-      this.status = "Send, continue, or discard?";
-      this.actions.requestRender();
+    const reason = error || (text && !confirmed ? "Check transcription" : "");
+    if (this.phase === "continuing") {
+      if (confirmed && text) this.beginRefine();
+      else this.backToMenu(this.baseText, reason || "No follow-up heard");
+      return;
     }
+    this.phase = "menu";
+    const target = this.sendTargets[this.defaultTargetIndex];
+    if (send && confirmed && text && target) {
+      this.send(target, text);
+      return;
+    }
+    if (error && !this.detail) this.detail = error;
+    if (this.handsFree && !text && !reason) {
+      this.status = "No speech detected";
+      this.silenceTimer = setTimeout(() => {
+        this.dismiss();
+        this.onSilence?.();
+      }, SILENCE_NOTICE_MS);
+    } else this.status = reason || "Send, continue, or discard?";
+    this.actions.requestRender();
+  }
+
+  private send(target: VoiceSendTarget, text: string): void {
+    const reason = target.unavailable?.();
+    if (reason) {
+      this.status = reason;
+      this.actions.requestRender();
+      return;
+    }
+    this.sentTo = target.id;
+    this.dismiss();
+    target.onSend(text);
   }
 
   private get continuationStatus(): "ready" | "busy" | "needs-key" {
@@ -290,8 +326,8 @@ export class VoiceInputLayer implements Layer {
         dim: !hasText,
         onSelect: () => {
           if (this.stoppingCapture) return;
-          this.dismiss();
-          if (hasText) target.onSend(text);
+          if (hasText) this.send(target, text);
+          else this.dismiss();
         },
       });
     }
@@ -299,6 +335,11 @@ export class VoiceInputLayer implements Layer {
       label: continuation === "needs-key" ? "Continue (Needs LLM API key)" : "Continue (or hold)",
       dim: continuation !== "ready",
       onSelect: () => this.startContinuation(false),
+    });
+    if (this.totalPages > 1) rows.push({
+      label: `Next page (${this.pageIndex + 1}/${this.totalPages})`,
+      dim: false,
+      onSelect: () => this.movePage(1),
     });
     rows.push({ label: "Discard", dim: false, onSelect: () => this.dismiss() });
     return rows;
@@ -322,7 +363,11 @@ export class VoiceInputLayer implements Layer {
 
   /** Whether the message is up to be sent, continued or discarded, rather than being spoken. */
   private get reviewing(): boolean {
-    return this.phase === "menu" && !this.pendingAutoSend;
+    return this.phase === "menu" && !this.pendingAutoSend && this.silenceTimer === null;
+  }
+
+  get keepsScreenOn(): boolean {
+    return !this.reviewing || this.stoppingCapture || !!this.displayText().trim();
   }
 
   private reviewContent(): InputDialogContent<VoiceMenuRow> {
@@ -332,6 +377,14 @@ export class VoiceInputLayer implements Layer {
       status: this.headerStatusText(),
       text: this.displayText() || this.placeholderText(),
       menu: this.menu,
+      baseMenuRows: this.menu.items.length - Number(this.totalPages > 1),
+      pageIndex: this.pageIndex,
+      onPageInfo: ({ page, pages }) => {
+        if (page === this.pageIndex && pages === this.totalPages) return;
+        this.pageIndex = page;
+        this.totalPages = pages;
+        this.menu.setItems(this.menuRows());
+      },
     };
   }
 
@@ -365,7 +418,7 @@ export class VoiceInputLayer implements Layer {
         return;
       case "continuing":
         if (event.type === "click") {
-          this.endContinuationCapture();
+          this.endCapture();
         } else if (event.type === "double-click") {
           this.cancelContinuation("Continuation cancelled");
         }
@@ -376,7 +429,7 @@ export class VoiceInputLayer implements Layer {
         }
         return;
       case "menu":
-        if (this.pendingAutoSend) {
+        if (!this.reviewing) {
           if (event.type === "double-click") this.dismiss();
         } else {
           this.handleMenuInput(event);
@@ -385,9 +438,22 @@ export class VoiceInputLayer implements Layer {
     }
   }
 
+  get acceptsDirectional(): boolean {
+    return this.reviewing && this.totalPages > 1;
+  }
+
+  private movePage(delta: number): void {
+    this.pageIndex = (this.pageIndex + delta + this.totalPages) % this.totalPages;
+    this.actions.requestRender();
+  }
+
   private handleMenuInput(event: InputEvent): void {
     this.menu.setItems(this.menuRows());
     switch (event.type) {
+      case "swipe-left":
+      case "swipe-right":
+        this.movePage(event.type === "swipe-left" ? 1 : -1);
+        return;
       case "scroll-up":
       case "scroll-down":
         void this.menu.handleInput(event);
@@ -412,6 +478,7 @@ export class VoiceInputLayer implements Layer {
     if (this.continuationStatus !== "ready") return;
     this.continuationHeld = held;
     this.acceptingTranscript = true;
+    this.receivedFinal = this.provisional = false;
     this.baseText = this.displayText().trim();
     this.finalizedText = "";
     this.liveText = "";
@@ -419,37 +486,12 @@ export class VoiceInputLayer implements Layer {
     this.status = "Listening...";
     this.capturing = true;
     this.startMicMeter();
-    void this.actions.startVoiceCapture();
-    this.actions.requestRender();
-  }
-
-  /** Stop the mic, then refine once the follow-up transcript finalizes. */
-  private endContinuationCapture(): void {
-    if (!this.capturing) return;
-    this.capturing = false;
-    this.stopMicMeter();
-    this.pendingFollowup = true;
-    this.status = "Finishing transcription...";
-    this.stopCapture(() => {
-      if (this.pendingFollowup) {
-        this.followupFinalizeTimer = setTimeout(() => this.beginRefine(), FOLLOWUP_FINALIZE_TIMEOUT_MS);
-      }
-    });
+    this.startMic();
     this.actions.requestRender();
   }
 
   private beginRefine(): void {
-    this.pendingFollowup = false;
-    if (this.followupFinalizeTimer !== null) {
-      clearTimeout(this.followupFinalizeTimer);
-      this.followupFinalizeTimer = null;
-    }
-    if (this.phase !== "continuing") return;
     const followup = this.displayText().trim();
-    if (!followup) {
-      this.backToMenu(this.baseText, "No follow-up heard");
-      return;
-    }
     this.phase = "refining";
     this.finalizedText = "";
     this.liveText = "";
@@ -479,7 +521,8 @@ export class VoiceInputLayer implements Layer {
     this.acceptingTranscript = false;
     if (this.capturing) {
       this.capturing = false;
-      this.stopCapture(() => {});
+      this.stopMicMeter();
+      void this.actions.stopVoiceCapture();
     }
     this.refineHandle?.cancel();
     this.refineHandle = null;
@@ -487,38 +530,26 @@ export class VoiceInputLayer implements Layer {
   }
 
   private backToMenu(text: string, status: string): void {
-    this.pendingFollowup = false;
-    if (this.followupFinalizeTimer !== null) {
-      clearTimeout(this.followupFinalizeTimer);
-      this.followupFinalizeTimer = null;
-    }
+    this.clearFinalization();
     this.finalizedText = text;
     this.liveText = "";
     this.phase = "menu";
+    this.pageIndex = 0;
+    this.totalPages = 1;
     this.menu.select(this.defaultTargetIndex);
     this.status = status;
     this.actions.requestRender();
   }
 
   onRemoved(): void {
-    ++this.stopGeneration;
-    this.acceptingTranscript = false;
-    this.pendingFollowup = false;
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.clearFinalization();
     this.unsubscribeTranscript?.();
     this.unsubscribeTranscript = null;
     this.unsubscribeStatus?.();
     this.unsubscribeStatus = null;
     this.unsubscribeSpeechEnd?.();
     this.unsubscribeSpeechEnd = null;
-    if (this.followupFinalizeTimer !== null) {
-      clearTimeout(this.followupFinalizeTimer);
-      this.followupFinalizeTimer = null;
-    }
-    if (this.autoSendTimer !== null) {
-      clearTimeout(this.autoSendTimer);
-      this.autoSendTimer = null;
-    }
-    this.pendingAutoSend = false;
     this.refineHandle?.cancel();
     this.refineHandle = null;
     this.stopMicMeter();
@@ -527,7 +558,7 @@ export class VoiceInputLayer implements Layer {
       void this.actions.stopVoiceCapture();
     }
     if (global.isIOS) voiceControlBridge.cancelPushToTalk();
-    this.onClosed();
+    this.onClosed(this.sentTo);
   }
 
   private displayText(): string {
@@ -547,7 +578,7 @@ export class VoiceInputLayer implements Layer {
       case "refining":
         return "";
       case "menu":
-        return this.pendingAutoSend ? "" : "(no speech detected)";
+        return !this.reviewing ? "" : this.detail || "(no speech detected)";
     }
   }
 
@@ -574,24 +605,26 @@ export class VoiceInputLayer implements Layer {
     // The refine stream owns the text buffers once it starts; a transcript
     // that trails in after that point is stale.
     if (!this.acceptingTranscript || this.phase === "refining") return;
+    if (event.rejected) {
+      this.finalizedText = this.liveText = "";
+      this.detail = "";
+      this.failCapture("Ignored — not your enrolled voice");
+      return;
+    }
     if (event.isFinal) {
-      const finalText = event.text.trim() || this.liveText.trim();
+      const finalText = event.text.trim();
       if (finalText) {
         this.finalizedText = this.finalizedText ? `${this.finalizedText} ${finalText}` : finalText;
       }
       this.liveText = "";
-      if (this.phase === "continuing" && this.pendingFollowup) {
-        // The follow-up finalized; no need to keep waiting.
-        this.beginRefine();
-        return;
-      }
-      if (this.pendingAutoSend) {
-        // The utterance finalized; skip-confirmation can fire without waiting
-        // out the fallback timer.
-        this.performAutoSend();
+      this.provisional ||= !!event.provisional;
+      this.receivedFinal = !event.paragraphBreakAfter;
+      if (this.receivedFinal && this.stoppingCapture) {
+        this.finishCapture();
         return;
       }
     } else {
+      this.receivedFinal = false;
       this.liveText = event.text.trim();
     }
     this.actions.requestRender();

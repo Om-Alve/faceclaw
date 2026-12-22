@@ -247,6 +247,7 @@ test('controller filters before waking or opening a popup, and still refreshes t
     shouldPopUpNewNotification,
     notificationPopupDelayMs,
     shell: {
+      canShowNotifications: () => true,
       isScreenOn: () => false,
       wake: () => { wakes++; return true; },
       openNotificationModal: () => popups++,

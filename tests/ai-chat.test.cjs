@@ -345,7 +345,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
     '../system-menu': systemMenu,
     './chrome-layer': { ShellChromeLayer: class {} }, './modal-layer': { ShellModalLayer: class {} }, './tool-debug-layer': {},
     './brightness-picker-layer': {}, './notification-modal-queue': load('app/ui/shell/notification-modal-queue.ts', {}),
-    './notification-popup-timeout': { NotificationPopupTimeout: class { restart() {} stop() {} } },
+    './notification-popup-timeout': { NotificationPopupTimeout: class { restart() {} stop() {} isRunning() { return false; } } },
     '../../native/notification-icons': { readActiveNotifications: () => phoneNotifications.map((key) => ({ key, packageName: 'app' })) }, '../../native/notification-sources': {},
     '../../assistant/tool-registry': {}, '../../assistant/date-format': {}, './geometry': {
       sidebarWidth: () => 64, minWindowTop: () => 96, switcherPosition: () => 'left', uiDepth: () => 0,
@@ -353,6 +353,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
       appViewportRect: () => ({ x: 64, y: 124, width: 576, height: 260 }),
     },
   }, clock);
+  shell.config.canShowNotifications = () => true;
   const { createInProcessWindow } = load('app/ui/shell/in-process-window.ts', {
     '../../graphics/image': images, '../../native/frame-timings': timings,
     '../../util/render-freshness': { beginRenderPass() {}, endRenderPass: () => false },
@@ -1047,4 +1048,53 @@ test('replying to a notification that woke the screen keeps it on until the repl
   env.shell.flushPendingAgentSurface();
   env.runTimers();
   assert.equal(env.shell.isScreenOn(), false);
+});
+
+test('dictation stays bound through preparation and focus changes, and detects closure', async () => {
+  const {shell, app, voiceDialogs} = shellEnv();
+  shell.isAssistantAvailable = () => false;
+  const received = [];
+  app.window.receiveTextInput = text => received.push(text);
+  shell.startVoiceInput();
+  const other = {...app.window, windowId: 'other', receiveTextInput: () => assert.fail('wrong window')};
+  shell.registerWindow(other); shell.focusWindow('other');
+  await new Promise(setImmediate);
+  const target = voiceDialogs[0].sendTargets.find(t => t.id === 'app');
+  target.onSend('hello');
+  assert.deepEqual(received, ['hello']);
+  shell.windows = [other];
+  assert.match(target.unavailable(), /closed/);
+});
+
+test('app cancellation covers failed preparation, sleep and discard, never app send', async () => {
+  for (const outcome of ['prepare', 'sleep', 'discard', 'app', 'assistant']) {
+    const {shell, app, voiceDialogs} = shellEnv();
+    shell.isAssistantAvailable = () => true;
+    app.window.receiveTextInput = () => {};
+    shell.config.prepareVoiceCapture = async () => outcome !== 'prepare';
+    let cancelled = 0;
+    shell.startVoiceInput(() => cancelled++);
+    await new Promise(setImmediate);
+    if (outcome === 'sleep') shell.sleep();
+    else if (outcome === 'discard') voiceDialogs[0].dismiss();
+    else if (outcome !== 'prepare') voiceDialogs[0].onClosed(outcome);
+    assert.equal(cancelled, Number(outcome !== 'app'), outcome);
+  }
+});
+
+test('remote toggle starts on first press after dismissal, failure or sleep', async () => {
+  for (const reason of ['dismiss', 'failure', 'sleep']) {
+    const {shell, voiceDialogs} = shellEnv();
+    shell.isAssistantAvailable = () => true;
+    shell.config.prepareVoiceCapture = async () => reason !== 'failure';
+    shell.toggleHeldVoiceInput();
+    if (reason === 'sleep') shell.sleep();
+    await new Promise(setImmediate);
+    if (reason === 'dismiss') voiceDialogs[0].dismiss();
+    shell.config.prepareVoiceCapture = async () => true;
+    const before = voiceDialogs.length;
+    shell.toggleHeldVoiceInput();
+    await new Promise(setImmediate);
+    assert.equal(voiceDialogs.length, before + 1, reason);
+  }
 });

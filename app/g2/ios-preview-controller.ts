@@ -63,7 +63,7 @@ import { onAnySettingChanged,
   previewColorSetting, lockScreenEnabledSetting, getBrightnessPreferences, getStringSettingById,
   nightscoutSiteUrlSetting, nightscoutApiTokenSetting, voiceProviderSetting, elevenLabsApiKeySetting,
   openAiApiKeySetting, sonioxApiKeySetting, geminiApiKeySetting, whisperServerApiKeySetting, whisperServerLanguageSetting,
-  whisperServerModelSetting, whisperServerUrlSetting, effectiveRingConnectionMode, type RingConnectionMode, saveRecordingSetting, glassesTypeSetting, glassesModelName, shouldPopUpNewNotification } from '../ui/dashboard-settings'
+  whisperServerModelSetting, whisperServerUrlSetting, effectiveRingConnectionMode, type RingConnectionMode, saveRecordingSetting, glassesTypeSetting, glassesModelName, shouldPopUpNewNotification, wakeWordActionSetting } from '../ui/dashboard-settings'
 import { transcriptionKey, type VoiceProviderSelection } from '../native/cloud-stt-provider'
 import type { PhoneGesture } from '../phone-ui/phone-gestures'
 import { claimGlassesOnboardingAutoLaunch, ONBOARDING_APP_ID } from '../apps/onboarding/onboarding-progress'
@@ -109,6 +109,8 @@ export class IosPreviewController {
   private wearDetectionRequested = false
   /** The last firmware report was Faceclaw's firmware at the required revision. */
   private firmwareCompatible = false
+  private faceclawWakeLeaseState: boolean | null = null
+  private voiceWakeSent: boolean | null = null
   private readonly glanceDisplay: GlanceDisplay = {
     configureSurface: async (id, options) => { await this.display?.configureSurface(id, options) },
     setSurfaceVisible: async (id, visible) => { await this.display?.setSurfaceVisible(id, visible); this.schedulePreviewUpdate() },
@@ -229,6 +231,7 @@ export class IosPreviewController {
         get history() { return session.history },
       } : null),
       prepareVoiceCapture: () => this.prepareVoiceCapture(),
+      canShowNotifications: () => !this.glassesLocked && (this.state.phase === 'connected' || this.active),
       getScreenTimeoutMs: () => null,
       requestShellRender: () => this.requestShellRender(),
       onWindowsChanged: () => { this.requestShellRender(); this.syncEvenHubPhoneUi(); this.wearRemote?.schedulePublish() },
@@ -267,7 +270,7 @@ export class IosPreviewController {
     shell.focusWindow(launcher.windowId)
     onIosNotificationPopup(key => {
       const notification = readActiveNotifications(128).find(n => n.key === key)
-      if (this.glassesLocked || !notification || !shouldPopUpNewNotification(notification.packageName)) return
+      if (!shell.canShowNotifications() || !notification || !shouldPopUpNewNotification(notification.packageName)) return
       const woke = !shell.isScreenOn() && shell.wake('sidebar')
       shell.openNotificationModal(key, woke)
       this.requestShellRender()
@@ -468,11 +471,38 @@ export class IosPreviewController {
       this.syncLockSetting()
       this.syncContinuousRecording()
       this.pushBrightness()
+      this.syncVoiceWake()
+      void this.syncFaceclawWakeLease().catch(error => this.logBluetooth(`Wake lease: ${String(error)}`))
       this.relayout()
       shell.foregroundWindow()?.requestRender()
       this.requestShellRender()
     })
     this.clockTimer = setInterval(() => this.refreshClock(), 60_000)
+  }
+  private desiredFaceclawWakeLeaseState(): boolean {
+    return this.firmwareCompatible && wakeWordActionSetting.get() !== 'off'
+  }
+  private async syncFaceclawWakeLease(communicator = this.communicator, force = false): Promise<boolean> {
+    if (!communicator || communicator !== this.communicator) return false
+    const enabled = this.desiredFaceclawWakeLeaseState()
+    if (!enabled && this.faceclawWakeLeaseState === null) return true
+    if (!force && this.faceclawWakeLeaseState === enabled) return true
+    const applied = await communicator.setFaceclawWakeLeaseEnabled(enabled)
+    if (this.communicator === communicator) {
+      this.faceclawWakeLeaseState = applied || !enabled ? enabled : null
+    }
+    return applied
+  }
+  /** Enable the detector separately from the G2 lease that routes its events. */
+  private syncVoiceWake(communicator = this.communicator): void {
+    if (!communicator) return
+    const enabled = wakeWordActionSetting.get() !== 'off'
+    if (this.voiceWakeSent === enabled) return
+    this.voiceWakeSent = enabled
+    void communicator.setVoiceWakeEnabled(enabled).catch(error => {
+      this.voiceWakeSent = null
+      this.logBluetooth(`Wake word sync: ${String(error)}`)
+    })
   }
   private pushBrightness(): void {
     const communicator = this.communicator
@@ -730,6 +760,11 @@ export class IosPreviewController {
     this.requestShellRender()
   }
   private async mirrorTap(mirrorNx: number, mirrorNy: number): Promise<void> {
+    if (shell.onGlance()) {
+      await shell.receiveInput(makeInputEvent({ type: 'click', source: 'watch' }))
+      this.requestShellRender()
+      return
+    }
     const { nx, ny } = mirrorToPanelFraction(this.previewCrop, mirrorNx, mirrorNy)
     const x = Math.max(0, Math.min(639, Math.floor(nx * 640)))
     const y = Math.max(0, Math.min(479, Math.floor(ny * 480)))
@@ -957,6 +992,8 @@ export class IosPreviewController {
       this.state = { ...this.state, capabilities: '', leftVersion: '', rightVersion: '', firmwareWarning: '', battery: null, charging: null, ring: false,
         ringBattery: null, ringCharging: null }
       this.firmwareCompatible = false
+      this.faceclawWakeLeaseState = null
+      this.voiceWakeSent = null
       this.update('connecting', 'Finding configured devices…')
       let identifiers
       // Connect to the ring only in "Direct" mode; otherwise a phone-side connect fails and
@@ -981,6 +1018,8 @@ export class IosPreviewController {
       await this.displayReady
       this.update('connecting', 'Connecting to the glasses…')
       await communicator.configureBrightness(getBrightnessPreferences())
+      this.voiceWakeSent = null
+      this.syncVoiceWake(communicator)
       this.startedCommunicators.add(communicator)
       await communicator.start()
       for (const window of shell.getWindows()) window.requestRender()
@@ -1043,7 +1082,12 @@ export class IosPreviewController {
         // phase, handled in handleSessionState); this only records why, for the warning.
         const firmwareWarning = firmwareIncompatibilityMessage(info) ?? ''
         if (firmwareWarning && firmwareWarning !== this.state.firmwareWarning) this.logBluetooth(`Firmware compatibility warning: ${firmwareWarning}`)
-        this.firmwareCompatible = !firmwareWarning && hasCompatibleFirmware(info)
+        const firmwareCompatible = !firmwareWarning && hasCompatibleFirmware(info)
+        if (firmwareCompatible !== this.firmwareCompatible) {
+          this.firmwareCompatible = firmwareCompatible
+          this.faceclawWakeLeaseState = null
+          void this.syncFaceclawWakeLease(communicator).catch(error => this.logBluetooth(`Wake lease: ${String(error)}`))
+        }
         this.syncKeyboardLink()
         this.state = { ...this.state, leftVersion: info.leftVersion || this.state.leftVersion,
           rightVersion: info.rightVersion || this.state.rightVersion, capabilities: info.extension || this.state.capabilities,
@@ -1086,13 +1130,18 @@ export class IosPreviewController {
     const phase: SessionPhase = state.phase === 'charging' ? 'connected' : isHaltedSessionPhase(state.phase) ? 'error' : state.phase
     // The relay ends with the link, so a reconnected session has to ask for it again (syncNotifications).
     if (phase !== 'connected' && this.notifications && this.notifications.state !== 'disconnected') this.notifications.stop()
-    // Wear state is a per-transport snapshot: ask again on every new session.
-    if (phase !== 'connected') this.wearDetectionRequested = false
+    // Wear state and the firmware wake lease are session-scoped: ask again on every new session.
+    if (phase !== 'connected') {
+      this.wearDetectionRequested = false
+      this.faceclawWakeLeaseState = null
+    }
     this.update(phase, state.status)
     if (phase === 'retrying') void this.followMovedArms(communicator)
     if (phase === 'connected') {
       this.syncNotifications(communicator)
       this.ensureWearDetection(communicator)
+      this.syncVoiceWake(communicator)
+      void this.syncFaceclawWakeLease(communicator).catch(error => this.logBluetooth(`Wake lease: ${String(error)}`))
       this.handRingBackToGlassesIfNeeded(communicator)
     } else if ((phase === 'disconnected' || phase === 'error') && !this.stopping) {
       // The session ended on its own (an arm unpaired, incompatible firmware): release it and go headless.
@@ -1189,6 +1238,10 @@ export class IosPreviewController {
         notifications.stop()
         if (this.state.phase === 'connected') { try { await communicator.writeRawToRight(command) } catch {} }
       }
+      if (this.faceclawWakeLeaseState) {
+        await communicator.setFaceclawWakeLeaseEnabled(false).catch(() => false)
+        this.faceclawWakeLeaseState = false
+      }
       if (this.state.phase === 'connected' || this.state.phase === 'connecting' || this.state.phase === 'retrying')
         this.update('disconnecting', 'Disconnecting…')
       await communicator.disconnect().catch(error => this.logBluetooth(`Disconnect: ${String(error)}`))
@@ -1207,6 +1260,8 @@ export class IosPreviewController {
     this.notifications = null
     this.communicator = null
     this.communicatorIdentifiers = null
+    this.faceclawWakeLeaseState = null
+    this.voiceWakeSent = null
     bindBandwidthBenchmarkSession(null)
     // Releases an EvenHub app's mic before the session closes.
     this.syncRawMicSession()

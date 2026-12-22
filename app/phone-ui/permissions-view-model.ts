@@ -2,6 +2,7 @@ import { iosBluetooth } from "../native/ios-bluetooth";
 import { Application, Dialogs, EventData, Frame, Observable, View } from "@nativescript/core";
 
 import {
+  ensureCalendarPermission as ensureAndroidCalendarPermission,
   ensureFineLocationPermission,
   hasBlePermissions,
   hasFineLocationPermission,
@@ -29,6 +30,8 @@ type PermissionDefinition = {
   request: () => void | Promise<unknown>;
 };
 
+const ANDROID_PERMISSION_REQUEST_OPTIONS = { openSettingsIfBlocked: true } as const;
+
 /**
  * Battery Optimization, Read Notifications and All Files Access are not
  * runtime permissions: their request() opens a system screen, so the granted
@@ -42,7 +45,7 @@ const ANDROID_PERMISSIONS: PermissionDefinition[] = [
     description: "Needed to communicate with your smart glasses over Bluetooth.",
     optional: false,
     isGranted: hasBlePermissions,
-    request: requestBlePermissions,
+    request: () => requestBlePermissions(ANDROID_PERMISSION_REQUEST_OPTIONS),
   },
   {
     id: "post-notifications",
@@ -50,7 +53,7 @@ const ANDROID_PERMISSIONS: PermissionDefinition[] = [
     description: "A notification will be pinned, to keep Faceclaw running while your phone screen is off.",
     optional: false,
     isGranted: hasPostNotificationsPermission,
-    request: requestPostNotificationsPermission,
+    request: () => requestPostNotificationsPermission(ANDROID_PERMISSION_REQUEST_OPTIONS),
   },
   {
     id: "battery-optimization",
@@ -74,7 +77,7 @@ const ANDROID_PERMISSIONS: PermissionDefinition[] = [
     description: "Needed to use voice input.",
     optional: true,
     isGranted: hasMicrophonePermission,
-    request: requestMicrophonePermission,
+    request: () => requestMicrophonePermission(ANDROID_PERMISSION_REQUEST_OPTIONS),
   },
   {
     id: "location",
@@ -84,7 +87,7 @@ const ANDROID_PERMISSIONS: PermissionDefinition[] = [
     // Navigation needs precise fixes, so the checkmark tracks fine location;
     // "approximate only" leaves the card unchecked and re-tappable.
     isGranted: hasFineLocationPermission,
-    request: ensureFineLocationPermission,
+    request: () => ensureFineLocationPermission(ANDROID_PERMISSION_REQUEST_OPTIONS),
   },
   {
     id: "calendar",
@@ -92,7 +95,7 @@ const ANDROID_PERMISSIONS: PermissionDefinition[] = [
     description: "Needed to display your calendar on the glasses.",
     optional: true,
     isGranted: hasCalendarPermission,
-    request: ensureCalendarPermission,
+    request: () => ensureAndroidCalendarPermission(ANDROID_PERMISSION_REQUEST_OPTIONS),
   },
   {
     id: "all-files-access",

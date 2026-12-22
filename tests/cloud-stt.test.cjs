@@ -99,6 +99,7 @@ test('reconnect preserves visible partials once and does not replay already-sent
   h.message({ message_type: 'partial_transcript', text: 'Before outage' });
   h.sockets[0].listener.onFailure('offline');
   assert.equal(h.events.at(-1).text, 'Before outage');
+  assert.equal(h.events.at(-1).provisional, true);
   assert.equal(h.events.at(-1).isFinal, true);
   h.tick(); h.open();
   assert.equal(h.sockets[1].sent.length, 0);

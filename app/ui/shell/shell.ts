@@ -27,6 +27,7 @@ import { AssistantLayer, type AssistantQuickAction } from "./assistant";
 import {
   BACKGROUND_TASKS_STORAGE_KEY,
   BackgroundTaskStore,
+  approvalDeadline,
   needsApproval,
   type BackgroundTaskRecord,
   type BackgroundTaskSource,
@@ -255,6 +256,8 @@ export type ShellWindow = {
    * Deliver a text string to the window (e.g. finalized voice input). Optional:
    * only windows that consume typed text (the terminal) implement it.
    */
+  textInputContext?: string;
+  onVoiceInputCancelled?: () => void;
   receiveTextInput?: (text: string, options?: { submit?: boolean }) => void;
   /**
    * Take a key from a hardware keyboard (app/g2/keyboard) as a key. Optional:
@@ -290,6 +293,8 @@ export type ShellWindow = {
 type VoiceDialogOptions = Pick<VoiceInputLayerOptions, "finishOnClick" | "handsFree" | "heldPress" | "releaseEndsCapture"> & {
   defaultTarget: "assistant" | "app";
   sendTargets?: VoiceSendTarget[];
+  sleepOnSilence?: boolean;
+  onCancelled?: () => void;
   stillValid?: () => boolean;
   editingDraft?: AgentSurfaceDraftMeta;
 };
@@ -299,6 +304,7 @@ export type ShellConfig = {
   voiceInputEnabled?: boolean;
   /** Actions handed to shell overlay layers; requestRender must re-render the shell surface. */
   actions: LayerActions;
+  canShowNotifications: () => boolean;
   getScreenTimeoutMs: () => number | null;
   requestShellRender: () => void;
   /**
@@ -584,6 +590,7 @@ class Shell {
   private readonly keyboardInputHistory: string[] = [];
   // App-posted notifications that are open or queued, by key.
   private readonly appNotifications = new Map<string, AppNotification>();
+  private timedPopup: Layer | null = null;
   private readonly notificationModals = new NotificationModalQueue<NotificationPopup>({
     open: (notificationKey) => this.pushNotificationModal(notificationKey),
     displace: (popup) => { this.stack.remove(popup.modal); },
@@ -603,7 +610,7 @@ class Shell {
   /** Stereo's glance came up at a tap or a head tilt and hasn't been used since (see BRIEF_GLANCE_MS). */
   private briefGlance = false;
   /** Said while the assistant was still working on the last request; sent once it is done. */
-  private queuedSpeech: string | null = null;
+  private queuedSpeech: { conversationId: string; text: string } | null = null;
   private queuedSpeechSubscribed = false;
   /** Phone notifications waiting for the wearer to finish what they are doing. */
   private readonly heldNotifications = new Set<string>();
@@ -680,6 +687,7 @@ class Shell {
   private readonly actions: LayerActions = { ...noopActions };
   private config: ShellConfig = {
     actions: noopActions,
+    canShowNotifications: () => false,
     getScreenTimeoutMs: () => null,
     requestShellRender: () => {},
     onScreenStateChanged: () => {},
@@ -723,8 +731,13 @@ class Shell {
     setHermesResultHandler((card) => this.showHermesResult(card));
   }
 
+  canShowNotifications(): boolean {
+    return this.config.canShowNotifications();
+  }
+
   /** A background Hermes run finished: say so, waking the screen as a phone notification does. */
   private showHermesResult(card: AmbientCard): void {
+    if (!this.canShowNotifications()) return;
     const { taskId } = card;
     const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
     // With nothing else in view it gets the view; over an app it is a line.
@@ -744,7 +757,7 @@ class Shell {
   }
 
   /** Stereo's glance is what the lens shows. */
-  private onGlance(): boolean {
+  onGlance(): boolean {
     return stereoInterface() && this.screenOn && this.focus === "sidebar" && !this.homeWheel && this.stack.isAtBase();
   }
 
@@ -760,9 +773,11 @@ class Shell {
   }
 
   private confirmSurface(task: BackgroundTaskRecord): AgentSurfaceSpec {
-    return buildDelegationConfirmSurface({
+    const surface = buildDelegationConfirmSurface({
       taskId: task.id, task: task.task, preview: task.preview, reason: task.confirmationReason, defaultBackground: task.background,
     });
+    approvalDeadline(surface, Date.now(), task.approvalExpiresAtMs);
+    return surface;
   }
 
   private subscribeToChromeSettings(): void {
@@ -970,7 +985,7 @@ class Shell {
   /** The window whose sidebar icon is at screen (x, y), for mirror touches. */
   windowAtSidebarPoint(x: number, y: number): ShellWindow | null {
     if (stereoInterface()) {
-      if (!this.homeWheel) return this.launcherWindow() ?? null;
+      if (!this.homeWheel) return null;
       const picked = this.chrome.wheelIndexAt(x, y);
       return picked === null ? null : this.homeWindows()[picked] ?? null;
     }
@@ -1071,6 +1086,8 @@ class Shell {
     this.cancelContextMenuFallback();
     this.shellPressHeld = false;
     this.screenOn = false;
+    this.resetHeldVoice();
+    this.cancelPendingVoice?.();
     this.pendingAgentSurfaces = [];
     this.heldNotifications.clear();
     this.resultNotices.clear();
@@ -1116,12 +1133,14 @@ class Shell {
     // tool loop can run for a while with no input); once the turn ends and
     // the Done/Follow-up menu is showing, the normal idle timeout resumes.
     // A foreground window that is playing video holds it off the same way.
-    const foreground = this.foregroundWindow();
-    if (this.activeVoiceLayer || this.activeKeyboardLayer || this.assistantSession?.isTurnActive() ||
+    const foreground = stereoInterface() && this.focus === "sidebar" ? null : this.foregroundWindow();
+    if (this.activeVoiceLayer?.keepsScreenOn || this.activeKeyboardLayer || this.assistantSession?.isTurnActive() ||
         foreground?.isVoiceCapturing?.() || foreground?.keepsScreenOn?.()) {
       this.lastInputAtMs = nowMs;
       return false;
     }
+    // Let a visible popup finish its countdown without extending the idle deadline.
+    if (this.timedPopup && this.stack.topMatches((layer) => layer === this.timedPopup)) return false;
     if (nowMs - this.lastInputAtMs < timeoutMs) return false;
     this.sleep();
     return true;
@@ -1134,7 +1153,7 @@ class Shell {
    * (matching the old sleep-popup behavior).
    */
   openNotificationModal(notificationKey: string, wokeScreen: boolean): void {
-    if (!this.screenOn) return;
+    if (!this.screenOn || !this.canShowNotifications()) return;
     // Apps' own notifications (glucose alerts, say) never wait.
     if (this.wearerEngaged() && !this.appNotifications.has(notificationKey)) {
       this.heldNotifications.add(notificationKey);
@@ -1212,12 +1231,14 @@ class Shell {
    * shown: in the notification modal, waking the screen for it if it was off.
    */
   postAppNotification(notification: AppNotification): void {
+    if (!this.canShowNotifications()) return;
     this.appNotifications.set(notification.key, notification);
     const wokeScreen = this.screenOn ? false : this.wake("sidebar");
     this.openNotificationModal(notification.key, wokeScreen);
   }
 
   private isNotificationAvailable(notificationKey: string): boolean {
+    if (!this.canShowNotifications()) return false;
     if (this.appNotifications.has(notificationKey) || this.resultNotices.has(notificationKey)) return true;
     const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === notificationKey);
     return !!notification && shouldPopUpNewNotification(notification.packageName);
@@ -1284,6 +1305,7 @@ class Shell {
         onInput: () => timeout.restart(),
         onRemoved: () => {
           timeout.stop();
+          if (this.timedPopup === popup.modal) this.timedPopup = null;
           this.appNotifications.delete(notificationKey);
           this.notificationModals.removed(popup, this.screenOn);
           this.flushPendingAgentSurface();
@@ -1292,6 +1314,7 @@ class Shell {
     };
     this.stack.push(popup.modal);
     timeout.restart();
+    if (timeout.isRunning()) this.timedPopup = popup.modal;
     return popup;
   }
 
@@ -1413,7 +1436,7 @@ class Shell {
           this.startAssistantFollowUp(true);
         } else {
           // Wakeword always targets the assistant first.
-          this.openVoiceDialog({ handsFree: true, defaultTarget: "assistant" });
+          this.openVoiceDialog({ handsFree: true, defaultTarget: "assistant", sleepOnSilence: wokeScreen });
         }
       }
       return { shell: wokeScreen || action === "voice-input", window: false };
@@ -2043,8 +2066,13 @@ class Shell {
   // True while a voice-dialog open waits on prepareVoiceCapture (e.g. the
   // preview-mode permission prompt); a second tap must not queue another open.
   private voiceDialogPending = false;
+  private cancelPendingVoice?: () => void;
   private heldVoiceInput = false;
   private heldVoiceReleased = false;
+
+  private resetHeldVoice(): void {
+    this.heldVoiceInput = this.heldVoiceReleased = false;
+  }
 
   /**
    * Open the voice dialog once the capture is ready for it. `options` may be
@@ -2053,25 +2081,34 @@ class Shell {
    */
   private openVoiceDialog(options: VoiceDialogOptions | (() => VoiceDialogOptions)): void {
     if (this.config.voiceInputEnabled === false || this.voiceDialogPending) return;
+    const targets = typeof options === "function" || !options.sendTargets ? this.buildVoiceSendTargets() : options.sendTargets;
     this.voiceDialogPending = true;
+    const cancel = () => {
+      this.voiceDialogPending = false;
+      this.cancelPendingVoice = undefined;
+      if (typeof options !== "function") options.onCancelled?.();
+    };
+    this.cancelPendingVoice = cancel;
     void (async () => {
       let ready = true;
       try {
         ready = (await this.config.prepareVoiceCapture?.()) ?? true;
       } catch {
         ready = false;
-      } finally {
-        this.voiceDialogPending = false;
       }
+      if (this.cancelPendingVoice !== cancel) return;
+      this.cancelPendingVoice = undefined;
+      this.voiceDialogPending = false;
       // Re-checked after the await: another path may have opened a dialog
       // (or torn down the base state) while a permission prompt was up.
       const resolved = typeof options === "function" ? options() : options;
       if (!ready || !this.screenOn || this.activeVoiceLayer || this.activeKeyboardLayer || resolved.stillValid?.() === false) {
-        this.heldVoiceReleased = false;
+        this.resetHeldVoice();
+        resolved.onCancelled?.();
         this.flushPendingAgentSurface();
         return;
       }
-      this.openVoiceDialogNow(resolved);
+      this.openVoiceDialogNow({ ...resolved, sendTargets: resolved.sendTargets ?? targets });
       this.config.requestShellRender();
     })();
   }
@@ -2094,9 +2131,11 @@ class Shell {
 
     const layer = new VoiceInputLayer({
       actions: this.config.actions,
-      onClosed: () => {
+      onClosed: (sentTo) => {
+        if (sentTo !== "app") options.onCancelled?.();
         if (this.activeVoiceLayer === layer) {
           this.activeVoiceLayer = null;
+          this.resetHeldVoice();
           voiceActivity.setActive(false);
           this.editingDraft = null;
           // The idle countdown restarts in full once voice input ends.
@@ -2107,6 +2146,9 @@ class Shell {
       dismiss: () => {
         // Wherever it sits: an alert may have opened over it.
         this.stack.remove(layer);
+      },
+      onSilence: () => {
+        if (options.sleepOnSilence && this.stack.isAtBase()) this.sleep();
       },
       sendTargets: targets,
       defaultTargetIndex: defaultIndex,
@@ -2133,6 +2175,8 @@ class Shell {
    * accepts text). Order fixes the menu row order.
    */
   private buildVoiceSendTargets(): VoiceSendTarget[] {
+    const origin = this.foregroundWindow();
+    const context = origin?.textInputContext;
     const targets: VoiceSendTarget[] = [];
     if (this.isAssistantAvailable()) {
       targets.push({
@@ -2141,11 +2185,13 @@ class Shell {
         onSend: (text) => this.say(text),
       });
     }
-    if (this.foregroundWindow()?.receiveTextInput) {
+    if (origin?.receiveTextInput) {
       targets.push({
         id: "app",
         label: "Type Into App",
-        onSend: (text) => this.sendTextToForegroundWindow(text),
+        unavailable: () => !this.windows.includes(origin) ? "Window closed"
+          : !origin.receiveTextInput || origin.textInputContext !== context ? "Input changed" : undefined,
+        onSend: (text) => origin.receiveTextInput?.(text),
       });
     }
     // Nowhere to type and no assistant: "open music" and the like still work,
@@ -2189,12 +2235,15 @@ class Shell {
    * another dialog or overlay up); true means it is opening, though a
    * microphone-permission prompt can still stop it.
    */
-  startVoiceInput(): boolean {
-    if (this.config.voiceInputEnabled === false || this.voiceDialogPending) return false;
-    if (!this.screenOn || this.activeVoiceLayer || !this.stack.isAtBase()) return false;
+  startVoiceInput(onCancelled = this.foregroundWindow()?.onVoiceInputCancelled): boolean {
+    if (this.config.voiceInputEnabled === false || this.voiceDialogPending ||
+        !this.screenOn || this.activeVoiceLayer || this.activeKeyboardLayer || !this.stack.isAtBase()) {
+      onCancelled?.();
+      return false;
+    }
     // Prefer dictation when this window accepts it.
     this.focus = "window";
-    this.openVoiceDialog({ finishOnClick: true, defaultTarget: this.windowVoiceTarget() });
+    this.openVoiceDialog({ finishOnClick: true, defaultTarget: this.windowVoiceTarget(), onCancelled });
     this.config.requestShellRender();
     return true;
   }
@@ -2210,6 +2259,7 @@ class Shell {
     if (!this.screenOn) this.wake(this.userWakeFocus());
     if (this.assistantLayer) {
       this.startAssistantFollowUp(false);
+      if (!this.activeVoiceLayer) this.resetHeldVoice();
     } else {
       this.openVoiceDialog({ defaultTarget: this.windowVoiceTarget() });
     }
@@ -2574,16 +2624,17 @@ class Shell {
     const store = this.getBackgroundTasks();
     const task = store.get(taskId);
     if (!task || task.status !== "awaiting_confirmation") return false;
-    if (decision === "confirm" && !this.freeForAnswer()) return false;
-    this.dismissAgentSurface(`${DELEGATION_CONFIRM_SURFACE_PREFIX}${taskId}`);
+    if (decision === "confirm" && !this.freeForAnswer()) {
+      store.reportDispatchError(taskId, "The assistant is still working on the previous request");
+      return false;
+    }
+    if (decision === "cancel") return this.cancelBackgroundTask(taskId);
+    if (!this.dispatchApprovedHermesTask(taskId, decision === "background", showOverlay)) return false;
+    this.dismissAgentSurface(DELEGATION_CONFIRM_SURFACE_PREFIX + taskId);
     const askedFrom = this.confirmedFrom.get(taskId);
     this.confirmedFrom.delete(taskId);
-    if (decision === "cancel") {
-      return this.cancelBackgroundTask(taskId);
-    }
-    // The card whose button this confirms has had its answer.
     if (askedFrom) this.dismissAgentSurface(askedFrom);
-    return this.dispatchApprovedHermesTask(taskId, decision === "background", showOverlay);
+    return true;
   }
 
   private dispatchApprovedHermesTask(taskId: string, background: boolean, showOverlay: boolean): boolean {
@@ -2592,18 +2643,20 @@ class Shell {
     if (!task) return false;
     const convs = this.getAssistantConversations();
     const targetRecord = task.conversationId ? convs.findById(task.conversationId) : convs.current();
-    if (!targetRecord) return false;
-    if (!background && targetRecord !== convs.current() && !convs.select(targetRecord.id)) return false;
+    const refuse = (message: string) => {
+      store.reportDispatchError(taskId, message);
+      if (showOverlay) this.showAlert(message);
+      return false;
+    };
+    if (!targetRecord) return refuse("Conversation unavailable.");
+    const busy = "The assistant is still working on the previous request";
+    if (!background && targetRecord !== convs.current() && !convs.select(targetRecord.id)) return refuse(busy);
     const session = convs.ensureSession(targetRecord);
-    if (!session) {
-      if (showOverlay) this.showAlert(this.assistantSetupHint());
-      return false;
-    }
-    if (!background && session.isTurnActive()) {
-      if (showOverlay) this.showAlert("The assistant is still working on the previous request");
-      return false;
-    }
-    const useOverlay = showOverlay && !background && this.foregroundWindow()?.appId !== "ai-chat";
+    if (!session) return refuse(this.assistantSetupHint());
+    if (!background && session.isTurnActive()) return refuse(busy);
+    const error = session.hermesDispatchError(this.buildAssistantContext(), task.hermesSessionId);
+    if (error) return refuse(error);
+    const useOverlay = showOverlay && !background && !this.chatVisible();
     let layer: AssistantLayer | null = null;
     if (useOverlay) {
       if (!this.screenOn) this.wake("sidebar");
@@ -2628,6 +2681,7 @@ class Shell {
     const task = store.get(taskId);
     const pending = task?.status === "awaiting_confirmation";
     if (!store.cancelTask(taskId)) return false;
+    this.confirmedFrom.delete(taskId);
     if (pending && task.conversationId) {
       this.getAssistantConversations().findById(task.conversationId)?.session?.recordAssistantNote("Cancelled before sending to Hermes.");
     }
@@ -2675,7 +2729,7 @@ class Shell {
    * (used by phone continue-on-phone UI); without `text`, opens voice follow-up
    * on the glasses bound to that task's Hermes session.
    */
-  followUpBackgroundTask(taskId: string, text?: string, showOverlay = true): boolean {
+  followUpBackgroundTask(taskId: string, text?: string, showOverlay = true, onFailure?: (message: string) => void): boolean {
     const store = this.getBackgroundTasks();
     const task = store.get(taskId);
     if (!task) return false;
@@ -2686,8 +2740,7 @@ class Shell {
       ? { kind: "hermes", sessionId: task.hermesSessionId }
       : "hermes";
     if (text && text.trim()) {
-      this.sendToAssistant(text.trim(), showOverlay, route);
-      return true;
+      return this.sendToAssistant(text.trim(), showOverlay, route, false, onFailure);
     }
     if (!this.screenOn) this.wake("sidebar");
     if (this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending || this.config.voiceInputEnabled === false) return false;
@@ -2736,7 +2789,8 @@ class Shell {
       return;
     }
     // Several said in a row go together, in order.
-    this.queuedSpeech = this.queuedSpeech ? `${this.queuedSpeech}\n${text}` : text;
+    const conversationId = this.getAssistantConversations().current().id;
+    this.queuedSpeech = { conversationId, text: this.queuedSpeech ? `${this.queuedSpeech.text}\n${text}` : text };
     this.subscribeToQueuedSpeech();
     this.showAlert("Sending this after the current reply", "Assistant");
   }
@@ -2744,14 +2798,21 @@ class Shell {
   private subscribeToQueuedSpeech(): void {
     if (this.queuedSpeechSubscribed) return;
     this.queuedSpeechSubscribed = true;
-    this.getAssistantConversations().onChanged(() => {
+    const conversations = this.getAssistantConversations();
+    conversations.onChanged(() => {
+      if (this.queuedSpeech && conversations.current().id !== this.queuedSpeech.conversationId) {
+        this.queuedSpeech = null;
+        this.showAlert("Conversation changed. Queued request not sent.", "Assistant");
+        return;
+      }
       if (!this.queuedSpeech || this.assistantSession?.isTurnActive()) return;
       // At the least, let the finished turn's own callbacks run first.
       setTimeout(() => {
         const queued = this.queuedSpeech;
         if (!queued || this.assistantSession?.isTurnActive()) return;
         this.queuedSpeech = null;
-        this.sendToAssistant(queued);
+        if (conversations.current().id === queued.conversationId) this.sendToAssistant(queued.text);
+        else this.showAlert("Conversation changed. Queued request not sent.", "Assistant");
       }, this.assistantLayer ? QUEUED_SPEECH_DELAY_MS : 0);
     });
   }
@@ -2782,17 +2843,26 @@ class Shell {
     showOverlay = true,
     route: AssistantRoute = "assistant",
     skipConfirmation = false,
-  ): void {
+    onFailure?: (message: string) => void,
+  ): boolean {
+    const refuse = (message: string) => {
+      if (onFailure) onFailure(message);
+      else this.showAlert(message);
+      return false;
+    };
     text = text.trim();
-    if (!text) return;
+    if (!text) return false;
     const session = this.ensureAssistantSession();
     if (!session) {
-      if (route !== "assistant" || !this.runLocalCommand(text)) this.showAlert(this.assistantSetupHint());
-      return;
+      if (route === "assistant" && this.runLocalCommand(text)) return true;
+      return refuse(this.assistantSetupHint());
     }
     if (session.isTurnActive()) {
-      this.showAlert("The assistant is still working on the previous request");
-      return;
+      return refuse("The assistant is still working on the previous request");
+    }
+    if (route !== "assistant") {
+      const error = session.hermesDispatchError(this.buildAssistantContext(), typeof route === "object" ? route.sessionId : undefined);
+      if (error) return refuse(error);
     }
     if (!skipConfirmation && route !== "assistant" && assistantConfirmDelegationSetting.get()) {
       const classification = classifyHermesDelegation(text);
@@ -2803,20 +2873,26 @@ class Shell {
           conversationId: this.getAssistantConversations().current().id,
           source: "hermes-interaction",
         });
-        if (showOverlay || this.foregroundWindow()?.appId === "ai-chat") {
+        if (showOverlay || this.chatVisible()) {
           this.showAgentSurface(pending.surface, "confirmation");
         }
-        return;
+        return true;
       }
     }
     if (showOverlay && !this.screenOn) this.wake("sidebar");
-    if (!showOverlay || (this.foregroundWindow()?.appId === "ai-chat" && !this.agentSurfaceLayer)) {
+    if (!showOverlay || this.chatVisible()) {
       this.runAssistantTurn(session, null, text, route);
-      return;
+      return true;
     }
     const layer = this.ensureAssistantLayer();
-    this.runAssistantTurn(session, layer, text, route);
+    this.runAssistantTurn(session, layer, text, route, !skipConfirmation);
     this.config.requestShellRender();
+    return true;
+  }
+
+  private chatVisible(): boolean {
+    return this.screenOn && this.stack.isAtBase() && this.foregroundWindow()?.appId === "ai-chat" &&
+      (!stereoInterface() || this.focus === "window");
   }
 
   private ensureAssistantLayer(): AssistantLayer {
@@ -2908,7 +2984,7 @@ class Shell {
 
   private createTurnCallbacks(
     layer: AssistantLayer | null,
-    retryTarget: { text: string; route: AssistantRoute; taskId?: string },
+    retryTarget?: { text: string; route: AssistantRoute; taskId?: string },
   ): AssistantTurnCallbacks {
     let replySoFar = "";
     const surfaceSeqBefore = this.surfaceApplySeq;
@@ -2980,11 +3056,11 @@ class Shell {
    * itself cleanly without disturbing the surface stack.
    */
   private runAssistantTurn(session: AssistantSession, layer: AssistantLayer | null, text: string,
-      route: AssistantRoute = "assistant"): void {
+      route: AssistantRoute = "assistant", allowRetry = true): void {
     if (session.isTurnActive()) return;
     layer?.startTurn(requestInWords(text));
     this.emitAssistantActivity({ phase: "thinking", text: "" });
-    const callbacks = this.createTurnCallbacks(layer, { text, route });
+    const callbacks = this.createTurnCallbacks(layer, allowRetry ? { text, route } : undefined);
     if (route === "hermes") {
       session.sendHermesInteraction(text, this.buildAssistantContext(), callbacks);
     } else if (typeof route === "object" && route.kind === "hermes") {
@@ -3022,6 +3098,8 @@ class Shell {
     surface: AgentSurfaceSpec,
     source: AgentSurfaceSource = "assistant",
   ): { ok: boolean; error?: string } {
+    const deadline = approvalDeadline(surface, Date.now());
+    if (deadline !== null && Date.now() >= deadline) return { ok: false, error: "Draft expired." };
     // Validate strict patch before waking or touching the layer stack.
     if (surface.op === "patch" && source === "assistant") {
       const targetId = surface.id ?? DEFAULT_SURFACE_ID;
@@ -3101,13 +3179,13 @@ class Shell {
   }
 
   /** Report a tap on a surface to the agent that drew it: Hermes directly, else the assistant. */
-  private onAgentSurfaceInteraction(event: AgentSurfaceInteraction, source: AgentSurfaceSource): void {
+  private onAgentSurfaceInteraction(event: AgentSurfaceInteraction, source: AgentSurfaceSource): boolean | void {
     this.noteUserActivity();
     // Intercept local review/confirm/cancel card taps before any LLM/Hermes dispatch.
     if (source === "confirmation") {
       const parsed = event.kind === "action" && parseDelegationConfirmActionId(event.actionId);
       if (parsed && event.surfaceId === DELEGATION_CONFIRM_SURFACE_PREFIX + parsed.taskId) {
-        this.resolvePendingDelegation(parsed.taskId, parsed.decision, true);
+        return this.resolvePendingDelegation(parsed.taskId, parsed.decision, true);
       }
       return;
     }
@@ -3137,15 +3215,15 @@ class Shell {
         return;
       }
     }
-    if (alreadyApprovedDraft || (event.kind === "action" && /^(?:cancel|dismiss)$/i.test(event.label.trim()))) {
-      // Single-use approval card was just acted on: dismiss it so the progress overlay or AI Chat is visible.
-      this.dismissAgentSurface(event.surfaceId);
-    }
     const route: AssistantRoute = typeof source === "object"
       ? source
       : source === "hermes" ? "hermes" : "assistant";
     // Already reviewed via classifySurfaceTapInteraction or armed approval card; don't re-gate.
-    this.sendToAssistant(formatSurfaceInteraction(event), true, route, true);
+    if (!this.sendToAssistant(formatSurfaceInteraction(event), true, route, true)) return false;
+    if (alreadyApprovedDraft || (event.kind === "action" && /^(?:cancel|dismiss)$/i.test(event.label.trim()))) {
+      // Single-use approval card was just acted on: dismiss it so the progress overlay or AI Chat is visible.
+      this.dismissAgentSurface(event.surfaceId);
+    }
   }
 
   /** Auto-cancel an expired approval card (never auto-sends). */
@@ -3223,6 +3301,7 @@ class Shell {
       onClosed: () => {
         if (this.activeVoiceLayer === voice) {
           this.activeVoiceLayer = null;
+          this.resetHeldVoice();
           voiceActivity.setActive(false);
           this.noteUserActivity();
           this.flushPendingAgentSurface();

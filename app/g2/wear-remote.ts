@@ -380,19 +380,46 @@ export class WearRemote {
           ack(false, "Nothing to send.");
           return;
         }
+        if (!this.takesInput()) {
+          ack(false, "The glasses are not connected.");
+          return;
+        }
+        if (this.host.getState().glassesLocked) {
+          ack(false, "The glasses are locked.");
+          return;
+        }
         if (!shell.isAssistantAvailable()) {
           ack(false, "Set up the assistant in Faceclaw's Settings first.");
           return;
         }
+        if (shell.getAssistantConversations().current().session?.isTurnActive()) {
+          ack(false, "The assistant is still working on the previous request.");
+          return;
+        }
         this.host.appendLog(`watch: assistant query (${text.length} chars)`);
         shell.sendToAssistant(text);
-        ack(true);
+        if (watchMirrorAssistantSetting.get()) {
+          ack(true);
+        } else {
+          ack(true, "Answer is on the glasses.");
+          // Older watch apps leave "thinking" only on an assistant event; "closed"
+          // clears it without sending any reply text.
+          if (this.watchReachable) this.sendAssistantEvent("closed", "");
+        }
         return;
       }
       case WEAR_PATHS.text: {
         const text = readText(message.payload.text);
         if (!text) {
           ack(false, "Nothing to type.");
+          return;
+        }
+        if (!this.takesInput()) {
+          ack(false, "The glasses are not connected.");
+          return;
+        }
+        if (this.host.getState().glassesLocked) {
+          ack(false, "The glasses are locked.");
           return;
         }
         const window = shell.foregroundWindow();
@@ -526,10 +553,11 @@ export class WearRemote {
         ack(true);
         return;
       case "wake":
-        if (!shell.wake("sidebar")) {
+        if (shell.isScreenOn()) {
           ack(true, "The display is already on.");
           return;
         }
+        shell.wake("sidebar");
         this.host.requestShellRender();
         ack(true);
         return;

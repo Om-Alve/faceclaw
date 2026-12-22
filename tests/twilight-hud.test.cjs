@@ -780,3 +780,25 @@ test('live steps repaint focused Activity without persisting, reordering or revi
     layer.onRemoved();
   }
 });
+
+test('long confirmation pages include the final instruction and voice edit', () => {
+  for (const screen of [G2, rayNeo]) {
+    const { load, paint } = hudHarness(screen);
+    const { AgentSurfaceLayer } = load('app/ui/shell/agent-surface-layer.ts');
+    const { buildDelegationConfirmSurface } = load('app/assistant/delegation-guard.ts');
+    const task = 'Send ' + 'quarterly earnings '.repeat(100) + 'to Carol (Edit: Friday)';
+    const card = buildDelegationConfirmSurface({ taskId: 'long', task });
+    const layer = new AgentSurfaceLayer({ requestRender() {} }, { onInteract() {}, onClose() {}, onVoiceEdit() {} });
+    layer.apply(card, 'confirmation');
+    const pages = layer.currentPageCount(layer.top());
+    assert.ok(pages > 1);
+    const shown = [];
+    for (let i = 0; i < pages; i++) {
+      const rows = paint(layer);
+      assert.ok(rows.some(row => row.text.includes(`${i + 1}/${pages}`)));
+      shown.push(...rows.map(row => row.text));
+      layer.handleInput({ type: 'swipe-left' }, {});
+    }
+    assert.match(shown.join(' '), /Friday/);
+  }
+});

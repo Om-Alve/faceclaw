@@ -28,7 +28,8 @@ export type WorkerAppMessage =
   | { type: "resize-window"; windowId: string; viewport: Viewport }
   | { type: "close-window"; windowId: string }
   | { type: "input"; windowId: string; event: unknown; frameId: number; focused: boolean }
-  | { type: "text-input"; windowId: string; text: string; submit?: boolean }
+  | { type: "voice-input-cancelled"; windowId: string }
+  | { type: "text-input"; windowId: string; text: string; submit?: boolean; context?: string }
   /** A hardware-keyboard key (a KeyEvent), for windows opened with acceptsKeys. */
   | { type: "key"; windowId: string; event: unknown; focused: boolean }
   | { type: "render"; windowId: string; focused: boolean }
@@ -44,6 +45,8 @@ export type WorkerAppMessage =
   | { type: "tool-call"; callId: string; windowId: string; name: string; args: unknown };
 
 export type WorkerAppReply =
+  /** Identifies the current dictation destination, or null to withdraw it. */
+  | { type: "set-text-input"; windowId: string; context: string | null }
   | { type: "worker-idle" }
   | { type: "worker-stopped" }
   | { type: "buzzer-sequence"; payload: number[] }
@@ -284,6 +287,7 @@ export class WorkerAppHost {
   private readonly openWindows = new Set<string>();
   private readonly windowIconActivity = new Map<string, IconActivity>();
   /** What each window does with the hold gestures, as last reported (see set-window-gestures). */
+  private readonly textContexts = new Map<string, string>();
   private readonly windowGestures = new Map<string, { menuOpen: boolean; claimsLongPress: boolean }>();
   /** Windows holding off the screen timeout (see set-keeps-screen-on). */
   private readonly screenHolds = new Set<string>();
@@ -384,13 +388,18 @@ export class WorkerAppHost {
         case "set-attention":
           shell.setWindowAttention(message.windowId, message.attention);
           break;
+        case "set-text-input":
+          if (!this.openWindows.has(message.windowId)) break;
+          if (message.context === null) this.textContexts.delete(message.windowId);
+          else this.textContexts.set(message.windowId, message.context);
+          break;
         case "start-voice-input":
           // Menus only open on the focused window, but re-check foreground:
           // the reply crosses a thread boundary and focus may have moved.
           if (shell.foregroundWindow()?.windowId === message.windowId) {
             if (this.options.startTextInput) this.options.startTextInput();
             else shell.startVoiceInput();
-          }
+          } else this.post({ type: "voice-input-cancelled", windowId: message.windowId });
           break;
         case "close-window-request":
           if (this.openWindows.has(message.windowId)) {
@@ -520,6 +529,13 @@ export class WorkerAppHost {
       title: spec.title,
       viewport,
     });
+    const contexts = this.textContexts;
+    // These two workers accept text on every screen.
+    if (this.options.appId === "roam" || this.options.appId === "navigate") contexts.set(spec.windowId, spec.windowId);
+    const receive: NonNullable<ShellWindow["receiveTextInput"]> = (text, options) => {
+      this.post({ type: "text-input", windowId: spec.windowId, text, context: contexts.get(spec.windowId),
+        ...(options?.submit === undefined ? {} : { submit: options.submit }) });
+    };
     const window: ShellWindow = {
       appId: this.options.appId,
       windowId: spec.windowId,
@@ -545,6 +561,7 @@ export class WorkerAppHost {
         this.openWindows.delete(spec.windowId);
         this.screenHolds.delete(spec.windowId);
         if (!this.openWindows.size) this.options.navigationSensors?.stop();
+        contexts.delete(spec.windowId);
         this.windowGestures.delete(spec.windowId);
         this.windowIconActivity.delete(spec.windowId);
         // Withdraw this window's tools and fail any in-flight calls to it.
@@ -568,9 +585,11 @@ export class WorkerAppHost {
       requestRender: () => {
         this.post({ type: "render", windowId: spec.windowId, focused: shell.isWindowFocused(spec.windowId) });
       },
-      receiveTextInput: (text, options) => {
-        this.post({ type: "text-input", windowId: spec.windowId, text, ...(options?.submit === undefined ? {} : { submit: options.submit }) });
+      onVoiceInputCancelled: () => {
+        if (!closed) this.post({ type: "voice-input-cancelled", windowId: spec.windowId });
       },
+      get textInputContext() { return contexts.get(spec.windowId); },
+      get receiveTextInput() { return contexts.has(spec.windowId) ? receive : undefined; },
       ...(spec.acceptsKeys
         ? {
             handleKeyEvent: (event) => {

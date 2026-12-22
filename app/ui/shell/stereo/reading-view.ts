@@ -10,7 +10,7 @@ import type { MenuDrawArgs } from "../../menu-core";
 import type { InputDialogContent, InputDialogRow } from "../input-dialog";
 import { framePx, frameX, stereoFrame } from "./stereo-frame";
 import { paintPart } from "./stereo-parts";
-import { drawBlock, drawLine, layoutBlock, stereoFont, STEREO_QUIET, STEREO_SECONDARY, STEREO_TEXT } from "./stereo-text";
+import { drawBlock, drawLine, fitFont, layoutBlock, stereoFont, STEREO_QUIET, STEREO_SECONDARY, STEREO_TEXT } from "./stereo-text";
 import { truncateText } from "../../../graphics/textwrap";
 import { taskMark } from "./task-marks";
 import { voiceCircleEmblem } from "./voice-circle";
@@ -30,6 +30,9 @@ const EMBLEM_RADIUS = 38;
 const EMBLEM_GAP = 14;
 const STATUS_SIZE = 19;
 const STATUS_HEIGHT = 34;
+const STATUS_BOTTOM_GAP = 4;
+const HINT_SIZE = 16;
+const MAX_HINT_LINES = 3;
 const ROW_SIZE = 22;
 const ROW_HEIGHT = 34;
 /** Between the selection's dot and its row's text. */
@@ -88,14 +91,21 @@ export function readingParts<T extends InputDialogRow>(content: InputDialogConte
   const emblem = content.mark ? taskMark(content.mark, emblemRadius) : content.icon ? renderIcon(content.icon, 2 * emblemRadius) : voiceCircleEmblem(emblemRadius);
   // With pages to turn, the menu's own row counts them.
   const status = [content.status, pages > 1 ? "" : content.headerRight].filter(Boolean).join("  ");
-  const statusHeight = status ? framePx(frame, STATUS_HEIGHT) : 0;
+  const statusSize = framePx(frame, STATUS_SIZE);
+  const statusFont = status ? fitFont(status, statusSize, leftWidth) : null;
+  const statusHeight = statusFont
+    ? Math.max(framePx(frame, STATUS_HEIGHT), statusFont.lineHeight + framePx(frame, STATUS_BOTTOM_GAP))
+    : 0;
   const rowHeight = readingRowHeight();
   const rows = content.menu?.items.length ?? 0;
+  const hintText = rows === 0 ? (content.hint?.trim() ?? "") : "";
+  const hintBlock = hintText ? layoutBlock(hintText, [framePx(frame, HINT_SIZE)], leftWidth, MAX_HINT_LINES) : null;
+  const actionHeight = rows > 0 ? rows * rowHeight : (hintBlock?.height ?? 0);
   const gap = framePx(frame, EMBLEM_GAP);
-  // The emblem goes where the rows leave it no room.
-  const fits = 2 * emblemRadius + gap + statusHeight + rows * rowHeight <= frame.height;
+  // The emblem goes where the rows or hint leave it no room.
+  const fits = 2 * emblemRadius + gap + statusHeight + actionHeight <= frame.height;
   const emblemHeight = fits ? 2 * emblemRadius + gap : 0;
-  const height = Math.min(frame.height, emblemHeight + statusHeight + rows * rowHeight);
+  const height = Math.min(frame.height, emblemHeight + statusHeight + actionHeight);
   const top = Math.max(0, Math.min(frame.height - height, Math.round(frame.centerY - height / 2)));
 
   const textX = frameX(frame, TEXT_X), textWidth = framePx(frame, TEXT_WIDTH);
@@ -104,12 +114,20 @@ export function readingParts<T extends InputDialogRow>(content: InputDialogConte
   const parts = [
     ...paintPart({ x: leftX, y: top, width: leftWidth, height }, (image) => {
       if (fits && emblem) image.drawImage(emblem, leftX, top);
-      if (status) {
-        drawLine(image, status, leftX, top + emblemHeight + framePx(frame, STATUS_SIZE), framePx(frame, STATUS_SIZE), leftWidth,
+      if (statusFont) {
+        drawLine(image, status, leftX, top + emblemHeight + statusFont.ascent, statusSize, leftWidth,
           content.statusValue ?? STEREO_SECONDARY, "left");
       }
-      const menuTop = top + emblemHeight + statusHeight;
-      content.menu?.paint(image, { x: leftX, y: menuTop, width: leftWidth, height: top + height - menuTop }, true);
+      const actionTop = top + emblemHeight + statusHeight;
+      const actionRoom = Math.max(0, top + height - actionTop);
+      if (rows > 0) {
+        content.menu?.paint(image, { x: leftX, y: actionTop, width: leftWidth, height: actionRoom }, true);
+      } else if (hintBlock && actionRoom > 0) {
+        const maxHintLines = Math.floor(actionRoom / hintBlock.lineStep);
+        if (maxHintLines > 0) {
+          drawBlock(image, { ...hintBlock, lines: hintBlock.lines.slice(0, maxHintLines) }, leftX, actionTop, STEREO_QUIET, "left");
+        }
+      }
     }),
     ...paintPart({ x: textX, y: textTop, width: textWidth, height: textRoom }, (image) => {
       drawBlock(image, { ...block, lines }, textX, textTop + Math.max(0, Math.round((textRoom - lines.length * block.lineStep) / 2)), STEREO_TEXT);

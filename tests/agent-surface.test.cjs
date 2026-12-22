@@ -715,6 +715,7 @@ test('shell layer stack: surface survives assistant overlay close and defers whi
   const sessionCalls = [];
   let activeCallbacks = null;
   class FakeSession {
+    hermesDispatchError() { return null; }
     isTurnActive() { return activeCallbacks !== null; }
     sendUtterance(text, _ctx, cbs) { sessionCalls.push({ kind: 'utterance', text }); activeCallbacks = cbs; }
     sendHermesInteraction(text, _ctx, cbs, sessionId) { sessionCalls.push({ kind: 'hermes', text, sessionId }); activeCallbacks = cbs; }

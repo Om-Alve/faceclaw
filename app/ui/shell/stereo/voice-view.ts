@@ -7,7 +7,7 @@ import type { Plane } from "../../../graphics/plane";
 import { LISTENING_STATUS, type ListeningContent } from "../notice-view";
 import { framePx, frameX, stereoFrame, type StereoFrame } from "./stereo-frame";
 import { paintPart } from "./stereo-parts";
-import { drawBlock, drawLine, layoutBlock, STEREO_QUIET, STEREO_SECONDARY, STEREO_TEXT } from "./stereo-text";
+import { drawBlock, drawLine, fitFont, layoutBlock, STEREO_QUIET, STEREO_SECONDARY, STEREO_TEXT } from "./stereo-text";
 import { VOICE_CIRCLE_RADIUS, voiceCircle } from "./voice-circle";
 
 // Design pixels (stereo-frame.ts).
@@ -23,21 +23,30 @@ const WORDS_WIDTH = 540;
 const WORD_SIZES = [32, 27, 23];
 const MAX_WORD_LINES = 3;
 const WORDS_HEIGHT = 124;
+const DESIGN_WIDTH = 640;
 const HINT_SIZE = 18;
 const HINT_GAP = 30;
+const HINT_TOP_GAP = 10;
+const HINT_EMPTY_OFFSET = 12;
+const MAX_HINT_LINES = 2;
 
 /** On a lens too short for words under the circle, they go beside it. */
 const SHORT_LENS_HEIGHT = 330;
 const BESIDE_CIRCLE_X = 130;
 const BESIDE_WORDS_X = 250;
 const BESIDE_WORDS_WIDTH = 360;
+const BESIDE_SECTION_GAP = 10;
 
-/** The latest words that fit, as the wearer's speech runs on. */
-function latestWords(text: string, frame: StereoFrame, width: number) {
-  const block = layoutBlock(text, WORD_SIZES.map((size) => framePx(frame, size)), width, MAX_WORD_LINES);
-  const all = layoutBlock(text, [framePx(frame, WORD_SIZES[WORD_SIZES.length - 1]!)], width, Number.MAX_SAFE_INTEGER);
-  if (all.lines.length <= MAX_WORD_LINES) return block;
-  const lines = all.lines.slice(-MAX_WORD_LINES);
+/** The latest words that fit within `maxHeight`, as the wearer's speech runs on. */
+function latestWords(text: string, frame: StereoFrame, width: number, maxHeight: number) {
+  const sizes = WORD_SIZES.map((size) => framePx(frame, size));
+  for (const size of sizes) {
+    const candidate = layoutBlock(text, [size], width, Number.MAX_SAFE_INTEGER);
+    if (candidate.lines.length <= MAX_WORD_LINES && candidate.height <= maxHeight) return candidate;
+  }
+  const all = layoutBlock(text, [sizes[sizes.length - 1]!], width, Number.MAX_SAFE_INTEGER);
+  const maxLines = Math.min(MAX_WORD_LINES, Math.max(1, Math.floor(maxHeight / all.lineStep)));
+  const lines = all.lines.slice(-maxLines);
   return { ...all, lines, height: lines.length * all.lineStep };
 }
 
@@ -45,23 +54,41 @@ export function listeningParts(content: ListeningContent): Plane[] {
   const frame = stereoFrame();
   const level = content.level ?? 0;
   const words = content.words.trim();
+  const hintText = content.hint?.trim() ?? "";
   const wordsValue = content.wordsMuted ? STEREO_QUIET : STEREO_TEXT;
   // Listening is what the circle says already.
   const status = [content.status === LISTENING_STATUS ? "" : content.status, content.badge].filter(Boolean).join("  ");
   const radius = framePx(frame, VOICE_CIRCLE_RADIUS);
-  const margin = framePx(frame, STATUS_SIZE);
 
   if (frame.height < SHORT_LENS_HEIGHT) {
-    const width = Math.round(BESIDE_WORDS_WIDTH * frame.width / 640), x = frameX(frame, BESIDE_WORDS_X);
-    const block = words ? latestWords(words, frame, width) : null;
-    const statusStep = status ? framePx(frame, HINT_GAP) : 0;
-    const top = Math.round(frame.centerY - ((block?.height ?? 0) + statusStep) / 2);
+    const width = Math.round(BESIDE_WORDS_WIDTH * frame.width / DESIGN_WIDTH), x = frameX(frame, BESIDE_WORDS_X);
+    const sectionGap = framePx(frame, BESIDE_SECTION_GAP);
+    const statusSize = framePx(frame, STATUS_SIZE);
+    const statusFont = status ? fitFont(status, statusSize, width) : null;
+    const statusHeight = statusFont ? Math.max(framePx(frame, HINT_GAP), statusFont.lineHeight + sectionGap) : 0;
+    const hintBlock = hintText ? layoutBlock(hintText, [framePx(frame, HINT_SIZE)], width, MAX_HINT_LINES) : null;
+    const hintReserve = hintBlock ? hintBlock.height + (words ? sectionGap : 0) : 0;
+    const wordsRoom = Math.max(0, frame.height - statusHeight - hintReserve);
+    const block = words && wordsRoom > 0 ? latestWords(words, frame, width, wordsRoom) : null;
+    const hintGap = hintBlock && block ? sectionGap : 0;
+    const totalHeight = statusHeight + (block?.height ?? 0) + hintGap + (hintBlock?.height ?? 0);
+    const top = Math.max(0, Math.min(frame.height - totalHeight, Math.round(frame.centerY - totalHeight / 2)));
     const circle = voiceCircle(frameX(frame, BESIDE_CIRCLE_X), frame.centerY, frame.scale, level);
     return [
       circle.resting,
       ...paintPart({ x, y: 0, width, height: frame.height }, (image) => {
-        if (status) drawLine(image, status, x, top + framePx(frame, STATUS_SIZE), framePx(frame, STATUS_SIZE), width, STEREO_SECONDARY, "left");
-        if (block) drawBlock(image, block, x, top + statusStep, wordsValue);
+        let cursorY = top;
+        if (statusFont) {
+          drawLine(image, status, x, cursorY + statusFont.ascent, statusSize, width, STEREO_SECONDARY, "left");
+          cursorY += statusHeight;
+        }
+        if (block) {
+          drawBlock(image, block, x, cursorY, wordsValue, "left");
+          cursorY += block.height + hintGap;
+        }
+        if (hintBlock) {
+          drawBlock(image, hintBlock, x, Math.min(frame.height - hintBlock.height, cursorY), STEREO_QUIET, "left");
+        }
       }),
       // Last, so that it comes and goes without the words' place among the parts changing.
       ...circle.speaking,
@@ -76,14 +103,37 @@ export function listeningParts(content: ListeningContent): Plane[] {
   const under = circleY + radius;
   const width = framePx(frame, WORDS_WIDTH);
   const circle = voiceCircle(x, circleY, frame.scale, level);
+  const statusTop = under + 1;
+  const wordsTop = under + wordsGap;
+  const statusSize = framePx(frame, STATUS_SIZE);
+  const statusFont = status ? fitFont(status, statusSize, width) : null;
+  const statusPartHeight = Math.max(1, wordsTop - statusTop - 1);
+  const hintBlock = hintText ? layoutBlock(hintText, [framePx(frame, HINT_SIZE)], width, MAX_HINT_LINES) : null;
   return [
     circle.resting,
-    ...paintPart({ x: x - width / 2, y: under + 1, width, height: framePx(frame, STATUS_GAP) - 1 + Math.round(margin / 2) }, (image) => {
-      drawLine(image, status, x, under + framePx(frame, STATUS_GAP), framePx(frame, STATUS_SIZE), width, STEREO_SECONDARY);
-    }),
-    ...paintPart({ x: x - width / 2, y: under + wordsGap, width, height: frame.height - under - wordsGap }, (image) => {
-      if (words) drawBlock(image, latestWords(words, frame, width), x, under + wordsGap, wordsValue, "center");
-      else if (content.hint) drawLine(image, content.hint, x, under + wordsGap + framePx(frame, HINT_GAP), framePx(frame, HINT_SIZE), width, STEREO_QUIET);
+    ...(statusFont
+      ? paintPart({ x: x - width / 2, y: statusTop, width, height: statusPartHeight }, (image) => {
+          const baseline = Math.min(
+            statusTop + statusPartHeight - statusFont.descent,
+            Math.max(statusTop + statusFont.ascent, under + framePx(frame, STATUS_GAP)),
+          );
+          drawLine(image, status, x, baseline, statusSize, width, STEREO_SECONDARY);
+        })
+      : []),
+    ...paintPart({ x: x - width / 2, y: wordsTop, width, height: frame.height - wordsTop }, (image) => {
+      if (words) {
+        const hintGap = hintBlock ? framePx(frame, HINT_TOP_GAP) : 0;
+        const wordsRoom = Math.max(0, frame.height - wordsTop - (hintBlock ? hintGap + hintBlock.height : 0));
+        const block = wordsRoom > 0 ? latestWords(words, frame, width, wordsRoom) : null;
+        if (block) drawBlock(image, block, x, wordsTop, wordsValue, "center");
+        if (hintBlock) {
+          const hintTop = Math.min(frame.height - hintBlock.height, wordsTop + (block ? block.height + hintGap : 0));
+          drawBlock(image, hintBlock, x, hintTop, STEREO_QUIET, "center");
+        }
+      } else if (hintBlock) {
+        const hintTop = Math.min(frame.height - hintBlock.height, wordsTop + framePx(frame, HINT_EMPTY_OFFSET));
+        drawBlock(image, hintBlock, x, hintTop, STEREO_QUIET, "center");
+      }
     }),
     ...circle.speaking,
   ];

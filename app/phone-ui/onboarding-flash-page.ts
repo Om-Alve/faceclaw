@@ -9,11 +9,17 @@ export function navigatingTo(args: NavigatedData): void {
   const page = args.object as Page;
   if (!page.bindingContext) {
     const context =
-      (args.context as { mode?: FlashMode; fromOnboarding?: boolean; autoStart?: boolean } | undefined) ?? undefined;
+      (args.context as {
+        mode?: FlashMode;
+        fromOnboarding?: boolean;
+        autoStart?: boolean;
+        autoReconnectWasSuppressed?: boolean;
+      } | undefined) ?? undefined;
     const options = {
       mode: context?.mode ?? "install",
       fromOnboarding: context?.fromOnboarding ?? true,
       autoStart: context?.autoStart ?? false,
+      autoReconnectWasSuppressed: context?.autoReconnectWasSuppressed,
     };
     const glasses = glassesTypeSetting.get();
     page.bindingContext = glasses === "g1" ? new G1FlashViewModel(options)

@@ -4,7 +4,9 @@ import { assistantBackendSetting } from "../ui/dashboard-settings";
 import { shell } from "../ui/shell/shell";
 import { presentPhoneTask } from "./assistant-activity-model";
 
-export type PhoneActivityTaskRow = {
+const ELAPSED_REFRESH_MS = 1000;
+
+export type PhoneActivityTaskRow = Observable & {
   id: string;
   title: string;
   meta: string;
@@ -38,6 +40,8 @@ export type PhoneTranscriptRow = {
  */
 export class AssistantActivityViewModel extends Observable {
   private _draft = "";
+  private failure = "";
+  private targetRemoved = false;
   private _taskRows: PhoneActivityTaskRow[] = [];
   private _transcriptRows: PhoneTranscriptRow[] = [];
   private _targetTaskId: string | null = null;
@@ -74,6 +78,7 @@ export class AssistantActivityViewModel extends Observable {
   set draft(value: string) {
     if (this._draft !== value) {
       this._draft = value;
+      if (!value.trim()) this.targetRemoved = false;
       this.notifyPropertyChange("draft", value);
     }
   }
@@ -104,6 +109,7 @@ export class AssistantActivityViewModel extends Observable {
   }
 
   get statusText(): string {
+    if (this.failure) return this.failure;
     if (!shell.isAssistantAvailable()) return shell.assistantSetupHint();
     const session = shell.getAssistantConversations().current().session;
     return session?.status ?? "";
@@ -134,6 +140,8 @@ export class AssistantActivityViewModel extends Observable {
   }
 
   onClearTargetTap = (): void => {
+    this.failure = "";
+    this.targetRemoved = false;
     this._targetTaskId = null;
     this._targetLabel = "";
     this.notifyPropertyChange("targetBannerVisibility", this.targetBannerVisibility);
@@ -142,14 +150,18 @@ export class AssistantActivityViewModel extends Observable {
 
   onSendTap = (): void => {
     const text = this._draft.trim();
-    if (!text || !this.sendEnabled) return;
-    this.draft = "";
-    if (this._targetTaskId) {
-      const taskId = this._targetTaskId;
+    if (!text || this.targetRemoved) return;
+    this.failure = "";
+    const failed = (message: string) => { this.failure = message; };
+    const sent = this.sendEnabled && (this._targetTaskId
+      ? shell.followUpBackgroundTask(this._targetTaskId, text, false, failed)
+      : shell.sendToAssistant(text, false, "assistant", false, failed));
+    if (sent) {
+      this.draft = "";
       this.onClearTargetTap();
-      shell.followUpBackgroundTask(taskId, text, false);
-    } else {
-      shell.sendToAssistant(text, false);
+    } else if (!this.failure) {
+      this.failure = !shell.isAssistantAvailable() ? shell.assistantSetupHint()
+        : this.isTurnActive ? "Assistant busy." : "Conversation unavailable.";
     }
     this.refresh();
   };
@@ -193,9 +205,14 @@ export class AssistantActivityViewModel extends Observable {
   refresh(): void {
     const store = shell.getBackgroundTasks();
     const tasks = store.list();
+    if (this._targetTaskId && !store.get(this._targetTaskId)) {
+      this.onClearTargetTap();
+      this.targetRemoved = Boolean(this.draft.trim());
+      this.failure = "Task removed. Choose another session.";
+    }
     this._taskRows = tasks.map((task) => {
       const p = presentPhoneTask(task);
-      return {
+      return Object.assign(new Observable(), {
         id: p.id,
         title: p.title,
         meta: p.meta,
@@ -207,11 +224,11 @@ export class AssistantActivityViewModel extends Observable {
         surfaceVisibility: p.canShowSurface ? "visible" : "collapse",
         continueVisibility: p.canContinue ? "visible" : "collapse",
         onConfirmTap: () => {
-          shell.resolvePendingDelegation(p.id, "confirm", false);
+          this.failure = shell.resolvePendingDelegation(p.id, "confirm", false) ? "" : task.error || "Could not send. Check the task and try again.";
           this.refresh();
         },
         onBackgroundTap: () => {
-          shell.resolvePendingDelegation(p.id, "background", false);
+          this.failure = shell.resolvePendingDelegation(p.id, "background", false) ? "" : task.error || "Could not send. Check the task and try again.";
           this.refresh();
         },
         onCancelTap: () => {
@@ -219,7 +236,7 @@ export class AssistantActivityViewModel extends Observable {
           this.refresh();
         },
         onRetryTap: () => {
-          shell.retryBackgroundTask(p.id, false);
+          this.failure = shell.retryBackgroundTask(p.id, false) ? "" : task.error || "Could not send. Check the task and try again.";
           this.refresh();
         },
         onShowSurfaceTap: () => {
@@ -231,11 +248,13 @@ export class AssistantActivityViewModel extends Observable {
           if (task.conversationId && convs.findById(task.conversationId) && !this.isTurnActive) {
             convs.select(task.conversationId);
           }
+          this.failure = "";
+          this.targetRemoved = false;
           this._targetTaskId = task.id;
           this._targetLabel = task.summary;
           this.refresh();
         },
-      };
+      } as const);
     });
 
     const record = shell.getAssistantConversations().current();
@@ -268,7 +287,13 @@ export class AssistantActivityViewModel extends Observable {
 
   private startTicker(): void {
     if (this.ticker !== null) return;
-    this.ticker = setInterval(() => this.refresh(), 1000);
+    this.ticker = setInterval(() => {
+      const store = shell.getBackgroundTasks();
+      for (const row of this._taskRows) {
+        const task = store.get(row.id);
+        if (task?.status === "running") row.set("meta", presentPhoneTask(task).meta);
+      }
+    }, ELAPSED_REFRESH_MS);
   }
 
   private stopTicker(): void {

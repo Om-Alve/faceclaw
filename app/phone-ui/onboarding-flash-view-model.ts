@@ -36,6 +36,9 @@ const MIN_FLASH_BATTERY_PERCENT = 30;
 export class OnboardingFlashViewModel extends FlashDetailsViewModel {
   private readonly mode: FlashMode;
   private readonly fromOnboarding: boolean;
+  private readonly autoReconnectWasSuppressed: boolean;
+  private flashTouched = false;
+  private reconnectRestored = false;
 
   private _phase: FlashPhase = "intro";
   private _headline = "Flash Custom Firmware";
@@ -57,12 +60,18 @@ export class OnboardingFlashViewModel extends FlashDetailsViewModel {
   private flasherUnsubscribers: Array<() => void> = [];
   private retryAction: () => void | Promise<void> = () => this.beginPrompt();
 
-  constructor(options?: { mode?: FlashMode; fromOnboarding?: boolean; autoStart?: boolean }) {
+  constructor(options?: {
+    mode?: FlashMode;
+    fromOnboarding?: boolean;
+    autoStart?: boolean;
+    autoReconnectWasSuppressed?: boolean;
+  }) {
     super();
     // The flash flow needs the glasses to itself: from here on the main
-    // page must not auto-reconnect, until an install succeeds (below) or
-    // the user connects explicitly.
-    suppressAutoReconnect();
+    // page must not auto-reconnect, until an install succeeds (below),
+    // the user backs out before flashing starts, or connects explicitly.
+    const wasSuppressedBeforePage = suppressAutoReconnect();
+    this.autoReconnectWasSuppressed = options?.autoReconnectWasSuppressed ?? wasSuppressedBeforePage;
     this.mode = options?.mode ?? "install";
     this.fromOnboarding = options?.fromOnboarding ?? true;
     this._headline = this.mode === "uninstall" ? "Uninstall Custom Firmware" : "Flash Custom Firmware";
@@ -433,6 +442,7 @@ export class OnboardingFlashViewModel extends FlashDetailsViewModel {
       this.toError("Missing glasses addresses or firmware; start over.", () => this.beginPrompt());
       return;
     }
+    this.flashTouched = true;
     this.setPhase("flashing");
     this.headline = "Flashing Firmware";
     this.busy = true;
@@ -548,6 +558,7 @@ export class OnboardingFlashViewModel extends FlashDetailsViewModel {
   private leave(): void {
     this.disposePrompt();
     this.disposeFlasher();
+    this.restoreAutoReconnectIfUntouched();
     const frame = Frame.topmost();
     if (this.fromOnboarding && frame?.canGoBack()) {
       frame.goBack();
@@ -582,6 +593,15 @@ export class OnboardingFlashViewModel extends FlashDetailsViewModel {
   dispose(): void {
     this.disposed = true; ++this.promptGeneration;
     this.discovery.stopScan(); this.disposePrompt(); this.disposeFlasher();
+    this.restoreAutoReconnectIfUntouched();
+  }
+
+  private restoreAutoReconnectIfUntouched(): void {
+    if (this.reconnectRestored || this.flashTouched) return;
+    this.reconnectRestored = true;
+    if (!this.autoReconnectWasSuppressed) {
+      resumeAutoReconnect();
+    }
   }
 
   private disposePrompt(): void {

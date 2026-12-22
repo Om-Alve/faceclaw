@@ -191,11 +191,12 @@ export class GeminiSttClient implements CloudSttClient {
   /** The utterance is over: report it, then go on with audio that waited for it. */
   private complete(boundary: Boundary): void {
     const text = this.text();
+    const provisional = !!this.interimText;
     this.finalText = "";
     this.interimText = "";
     this.activityOpen = false;
     this.ending = null;
-    this.options.onTranscript({ text, isFinal: true, paragraphBreakAfter: boundary === "segment" });
+    this.options.onTranscript({ text, isFinal: true, ...(provisional ? { provisional } : {}), paragraphBreakAfter: boundary === "segment" });
     if (boundary === "finish") this.stop();
     else this.drain();
   }

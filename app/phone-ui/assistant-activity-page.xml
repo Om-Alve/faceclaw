@@ -1,4 +1,4 @@
-<Page xmlns="http://schemas.nativescript.org/tns.xsd" navigatingTo="navigatingTo" unloaded="unloaded" class="lens-secondary-page">
+<Page xmlns="http://schemas.nativescript.org/tns.xsd" loaded="loaded" unloaded="unloaded" class="lens-secondary-page">
     <ActionBar title="Assistant &amp; Activity">
         <ActionItem text="New chat" tap="{{ onNewSessionTap }}" android.position="actionBar" />
         <ActionItem text="Clear done" tap="{{ onClearFinishedTap }}" android.position="actionBar" />

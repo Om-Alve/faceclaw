@@ -33,6 +33,7 @@ final class PhoneLink: NSObject {
     @ObservationIgnored private let log = Logger(subsystem: "com.faceclaw.watch", category: "PhoneLink")
     @ObservationIgnored private var nextSeq: Int64 = 1
     @ObservationIgnored private var pendingAcks: [Int64: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pendingAssistantQuery: (seq: Int64, previous: AssistantMirror)?
     @ObservationIgnored private var held: [Outgoing] = []
     @ObservationIgnored private var heldExpiry: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -122,8 +123,14 @@ final class PhoneLink: NSObject {
     }
 
     func sendAssistantQuery(_ text: String) {
+        let previous = assistant
+        let seq = nextSeq
+        nextSeq += 1
+        pendingAssistantQuery = (seq: seq, previous: previous)
         assistant = AssistantMirror(phase: "thinking", text: "")
-        send(WirePath.assistant, ["text": text])
+        if !send(WirePath.assistant, ["text": text], seq: seq) {
+            failPendingAssistant(seq: seq)
+        }
     }
 
     func sendText(_ text: String) {
@@ -135,15 +142,28 @@ final class PhoneLink: NSObject {
     }
 
     func clearAssistant() {
+        pendingAssistantQuery = nil
         assistant = AssistantMirror()
     }
 
-    private func send(_ path: String, _ body: [String: Any], quiet: Bool = false) {
-        let seq = nextSeq
-        nextSeq += 1
+    private func failPendingAssistant(seq: Int64) {
+        guard let pending = pendingAssistantQuery, pending.seq == seq else { return }
+        pendingAssistantQuery = nil
+        if assistant.phase == "thinking" { assistant = pending.previous }
+    }
+
+    @discardableResult
+    private func send(_ path: String, _ body: [String: Any], quiet: Bool = false, seq explicitSeq: Int64? = nil) -> Bool {
+        let seq: Int64
+        if let explicitSeq {
+            seq = explicitSeq
+        } else {
+            seq = nextSeq
+            nextSeq += 1
+        }
         var body = body
         body["seq"] = seq
-        guard let json = encodeJSON(body) else { return }
+        guard let json = encodeJSON(body) else { return false }
         let message = Outgoing(path: path, json: json, seq: seq, quiet: quiet)
         if session.activationState == .activated && session.isReachable {
             transmit(message)
@@ -152,12 +172,16 @@ final class PhoneLink: NSObject {
         } else {
             hold(message)
         }
+        return true
     }
 
     private func hold(_ message: Outgoing) {
         log.debug("hold \(message.path, privacy: .public) seq=\(message.seq) (not reachable)")
         held.append(message)
-        if held.count > Self.heldLimit { held.removeFirst() }
+        if held.count > Self.heldLimit {
+            let dropped = held.removeFirst()
+            failPendingAssistant(seq: dropped.seq)
+        }
         guard heldExpiry == nil else { return }
         heldExpiry = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.holdNanos)
@@ -177,7 +201,9 @@ final class PhoneLink: NSObject {
     private func expireHeld() {
         heldExpiry = nil
         guard !held.isEmpty else { return }
+        let expired = held
         held = []
+        for message in expired { failPendingAssistant(seq: message.seq) }
         showNotice(link.phoneAppInstalled ? "The phone is out of range." : "Faceclaw isn't installed on the phone.", isError: true)
     }
 
@@ -190,6 +216,7 @@ final class PhoneLink: NSObject {
         pendingAcks[message.seq] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.ackTimeoutNanos)
             guard !Task.isCancelled, let self, self.pendingAcks.removeValue(forKey: message.seq) != nil else { return }
+            self.failPendingAssistant(seq: message.seq)
             if self.link.appRunning == nil { self.link.appRunning = false }
             if !message.quiet { self.showNotice("No reply from the phone.", isError: true) }
         }
@@ -204,6 +231,7 @@ final class PhoneLink: NSObject {
 
     private func sendFailed(_ message: Outgoing, _ error: Error) {
         pendingAcks.removeValue(forKey: message.seq)?.cancel()
+        failPendingAssistant(seq: message.seq)
         updateLink()
         guard !message.quiet else { return }
         let code = (error as? WCError)?.code
@@ -251,6 +279,14 @@ final class PhoneLink: NSObject {
     private func handleAck(_ ack: Ack) {
         pendingAcks.removeValue(forKey: ack.seq)?.cancel()
         link.appRunning = ack.jsReady
+        if let pending = pendingAssistantQuery, pending.seq == ack.seq {
+            pendingAssistantQuery = nil
+            assistant = assistant.resolvingQueryAck(
+                ack,
+                previous: pending.previous,
+                mirrorAssistant: state?.mirrorAssistant != false
+            )
+        }
         if !ack.ok {
             showNotice(ack.message.isEmpty ? "The phone refused that." : ack.message, isError: true)
         } else if !ack.message.isEmpty {

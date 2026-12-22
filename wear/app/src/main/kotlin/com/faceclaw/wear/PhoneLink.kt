@@ -85,6 +85,7 @@ class PhoneLink(context: Context) :
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val nextSeq = AtomicLong(1)
     private val pendingAcks = ConcurrentHashMap<Long, Job>()
+    private var pendingAssistantQuery: PendingAssistantQuery? = null
     private var noticeJob: Job? = null
     private var started = false
     /** The battery state last reported to the phone (pushes only on change). */
@@ -202,8 +203,11 @@ class PhoneLink(context: Context) :
     }
 
     fun sendAssistantQuery(text: String) {
+        val previous = _assistant.value
+        val seq = nextSeq.getAndIncrement()
+        pendingAssistantQuery = PendingAssistantQuery(seq, previous)
         _assistant.value = AssistantMirror(phase = "thinking", text = "", updatedAt = System.currentTimeMillis())
-        send(Protocol.PATH_ASSISTANT, JSONObject().put("text", text))
+        send(Protocol.PATH_ASSISTANT, JSONObject().put("text", text), seq = seq)
     }
 
     fun sendText(text: String) {
@@ -215,11 +219,17 @@ class PhoneLink(context: Context) :
     }
 
     fun clearAssistant() {
+        pendingAssistantQuery = null
         _assistant.value = AssistantMirror()
     }
 
-    private fun send(path: String, body: JSONObject, quiet: Boolean = false) {
-        val seq = nextSeq.getAndIncrement()
+    private fun failPendingAssistant(seq: Long) {
+        val pending = pendingAssistantQuery?.takeIf { it.seq == seq } ?: return
+        pendingAssistantQuery = null
+        if (_assistant.value.phase == "thinking") _assistant.value = pending.previous
+    }
+
+    private fun send(path: String, body: JSONObject, quiet: Boolean = false, seq: Long = nextSeq.getAndIncrement()) {
         body.put("seq", seq)
         Log.d(TAG, "send $path $body")
         val payload = body.toString().toByteArray(Charsets.UTF_8)
@@ -230,10 +240,12 @@ class PhoneLink(context: Context) :
                 nodeId = _link.value.phoneNodeId
             }
             if (nodeId == null) {
+                failPendingAssistant(seq)
                 if (!quiet) showNotice("No phone connected.", isError = true)
                 return@launch
             }
             if (!_link.value.phoneAppInstalled) {
+                failPendingAssistant(seq)
                 if (!quiet) showNotice("Faceclaw isn't installed on the phone.", isError = true)
                 return@launch
             }
@@ -245,6 +257,7 @@ class PhoneLink(context: Context) :
                 val timeout = scope.launch {
                     delay(ACK_TIMEOUT_MS)
                     if (pendingAcks.remove(seq) != null) {
+                        failPendingAssistant(seq)
                         _link.update { it.copy(appRunning = it.appRunning ?: false) }
                         if (!quiet) showNotice("No reply from the phone.", isError = true)
                     }
@@ -252,6 +265,7 @@ class PhoneLink(context: Context) :
                 pendingAcks[seq] = timeout
             } catch (error: ApiException) {
                 Log.w(TAG, "send $path failed: ${error.statusCode}", error)
+                failPendingAssistant(seq)
                 val message = when (error.statusCode) {
                     WearableStatusCodes.TARGET_NODE_NOT_CONNECTED -> "The phone is out of range."
                     else -> "Couldn't reach the phone (${error.statusCode})."
@@ -261,6 +275,7 @@ class PhoneLink(context: Context) :
                 scope.launch { findPhone() }
             } catch (error: Exception) {
                 Log.w(TAG, "send $path failed", error)
+                failPendingAssistant(seq)
                 if (!quiet) showNotice("Couldn't reach the phone.", isError = true)
             }
         }
@@ -280,6 +295,22 @@ class PhoneLink(context: Context) :
     private fun handleAck(ack: Ack) {
         pendingAcks.remove(ack.seq)?.cancel()
         _link.update { it.copy(appRunning = ack.jsReady, lastError = null) }
+        val pending = pendingAssistantQuery?.takeIf { it.seq == ack.seq }
+        if (pending != null) {
+            pendingAssistantQuery = null
+            if (!ack.ok) {
+                if (_assistant.value.phase == "thinking") _assistant.value = pending.previous
+            } else if (_state.value?.mirrorAssistant == false || ack.message.isNotBlank()) {
+                val current = _assistant.value
+                if (current.phase == "thinking" || (current.phase == "idle" && current.text.isBlank())) {
+                    _assistant.value = AssistantMirror(
+                        phase = "idle",
+                        text = ack.message.ifBlank { ANSWER_ON_GLASSES },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+            }
+        }
         if (!ack.ok) {
             showNotice(ack.message.ifBlank { "The phone refused that." }, isError = true)
         } else if (ack.message.isNotBlank()) {
@@ -393,10 +424,13 @@ class PhoneLink(context: Context) :
         }
     }
 
+    private data class PendingAssistantQuery(val seq: Long, val previous: AssistantMirror)
+
     companion object {
         private const val TAG = "FaceclawWear"
         private const val ACK_TIMEOUT_MS = 3000L
         private const val NOTICE_INFO_MS = 1800L
         private const val NOTICE_ERROR_MS = 3200L
+        private const val ANSWER_ON_GLASSES = "Answer is on the glasses."
     }
 }

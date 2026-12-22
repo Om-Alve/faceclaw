@@ -63,6 +63,12 @@ export type Alarm = {
    * dismiss that lands before the minute is over.
    */
   lastFiredAtMs: number | null;
+  /**
+   * When the alarm was created, re-timed, re-enabled, or had its repeat days
+   * changed. Occurrences at or before this time are never due, even within
+   * the missed-ring grace window. Null/omitted for legacy persisted alarms.
+   */
+  armedAtMs?: number | null;
 };
 
 export type TimersState = {
@@ -225,6 +231,7 @@ export function createAlarm(hour: number, minute: number, days: number, label: s
     snoozedUntilMs: null,
     ringingSinceMs: null,
     lastFiredAtMs: null,
+    armedAtMs: nowMs,
   };
 }
 
@@ -244,8 +251,8 @@ export function mondayFirstDay(date: Date): number {
 export function alarmNextRingMs(alarm: Alarm, nowMs: number): number | null {
   if (!alarm.enabled) return null;
   if (alarm.snoozedUntilMs !== null) return alarm.snoozedUntilMs;
-  const floor = Math.max(nowMs, alarm.lastFiredAtMs ?? 0);
-  const start = new Date(nowMs);
+  const floor = Math.max(nowMs, alarm.lastFiredAtMs ?? 0, alarm.armedAtMs ?? 0);
+  const start = new Date(floor);
   for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
     const candidate = new Date(start.getFullYear(), start.getMonth(), start.getDate() + dayOffset, alarm.hour, alarm.minute, 0, 0);
     if (candidate.getTime() <= floor) continue;
@@ -394,6 +401,7 @@ export function parseTimersState(raw: string | null | undefined): TimersState {
         snoozedUntilMs: isFiniteNumber(item.snoozedUntilMs) ? item.snoozedUntilMs : null,
         ringingSinceMs: isFiniteNumber(item.ringingSinceMs) ? item.ringingSinceMs : null,
         lastFiredAtMs: isFiniteNumber(item.lastFiredAtMs) ? item.lastFiredAtMs : null,
+        armedAtMs: isFiniteNumber(item.armedAtMs) ? item.armedAtMs : null,
       });
     }
   }

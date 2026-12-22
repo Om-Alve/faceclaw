@@ -1,7 +1,7 @@
-import { NavigatedData, Page } from "@nativescript/core";
+import { EventData, Page } from "@nativescript/core";
 import { AssistantActivityViewModel } from "./assistant-activity-view-model";
 
-export function navigatingTo(args: NavigatedData): void {
+export function loaded(args: EventData): void {
   const page = args.object as Page;
   const existing = page.bindingContext as AssistantActivityViewModel | undefined;
   if (existing) {
@@ -11,7 +11,7 @@ export function navigatingTo(args: NavigatedData): void {
   }
 }
 
-export function unloaded(args: NavigatedData): void {
+export function unloaded(args: EventData): void {
   const page = args.object as Page;
   (page.bindingContext as AssistantActivityViewModel | undefined)?.dispose();
 }
