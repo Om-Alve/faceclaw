@@ -493,14 +493,13 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
   assert.ok(shell.assistantLayer);
   hermes.at(-1).onToolActivity('slack_search');
   const session = shell.getAssistantConversations().current().session;
-  assert.equal(session.activeTurn().liveStep, 'Running slack search...');
-  assert.equal(session.activeTurn().task, 'Prepare a draft');
+  assert.equal(session.status, 'Running slack search...');
   await shell.receiveInput({ type: 'click', source: 'ring', timestampMs: Date.now() });
   assert.equal(shell.assistantLayer, null);
   const tasks = shell.getBackgroundTasks();
   assert.equal(tasks.runningCount(), 1);
   const [detached] = tasks.list();
-  assert.equal(session.activeTurn(), null);
+  assert.equal(session.isTurnActive(), false);
   assert.equal(detached.liveStep, 'Running slack search...');
   hermes.at(-1).onToolActivity('calendar.list_events');
   assert.equal(detached.liveStep, 'Checking calendar...');

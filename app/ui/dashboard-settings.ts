@@ -352,16 +352,6 @@ export function batteryIndicatorSettingsKey(): string {
 /** Exported so the Navigate worker can repaint when it changes. */
 export const TIME_FORMAT_SETTING_KEY = "display.timeFormat";
 
-export const launcherHomeModeSetting = new ConfigSettingEnum<"minimal" | "grid">({
-  id: "launcherHomeMode",
-  label: "Launcher",
-  storageKey: "display.launcherHomeMode",
-  defaultValue: "minimal",
-  values: ["minimal", "grid"],
-  formatValue: (mode) => mode === "minimal" ? "Corner Minimal" : "App Grid",
-  description: "On Corner Minimal, tap for Hermes or scroll for apps. Double-click the grid to return.",
-});
-
 export const timeFormatSetting = new ConfigSettingEnum<TimeFormat>({
   id: "timeFormat",
   label: "Time format",

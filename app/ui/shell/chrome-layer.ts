@@ -556,7 +556,6 @@ export type ShellChromeState = {
   /** Height mode of the foreground window; decides where its top bar sits. */
   foregroundHeightMode: WindowHeightMode;
   foregroundAppId?: string;
-  minimalHome?: boolean;
   battery: {
     headset: number | null;
     headsetCharging: boolean | null;
@@ -714,10 +713,6 @@ export class ShellChromeLayer implements Layer {
     const image = new GrayImage(screenWidth(), screenHeight(), 0);
     const state = this.getState();
     this.statusEntries = [];
-    if (state.minimalHome) {
-      drawAmbientCards(image, screenWidth());
-      return image;
-    }
     this.bottomBar = this.layoutBottomBar(state);
     const statusInRow = statusInSwitcherRow(state.foregroundAppId);
     const popup = switcherPosition() === "popup";
@@ -740,10 +735,6 @@ export class ShellChromeLayer implements Layer {
   paintParts(): Plane[] {
     const state = this.getState(), parts: Plane[] = [];
     this.statusEntries = [];
-    if (state.minimalHome) {
-      drawAmbientCards(new GrayImage(screenWidth(), screenHeight(), 0), screenWidth(), parts);
-      return parts;
-    }
     this.bottomBar = this.layoutBottomBar(state);
     const statusInRow = statusInSwitcherRow(state.foregroundAppId);
     const canvas = new GrayImage(screenWidth(), screenHeight(), 0);
@@ -827,7 +818,6 @@ export class ShellChromeLayer implements Layer {
   windowIndexAt(x: number, y: number, windowCount: number): number | null {
     if (windowCount === 0) return null;
     const state = this.getState();
-    if (state.minimalHome) return null;
     const layout = switcherPosition() === "popup" ? popupLayout(windowCount, state)
       : switcherLayout(windowCount, state.foregroundHeightMode, state.foregroundAppId, this.bottomBar, this.scrollRow);
     const lastVisible = Math.min(windowCount, this.scrollRow + layout.visibleCount);

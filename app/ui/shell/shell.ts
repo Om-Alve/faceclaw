@@ -266,8 +266,6 @@ export type ShellWindow = {
   onFocus?: (lastInput: InputEvent | null) => void;
   /** Screen turned on/off; hidden or screen-off windows should stop painting. */
   setScreenOn?: (on: boolean) => void;
-  /** The launcher home draws its own clock and takes the first wake gesture. */
-  isMinimalHome?: () => boolean;
   /**
    * Input focus arrived at or left this window: it is (no longer) where
    * ordinary input goes. Unlike setForeground / onFocus, this also tracks
@@ -701,8 +699,6 @@ class Shell {
 
   /** A background Hermes run finished: say so, waking the screen as a phone notification does. */
   private showHermesResult(card: AmbientCard): void {
-    // Corner Minimal, when in view, shows it itself.
-    if (this.screenOn && this.focus === "window" && this.foregroundWindow()?.isMinimalHome?.()) return;
     const { taskId } = card;
     this.resultNotices.set(card.id, {
       key: card.id,
@@ -753,7 +749,6 @@ class Shell {
       if (existing === this.selectedIndex) this.noteWindowVisible(window.windowId);
     } else {
       this.windows.push(window);
-      if (this.windows.length === 1 && window.isMinimalHome?.()) this.focus = "window";
       if (this.windows.length - 1 === this.selectedIndex) this.noteWindowVisible(window.windowId);
     }
     this.config.onWindowsChanged?.();
@@ -972,7 +967,6 @@ class Shell {
   wake(focus: FocusKind, nowMs = Date.now()): boolean {
     this.lastInputAtMs = nowMs;
     this.sleepWhenIdle = false;
-    if (!this.screenOn && this.foregroundWindow()?.isMinimalHome?.()) focus = "window";
     const gaining = focus === "window" ? this.foregroundWindow() : undefined;
     const alreadyFocused = this.isFocusTarget(gaining);
     this.focus = focus;
@@ -1376,9 +1370,8 @@ class Shell {
     if (window) {
       // The window owns frameId from here (render or explicit finish).
       const delivered = isDirectionalInput(event) && !window.acceptsDirectional ? directionalFallback(event) : event;
-      const wasHome = window.isMinimalHome?.();
       await window.handleInput(delivered, frameId);
-      return { shell: wasHome !== window.isMinimalHome?.(), window: true };
+      return { shell: false, window: true };
     }
     return { shell: false, window: false };
   }
@@ -3191,7 +3184,6 @@ class Shell {
       focus: this.focus,
       foregroundHeightMode: this.foregroundWindow()?.heightMode ?? "min",
       foregroundAppId: this.foregroundWindow()?.appId,
-      minimalHome: this.focus === "window" && this.foregroundWindow()?.isMinimalHome?.(),
       battery: this.battery,
       trayIcons: Array.from(this.trayIcons.keys())
         .sort()

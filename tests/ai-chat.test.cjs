@@ -884,22 +884,6 @@ test('assistant voice requests use the review preference on every entry path, in
   }
 });
 
-test('a minimal launcher wakes with window focus and yields to the switcher until the next wake', async () => {
-  const { shell, app, event } = shellEnv();
-  shell.removeWindow(app.window.windowId);
-  const inputs = [];
-  shell.registerWindow({ windowId: 'launcher', appId: 'launcher', isMinimalHome: () => true,
-    requestRender() {}, handleInput(input) { inputs.push(input.type); } });
-  assert.equal(shell.getFocus(), 'window');
-  assert.equal(shell.chromeState().minimalHome, true);
-  shell.yieldFocusToSidebar();
-  assert.equal(shell.chromeState().minimalHome, false);
-  shell.sleep();
-  shell.wake('sidebar');
-  await shell.receiveInput(event('scroll-up'));
-  assert.deepEqual(inputs, ['scroll-up']);
-});
-
 test('a phone notification waits while the wearer is speaking, unless it is an app alert', async () => {
   const env = shellEnv();
   env.shell.isAssistantAvailable = () => true;
