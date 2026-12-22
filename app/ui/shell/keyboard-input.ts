@@ -1,8 +1,10 @@
 import { type GrayImage } from "../../graphics/image";
+import { type Plane } from "../../graphics/plane";
 import { type InputEvent } from "../gestures";
+import { stereoInterface } from "../interface-style";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
 import { type Menu } from "../menu-core";
-import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
+import { createInputDialogMenu, inputDialogParts, paintInputDialog, type InputDialogContent, type InputDialogRow } from "./input-dialog";
 import { type VoiceSendTarget } from "./voice-input";
 
 /** A menu row: a send target, or Discard (no target). */
@@ -235,16 +237,29 @@ export class KeyboardInputLayer implements Layer, KeyboardInputSession {
     return rows;
   }
 
+  get clearsView(): boolean {
+    return stereoInterface();
+  }
+
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
+    paintInputDialog(image, this.content());
+    return image;
+  }
+
+  paintParts(): Plane[] | null {
+    return inputDialogParts(this.content());
+  }
+
+  private content(): InputDialogContent<KeyboardMenuRow> {
     this.menu.setItems(this.menuRows());
-    paintInputDialog(image, {
+    return {
       title: "Keyboard",
+      icon: "type",
       status: "Type on the phone or watch",
       text: this.text || "(nothing typed yet)",
       menu: this.menu,
-    });
-    return image;
+    };
   }
 
   handleInput(event: InputEvent, _ctx: LayerContext): void {

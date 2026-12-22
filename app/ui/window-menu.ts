@@ -3,7 +3,7 @@ import { singlePlane, type Plane } from "../graphics/plane";
 import { clamp } from "../util/numeric-util";
 import { directionalFallback, GESTURE_DOUBLE_CLICK, GESTURE_LONG_PRESS, gestureHints, type InputEvent } from "./gestures";
 import { type Layer, type LayerActions, type LayerContext, LayerStack, noopLayerActions, type PaintBelow } from "./layers";
-import { CONTEXT_MENU_DIM, maxCachedImageHeight, MENU_BORDER_VALUE, MenuLayer, type MenuFooter, type MenuItem, type MenuLayout } from "./menu";
+import { contextMenuDim, maxCachedImageHeight, MENU_BORDER_VALUE, menuBoxOutlined, MenuLayer, type MenuFooter, type MenuItem, type MenuLayout } from "./menu";
 import type { WorkerAppReply } from "./shell/worker-window";
 import {
   initialSystemMenuIndex,
@@ -55,7 +55,8 @@ export const WINDOW_MENU_LAYOUT: MenuLayout = {
   inBand: true,
   width: WINDOW_MENU_COLUMN_WIDTH,
   minHeight: WINDOW_MENU_MIN_HEIGHT,
-  dimUnderneath: CONTEXT_MENU_DIM,
+  // Read at each paint: the interface setting can change.
+  get dimUnderneath() { return contextMenuDim(); },
   depth: WINDOW_MENU_DEPTH,
 };
 
@@ -121,7 +122,7 @@ export function contextMenuGeometry(viewport: Viewport, columns: number, natural
  */
 export class ContextMenuLayer implements Layer {
   readonly depth = WINDOW_MENU_DEPTH;
-  readonly dimUnderneath = CONTEXT_MENU_DIM;
+  get dimUnderneath(): number { return contextMenuDim(); }
   /** Watch swipes are spatial here: left and right are the columns. */
   readonly acceptsDirectional = true;
   /** The window's own entries; null when it has none. */
@@ -196,11 +197,12 @@ export class ContextMenuLayer implements Layer {
     const { x, y, width, height, columnWidth } = contextMenuGeometry(ctx.stack.getBaseSize(), columns.length, naturalHeight);
     // Fill 1, not 0: 0 is transparent between planes.
     image.fillRoundedRect(x, y, width, height, 1);
-    image.drawRoundedRect(x, y, width, height, MENU_BORDER_VALUE);
+    const outlined = menuBoxOutlined();
+    if (outlined) image.drawRoundedRect(x, y, width, height, MENU_BORDER_VALUE);
     const focused = ctx.stack.isFocused();
     columns.forEach((column, index) => {
       const left = x + index * columnWidth;
-      if (index > 0) {
+      if (index > 0 && outlined) {
         image.drawLine(left, y + COLUMN_DIVIDER_INSET, left, y + height - 1 - COLUMN_DIVIDER_INSET, COLUMN_DIVIDER_VALUE);
       }
       const active = column === this.column();

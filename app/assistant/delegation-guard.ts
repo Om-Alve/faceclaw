@@ -143,10 +143,12 @@ export function classifySurfaceTapInteraction(event: AgentSurfaceInteraction): C
 export function buildDelegationConfirmSurface(options: {
   taskId: string;
   task: string;
+  /** What to show in place of the task's own words. */
+  preview?: string;
   reason?: string;
   defaultBackground?: boolean;
 }): CardSurface {
-  const previewLines = wrapPreviewLines(stripHudMarkdown(options.task), TASK_PREVIEW_LINE_CHARS, TASK_PREVIEW_MAX_LINES);
+  const previewLines = wrapPreviewLines(stripHudMarkdown(options.preview ?? options.task), TASK_PREVIEW_LINE_CHARS, TASK_PREVIEW_MAX_LINES);
   const lines = [
     ...previewLines,
     ...(options.reason ? [`Reason: ${options.reason}`] : []),

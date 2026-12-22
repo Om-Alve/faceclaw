@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,7 +42,7 @@ function load(file, deps) {
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText, { exports, console, Date, require(name) {
+  }).outputText, { exports, console, Date, require(name) { if (isStereoModule(name)) return classic;
     assert.ok(name in deps, `Unexpected import ${name} in ${file}`);
     return deps[name];
   } });

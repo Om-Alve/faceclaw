@@ -1,0 +1,228 @@
+// Hermes's tasks on the glasses, end to end in the simulator with a scripted
+// Hermes: progress, the hand-off to the background, approvals and results.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { loader } = require("./helpers/load-typescript.cjs");
+const { boot } = require("../tools/simulator/runtime.cjs");
+
+const HERMES = { "assistant.model": "hermes", "assistant.hermesUrl": "http://hermes.test/v1", "assistant.hermesKey": "key" };
+const HAND_OFF_MS = 6000;
+
+const approval = (id, extra = {}) => ({
+  kind: "card", id, title: `Send ${id}`, lines: ["Hello"], draftId: `draft-${id}`,
+  actions: [{ id: "send", label: "Send" }, { id: "cancel", label: "Cancel" }], ...extra,
+});
+const drawn = (spec) => "```faceclaw-ui\n" + JSON.stringify(spec) + "\n```";
+
+let sim;
+async function fresh() {
+  sim ??= await boot(HERMES);
+  const { shell, clock, controller, hermes, fixtures } = sim;
+  const wait = async (ms) => { await clock.tickAsync(0); await clock.tickAsync(ms); };
+  const input = async (gesture, ms = 700) => { await controller.injectSyntheticRingInput(gesture, "ring"); await wait(ms); };
+  // Back to a lit glance with no tasks and nothing open.
+  for (const request of hermes) if (!request.cancelled && !request.ended) { request.done(); request.ended = true; }
+  await wait(100);
+  shell.stack.clearToBase();
+  const store = shell.getBackgroundTasks();
+  for (const task of store.list()) { store.cancelTask(task.id); if (task.surface) store.retireApproval(task.surface); store.markRead(task.id); }
+  shell.sleep();
+  shell.wake("sidebar");
+  await wait(300);
+  const ask = async (text) => { shell.sendToAssistant(text); await wait(300); return hermes.at(-1); };
+  const finish = async (request, text) => { request.text(text); request.done(); request.ended = true; await wait(900); };
+  const top = () => shell.stack.layers.at(-1).constructor.name;
+  return { shell, store, wait, input, ask, finish, top, fixtures, hermes, atHome: () => shell.stack.isAtBase() && shell.isScreenOn() };
+}
+
+test("Hermes's step lines become progress and never reach the reply", () => {
+  const { HermesStepFilter, hermesToolStep } = loader({})("app/assistant/hermes-steps.ts");
+  // However the stream is cut up.
+  for (const size of [1, 3, 7, 1000]) {
+    const steps = [];
+    const filter = new HermesStepFilter((step) => steps.push(step));
+    const stream = "STEP: Looking up your address.\nSent it.\nStep by step it went.\nstep: Checking the chat…\nDone";
+    let reply = "";
+    for (let at = 0; at < stream.length; at += size) reply += filter.push(stream.slice(at, at + size));
+    reply += filter.flush();
+    assert.deepEqual(steps, ["Looking up your address", "Checking the chat"]);
+    assert.equal(reply, "Sent it.\nStep by step it went.\nDone");
+  }
+  assert.equal(hermesToolStep("web_search"), "Searching the web");
+  assert.equal(hermesToolStep("mcp_something_odd"), "Working on it");
+});
+
+test("the status line shows what matters most and counts the rest", () => {
+  const { taskLine } = loader({})("app/assistant/task-line.ts");
+  const now = 10 * 60_000;
+  const task = (id, status, extra = {}) => ({ id, task: id, summary: id, status, unread: true, createdAtMs: 0, updatedAtMs: 0, ...extra });
+  const working = task("Find flights", "running", { startedAtMs: now - 3 * 60_000, liveStep: "Comparing prices..." });
+  const answer = task("Address", "completed", { resultText: "**Address sent.** It went to your chat." });
+  const failed = task("Book table", "failed");
+  const waiting = task("w", "completed", { surface: { kind: "card", title: "WhatsApp: Mum", draftId: "d", lines: [] } });
+  const line = (...tasks) => { const l = taskLine(tasks, now); return l && [l.state, l.text, l.elapsed, l.more]; };
+  assert.equal(line(), null);
+  assert.equal(line(task("Read", "completed", { unread: false }), task("Dropped", "cancelled")), null);
+  assert.deepEqual(line(working), ["working", "Comparing prices", "3m", 0]);
+  assert.deepEqual(line(working, answer), ["answer", "Address sent", "", 1]);
+  assert.deepEqual(line(answer, failed, working), ["failed", "Failed: Book table", "", 2]);
+  assert.deepEqual(line(answer, failed, waiting, working), ["approval", "Approve: WhatsApp: Mum", "", 3]);
+});
+
+test("a message about a card is shown as the choice made, not as sent to Hermes", () => {
+  const { formatSurfaceInteraction, formatSurfaceEdit, requestInWords } = loader({})("app/assistant/agent-surface.ts");
+  const on = { surfaceId: "a", title: "WhatsApp: You" };
+  assert.equal(requestInWords(formatSurfaceInteraction({ ...on, kind: "action", actionId: "send", label: "Send" })), "Send: WhatsApp: You");
+  assert.equal(requestInWords(formatSurfaceInteraction({ ...on, kind: "select", index: 1, itemId: "x", label: "8:30 PM" })), "8:30 PM: WhatsApp: You");
+  assert.equal(requestInWords(formatSurfaceInteraction({ ...on, kind: "checklist", checked: [], unchecked: [] })), "WhatsApp: You");
+  assert.equal(requestInWords(formatSurfaceEdit("Draft", "d1", "say hi")), "Draft: say hi");
+  assert.equal(requestInWords("Call Sam"), "Call Sam");
+});
+
+test("a long task leaves the view by itself, survives a dark lens and wakes it with the answer", async () => {
+  const { shell, wait, ask, finish, input, top, atHome } = await fresh();
+  const request = await ask("Send my address to myself");
+  request.text("STEP: Looking up your address\n");
+  request.tool("terminal");
+  await wait(300);
+  assert.equal(top(), "AssistantLayer");
+  await wait(HAND_OFF_MS);
+  assert.ok(atHome());
+  assert.deepEqual([shell.taskLine().state, shell.taskLine().text], ["working", "Looking up your address"]);
+  shell.sleep();
+  await wait(1000);
+  assert.equal(request.cancelled, false);
+  await finish(request, "Address sent. It is in your chat.");
+  assert.equal(shell.isScreenOn(), true);
+  assert.equal(top(), "NotificationPopupLayer");
+  // Left alone it goes dark again, and the line keeps the answer until it is opened.
+  await wait(15_000);
+  assert.equal(shell.isScreenOn(), false);
+  shell.wake("sidebar");
+  assert.equal(shell.taskLine().text, "Address sent");
+  await input("click");
+  assert.equal(top(), "ActivityLayer");
+  assert.equal(shell.taskLine(), null);
+});
+
+test("a tap still opens the apps while nothing waits for the wearer", async () => {
+  const { shell, wait, ask, input } = await fresh();
+  await ask("Research something long");
+  await wait(HAND_OFF_MS);
+  assert.equal(shell.taskLine().state, "working");
+  await input("click");
+  assert.equal(shell.foregroundWindow().windowId, "launcher");
+  assert.ok(shell.stack.isAtBase());
+});
+
+test("an approval wakes the lens and is kept until it is answered", async () => {
+  const { shell, store, wait, ask, finish, input, top, hermes } = await fresh();
+  const request = await ask("Write to Mum");
+  await wait(HAND_OFF_MS);
+  shell.sleep();
+  await finish(request, drawn(approval("Mum")));
+  assert.equal(shell.isScreenOn(), true);
+  assert.equal(top(), "AgentSurfaceLayer");
+  shell.sleep();
+  await wait(300);
+  shell.wake("sidebar");
+  await wait(300);
+  assert.equal(shell.taskLine().text, "Approve: Send Mum");
+  const sent = hermes.length;
+  await input("click", 100);
+  assert.equal(top(), "AgentSurfaceLayer");
+  await input("click", 100);
+  assert.equal(hermes.length, sent, "a second tap right after the first doesn't answer it");
+  await wait(1000);
+  await input("click");
+  assert.equal(hermes.length, sent + 1);
+  assert.equal(store.pendingApprovalCount(), 0);
+});
+
+test("a card that appears while the assistant is up is also kept", async () => {
+  const { shell, ask, finish, input, top } = await fresh();
+  const request = await ask("Write to Dad");
+  await finish(request, drawn(approval("Dad")));
+  assert.equal(top(), "AgentSurfaceLayer");
+  await input("double-click");
+  assert.equal(shell.taskLine().text, "Approve: Send Dad");
+});
+
+test("a second approval goes over an unanswered one, which can be answered after it", async () => {
+  const { shell, wait, input, hermes } = await fresh();
+  const from = { kind: "hermes", sessionId: "s" };
+  shell.showAgentSurface(approval("one", { op: "replace" }), from);
+  await wait(1000);
+  shell.showAgentSurface(approval("two", { op: "replace" }), from);
+  assert.equal(shell.agentSurfaceState().count, 2);
+  await wait(1000);
+  const sent = hermes.length;
+  // Closing the second shows the first again, which must not take a tap meant for it.
+  await input("double-click", 100);
+  assert.equal(shell.agentSurfaceState().top.id, "one");
+  await input("click", 100);
+  assert.equal(hermes.length, sent);
+  await wait(1000);
+  await input("click");
+  assert.equal(hermes.length, sent + 1);
+});
+
+test("what could not be drawn takes no taps, and a double tap still leaves it", async () => {
+  const { shell, wait, input, hermes, atHome } = await fresh();
+  shell.showAgentSurface(approval("unseen"), { kind: "hermes", sessionId: "s" });
+  await wait(1000);
+  const sent = hermes.length;
+  const failing = () => { shell.sceneFailed(); };
+  failing();
+  await sim.shell.receiveInput({ type: "click", source: "ring", timestampMs: Date.now() });
+  assert.equal(hermes.length, sent);
+  failing();
+  await input("double-click");
+  assert.ok(atHome());
+});
+
+test("a notification taken away while it is open doesn't break the view", async () => {
+  const { wait, input, fixtures, atHome } = await fresh();
+  fixtures.post({ key: "gone", title: "Sam", text: "Hello" });
+  await wait(500);
+  await input("click");
+  fixtures.remove("gone");
+  await wait(1000);
+  await input("double-click");
+  await wait(500);
+  if (!atHome()) await input("double-click");
+  assert.ok(atHome() || !sim.shell.isScreenOn());
+});
+
+test("an approval answered while another task is in view sends the answer and keeps that task running", async () => {
+  const { shell, store, wait, ask, input, hermes } = await fresh();
+  const running = await ask("Research something long");
+  shell.showAgentSurface(approval("mid"), { kind: "hermes", sessionId: "s" });
+  await wait(1000);
+  const sent = hermes.length;
+  await input("click");
+  assert.equal(hermes.length, sent + 1);
+  assert.equal(running.cancelled, false);
+  assert.equal(store.list().filter((task) => task.status === "running" && task.task === "Research something long").length, 1);
+});
+
+test("Retry on a confirmed task that failed asks again for that task, not for a copy", async () => {
+  const { shell, store, wait, hermes } = await fresh();
+  const pending = shell.registerPendingConfirmation({
+    task: "Send an email to Carol", background: false, reason: "Sends a message", sessionId: "s",
+    conversationId: shell.getAssistantConversations().current().id, source: "hermes-delegate",
+  });
+  const count = store.list().length;
+  shell.resolvePendingDelegation(pending.taskId, "confirm", true);
+  await wait(300);
+  const request = hermes.at(-1);
+  request.fail("reset");
+  request.ended = true;
+  await wait(300);
+  assert.equal(store.get(pending.taskId).status, "failed");
+  const retry = shell.assistantLayer.menu.items.find((row) => row.label === "Retry");
+  retry.onSelect();
+  await wait(300);
+  assert.equal(store.list().length, count);
+  assert.equal(store.get(pending.taskId).status, "awaiting_confirmation");
+});

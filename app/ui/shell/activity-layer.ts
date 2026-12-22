@@ -1,5 +1,5 @@
 import { formatElapsed } from "../../apps/timer/timer-model";
-import { isApprovalCardSurface } from "../../assistant/agent-surface";
+import { isApprovalCardSurface, requestInWords } from "../../assistant/agent-surface";
 import { stripHudMarkdown } from "../../assistant/hud-text";
 import {
   formatTaskDuration,
@@ -11,9 +11,11 @@ import {
   type ConfirmationDecision,
 } from "../../assistant/background-tasks";
 import type { GrayImage } from "../../graphics/image";
+import type { Plane } from "../../graphics/plane";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_SCROLL, gestureHints, type InputEvent } from "../gestures";
+import { stereoInterface } from "../interface-style";
 import type { Layer, LayerActions, LayerContext } from "../layers";
-import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
+import { createInputDialogMenu, inputDialogParts, paintInputDialog, type InputDialogContent, type InputDialogRow } from "./input-dialog";
 
 /** How often running durations refresh while Activity is visible. */
 const RUNNING_TICK_MS = 1000;
@@ -78,19 +80,28 @@ export class ActivityLayer implements Layer {
     else if (!needsApproval(task)) this.store.markRead(task.id);
   }
 
+  get clearsView(): boolean {
+    return stereoInterface();
+  }
+
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
+    this.showContent((content) => paintInputDialog(image, content));
+    return image;
+  }
+
+  paintParts(): Plane[] | null {
+    return this.showContent((content) => inputDialogParts(content));
+  }
+
+  private showContent<T>(show: <R extends InputDialogRow>(content: InputDialogContent<R>) => T): T {
     const tasks = this.store.list();
     if (this.selectedTaskId) {
       const task = this.store.get(this.selectedTaskId);
-      if (task) {
-        this.paintDetail(image, task);
-        return image;
-      }
+      if (task) return show(this.detailContent(task));
       this.selectedTaskId = null;
     }
-    this.paintList(image, tasks);
-    return image;
+    return show(this.listContent(tasks));
   }
 
   handleInput(event: InputEvent, _ctx: LayerContext): void {
@@ -108,7 +119,7 @@ export class ActivityLayer implements Layer {
     this.callbacks.onRemoved?.();
   }
 
-  private paintList(image: GrayImage, tasks: readonly BackgroundTaskRecord[]): void {
+  private listContent(tasks: readonly BackgroundTaskRecord[]): InputDialogContent<ActivityListRow> {
     const rows = this.syncListRows(tasks);
     const running = this.store.runningCount();
     const pending = this.store.pendingApprovalCount();
@@ -118,14 +129,14 @@ export class ActivityLayer implements Layer {
     if (!statusParts.length) statusParts.push(tasks.length ? `${tasks.length} recent` : "Idle");
 
     if (rows.length === 0) {
-      paintInputDialog(image, {
+      return {
         title: "Activity",
+        icon: "activity",
         status: statusParts.join(" · "),
         text: "No background tasks.\nTap during a Hermes reply to background it.",
         menu: null,
         hint: `${GESTURE_DOUBLE_CLICK} close`,
-      });
-      return;
+      };
     }
 
     const highlighted = this.listMenu.selectedItem;
@@ -133,35 +144,38 @@ export class ActivityLayer implements Layer {
       ? this.store.get(highlighted.taskId)
       : null;
     const summaryText = previewTask ? previewSummary(previewTask) : "Clear finished tasks. Approvals stay.";
-    paintInputDialog(image, {
+    return {
       title: "Activity",
+      icon: "activity",
       status: statusParts.join(" · "),
-      headerRight: gestureHints([[GESTURE_SCROLL, "move"], [GESTURE_CLICK, "open"]]),
+      headerRight: stereoInterface() ? undefined : gestureHints([[GESTURE_SCROLL, "move"], [GESTURE_CLICK, "open"]]),
       text: stripHudMarkdown(summaryText),
       pageIndex: 0,
       menu: this.listMenu,
-    });
+    };
   }
 
-  private paintDetail(image: GrayImage, task: BackgroundTaskRecord): void {
+  private detailContent(task: BackgroundTaskRecord): InputDialogContent<ActivityActionRow> {
     const actions = this.buildActionRows(task);
     this.actionMenu.setItems(this.detailRows(actions));
     const duration = task.status === "running"
       ? formatElapsed(Date.now() - (task.startedAtMs ?? task.createdAtMs), false) : taskDurationText(task);
     const bodyLines = [
-      task.task,
+      requestInWords(task.task),
       ...(task.confirmationReason && task.status === "awaiting_confirmation"
         ? [task.confirmationReason, "Once sent, Hermes runs its own tools directly."]
         : []),
       ...(task.resultText ? [task.resultText] : []),
       ...(task.error && task.status !== "awaiting_confirmation" ? [task.error] : []),
     ];
-    paintInputDialog(image, {
+    const progress = task.status === "running" && task.liveStep ? `${duration} · ${stripHudMarkdown(task.liveStep)}` : duration;
+    return {
+      icon: "activity",
       title: isApprovalCardSurface(task.surface) ? "! Approval" : `Task · ${formatTaskStatusLabel(task.status)}`,
-      status: task.status === "running" && task.liveStep
-        ? `${duration} · ${stripHudMarkdown(task.liveStep)}` : duration,
+      // Stereo has no title for the task's state to go in.
+      status: stereoInterface() ? [formatTaskStatusLabel(task.status), progress].filter(Boolean).join(" · ") : progress,
       statusValue: task.status === "failed" || task.status === "interrupted" ? ERROR_VALUE : STATUS_VALUE,
-      headerRight: `${GESTURE_DOUBLE_CLICK} back`,
+      headerRight: stereoInterface() ? undefined : `${GESTURE_DOUBLE_CLICK} back`,
       text: stripHudMarkdown(bodyLines.join("\n")),
       pageIndex: this.pageIndex,
       baseMenuRows: actions.length,
@@ -172,7 +186,7 @@ export class ActivityLayer implements Layer {
         this.actionMenu.setItems(this.detailRows(actions));
       },
       menu: this.actionMenu,
-    });
+    };
   }
 
   private handleListInput(event: InputEvent): void {

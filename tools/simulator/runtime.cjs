@@ -97,7 +97,8 @@ const native = {
   hasCalendarPermission: () => true,
   PreviewDisplayTarget: require("./display.cjs"),
 };
-async function boot() {
+async function boot(settings = {}) {
+  for (const [key, value] of Object.entries(settings)) values.set(key, value);
   process.env.TZ = "UTC";
   const clock = install({
     now: Date.parse("2026-06-12T09:41Z"),
@@ -171,6 +172,8 @@ async function boot() {
   const mod = { exports: {} };
   const fixtures = require("./fixtures.cjs")(() => mod.exports, bridge);
   Object.assign(native, fixtures.native);
+  const hermes = await require("./hermes.cjs")(bundle);
+  Object.assign(native, hermes.native);
   native.rasterizeSvg = (...args) => raster.rasterizeSvg(mod.exports.GrayImage, ...args);
 
   const boundary = new Proxy(native, {
@@ -213,6 +216,6 @@ async function boot() {
   for (const id of ["calendar", "timer", "launcher"]) await controller.launchApp(id);
   shell.yieldFocusToSidebar();
   await clock.tickAsync(300);
-  return { clock, controller, shell, app, fixtures, set, cursor: () => cursors.get(owner()) };
+  return { clock, controller, shell, app, fixtures, hermes: hermes.requests, set, cursor: () => cursors.get(owner()) };
 }
 module.exports = { boot };

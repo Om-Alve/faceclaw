@@ -13,10 +13,14 @@ import {
   type WindowBorder,
   windowBorderSetting,
 } from "../dashboard-settings";
+import { stereoInterface } from "../interface-style";
 import { type EdgeKind, type Edges, uniformEdges, type Viewport, viewportWith } from "../viewport";
 
 /** The paired glasses' screen, which the shell lays out in (graphics/screen-size.ts). */
 export { screenHeight, screenWidth };
+
+/** The app drawer's app id (apps/launcher/launcher-app.ts). */
+export const LAUNCHER_APP_ID = "launcher";
 
 /** Top bar: 24px notification icons plus a little padding. */
 export const TOP_BAR_HEIGHT = 28;
@@ -82,9 +86,13 @@ export function setSwitcherBarHeight(height: number, appId?: string): boolean {
   return which === "reserved";
 }
 
-/** Which edge the app switcher is on, or a popup (Settings > Customization). */
+/**
+ * Which edge the app switcher is on, or a popup (Settings > Customization).
+ * Stereo's home view, like a popup, takes no room from windows and shows only
+ * while it has focus, so windows are laid out as they are for a popup.
+ */
 export function switcherPosition(): AppSwitcherPosition {
-  return appSwitcherPositionSetting.get();
+  return stereoInterface() ? "popup" : appSwitcherPositionSetting.get();
 }
 
 /** Whether the app switcher is a strip down the left or right edge. */
@@ -145,9 +153,17 @@ export function isImmersive(appId?: string): boolean {
   return appId !== undefined && immersiveApps.has(appId);
 }
 
-/** Whether an app's windows span the panel's whole width: Full Screen, or immersive. */
+/**
+ * Whether a window is Stereo's app drawer, which is a view of its own rather
+ * than a window on one: it has the whole lens, as the shell's home view does.
+ */
+function stereoDrawer(appId?: string): boolean {
+  return appId === LAUNCHER_APP_ID && stereoInterface();
+}
+
+/** Whether an app's windows span the panel's whole width: Full Screen, immersive, or Stereo's app drawer. */
 function fullWidth(appId?: string): boolean {
-  return isImmersive(appId) || displayLayout(appId) === "fullscreen";
+  return isImmersive(appId) || stereoDrawer(appId) || displayLayout(appId) === "fullscreen";
 }
 
 /**
@@ -217,6 +233,7 @@ export function switcherRect(heightMode: WindowHeightMode, appId?: string): { x:
  * side strip always has its lines.
  */
 export function windowBorder(): WindowBorder {
+  if (stereoInterface()) return "none";
   return sideStrip() ? "all" : windowBorderSetting.get();
 }
 
@@ -285,10 +302,11 @@ export function statusBarEdge(): "top" | "bottom" {
 /**
  * Whether the status bar shows only while a popup switcher is up, over the
  * edge of the window's content, rather than always in rows of the band's
- * own (Settings > Customization > Status bar visibility).
+ * own (Settings > Customization > Status bar visibility). Stereo has no
+ * status bar at all, so its windows never give up rows to one.
  */
 export function statusBarOverlays(): boolean {
-  return switcherPosition() === "popup" && statusBarVisibilitySetting.get() === "switcher";
+  return stereoInterface() || switcherPosition() === "popup" && statusBarVisibilitySetting.get() === "switcher";
 }
 
 /**
@@ -384,10 +402,11 @@ export function appViewportLeft(appId?: string): number {
  * the switcher at the bottom or a popup, where the windows' side margins,
  * less the window frame's pixel, leave room for the shift; not while the
  * given (foreground) app's windows are Full Screen or immersive, which have
- * no margins.
+ * no margins. (Stereo's app drawer leaves the lens's sides clear, so it moves
+ * with the rest.)
  */
 export function uiDepth(appId?: string): number {
-  return sideStrip() || fullWidth(appId) ? 0 : Number(uiDepthSetting.get());
+  return sideStrip() || (fullWidth(appId) && !stereoDrawer(appId)) ? 0 : Number(uiDepthSetting.get());
 }
 
 /**
@@ -397,7 +416,7 @@ export function uiDepth(appId?: string): number {
  * always the whole height.
  */
 export function effectiveHeightMode(mode: WindowHeightMode, appId?: string): WindowHeightMode {
-  if (isImmersive(appId) || bandFraction(displayLayout(appId)) === undefined) return "max";
+  if (isImmersive(appId) || stereoDrawer(appId) || bandFraction(displayLayout(appId)) === undefined) return "max";
   return appDisplayLayout(appId) === "default" ? mode : "min";
 }
 

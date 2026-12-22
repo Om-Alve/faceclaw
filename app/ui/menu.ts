@@ -5,6 +5,7 @@ import { getDefaultSmallFont } from "../graphics/ui-fonts";
 import { getStringSetting } from "../native/settings-store";
 import { clamp } from "../util/numeric-util";
 import { normalizeAnimationSpeed } from "./animation-speed";
+import { stereoInterface } from "./interface-style";
 import { Layer, LayerContext, PaintBelow } from "./layers";
 import { MENU_ANIMATION_KEY, menuAnimationDurationMs, nextAnimationToken, setMenuAnimationReader } from "./menu-animation-pref";
 import { Menu, MENU_HIGHLIGHT_FILL, MENU_HIGHLIGHT_STROKE } from "./menu-core";
@@ -387,8 +388,20 @@ export function drawRightValueMenuItem(
   image.drawText(font, valueX, y + LIST_ROW_TEXT_INSET, value, 220);
 }
 
-/** How far context menus (window and system) dim the content beneath them. */
-export const CONTEXT_MENU_DIM = 0.25;
+const CONTEXT_MENU_DIM = 0.25;
+
+/**
+ * How far context menus (window and system) dim the content beneath them: in
+ * Stereo out of sight, as a menu there has no box to set it apart.
+ */
+export function contextMenuDim(): number {
+  return stereoInterface() ? 0 : CONTEXT_MENU_DIM;
+}
+
+/** Whether a floating menu's box has an outline; Stereo draws no boxes. */
+export function menuBoxOutlined(): boolean {
+  return !stereoInterface();
+}
 
 export class MenuLayer implements Layer {
   private readonly menu: Menu<MenuItem>;
@@ -505,7 +518,7 @@ export class MenuLayer implements Layer {
     // transparent color key when a menu paints on the shell surface.
     if (layout.squareCorners) image.fillRect(x, y, width, height, 1);
     else image.fillRoundedRect(x, y, width, height, 1);
-    if (layout.showBorder !== false) {
+    if (layout.showBorder !== false && menuBoxOutlined()) {
       if (layout.squareCorners) image.drawRect(x, y, width, height, MENU_BORDER_VALUE);
       else image.drawRoundedRect(x, y, width, height, MENU_BORDER_VALUE);
     }
@@ -662,6 +675,8 @@ export function openModalMenu(
     maxHeight: menuHeight,
     // Floats nearer than the content it opens over, like the window and system menus.
     depth: 4,
+    // With no outline to set it apart, it has the view to itself.
+    dimUnderneath: menuBoxOutlined() ? undefined : contextMenuDim(),
     footer: options.footer,
   };
   ctx.stack.push(new ModalMenuLayer(title, items, layout, options.onClosed).selectItem(initialSelectedIndex));

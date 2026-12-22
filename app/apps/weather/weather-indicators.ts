@@ -2,7 +2,9 @@ import { GrayImage, type UiFont } from "../../graphics/image";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import { weatherBridge } from "../../native/weather";
 import { onAnySettingChanged } from "../../ui/dashboard-settings";
+import { stereoInterface } from "../../ui/interface-style";
 import { shell, type TrayWidget } from "../../ui/shell/shell";
+import type { GlanceWeather } from "../../ui/shell/stereo/glance-view";
 import { isSystemCardWidgetInUse } from "../glanceboard/configuration";
 import { drawWeatherReading, measureWeatherReading, weatherReading, type WeatherReading } from "./weather-icons";
 import { weatherShowInStatusBarSetting, weatherShowOnSystemCardSetting } from "./weather-settings";
@@ -18,8 +20,8 @@ let trayShown: { key: string; font: UiFont } | null = null;
 
 /**
  * Shell-lifetime subscription: keeps the hourly background refresh running
- * while the status-bar indicator is enabled, or the system-card one is and
- * the system card is on an enabled Glanceboard, and the tray icon in sync.
+ * while Stereo's glance shows the weather, the status-bar indicator is
+ * enabled, or the system-card one is and the system card is on an enabled Glanceboard, and the tray icon in sync.
  * The system card reads the bridge itself while it shows. `widget` makes
  * the tray icon selectable in the switcher.
  */
@@ -27,13 +29,22 @@ export function startWeatherIndicators(widget?: TrayWidget): void {
   if (started) return;
   started = true;
   trayWidget = widget;
+  shell.setGlanceWeather(glanceWeather);
   weatherBridge.onStateChange(syncWeatherIndicators);
   onAnySettingChanged(syncWeatherIndicators);
 }
 
+/** What Stereo's glance shows; it always has a place for the weather. */
+function glanceWeather(): GlanceWeather | null {
+  const reading = weatherReading(weatherBridge.snapshot(), Date.now());
+  return reading && { temperature: reading.temperature, condition: reading.description };
+}
+
 function syncWeatherIndicators(): void {
   const inStatusBar = weatherShowInStatusBarSetting.get();
-  weatherBridge.setBackgroundRefresh(inStatusBar || (weatherShowOnSystemCardSetting.get() && isSystemCardWidgetInUse()));
+  // A glance already up shows the new reading too.
+  if (stereoInterface()) shell.setGlanceWeather(glanceWeather);
+  weatherBridge.setBackgroundRefresh(stereoInterface() || inStatusBar || (weatherShowOnSystemCardSetting.get() && isSystemCardWidgetInUse()));
 
   const reading = inStatusBar ? weatherReading(weatherBridge.snapshot(), Date.now()) : null;
   const font = getDefaultSmallFont();

@@ -11,7 +11,7 @@ class DimDitherTest {
     }
 
     @Test fun everyFactorGivesMonotonicAdjacentPairsThatKeepVisiblePixels() {
-        for (factor in 0..256) {
+        for (factor in 1..256) {
             val (even, odd) = DimDither.tables(factor)
             assertEquals(0, even[0])
             assertEquals(0, odd[0])
@@ -25,6 +25,12 @@ class DimDitherTest {
         val (even, odd) = DimDither.tables(256)
         assertContentEquals(IntArray(16) { it }, even)
         assertContentEquals(IntArray(16) { it }, odd)
+    }
+
+    @Test fun aFactorOfZeroLeavesNoLight() {
+        val (even, odd) = DimDither.tables(0)
+        assertContentEquals(IntArray(16), even)
+        assertContentEquals(IntArray(16), odd)
     }
 
     @Test fun remapUsesTheEvenTableWhereShiftedXPlusYIsEven() {

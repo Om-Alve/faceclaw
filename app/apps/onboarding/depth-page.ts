@@ -1,5 +1,6 @@
 import type { GrayImage } from "../../graphics/image";
 import { appSwitcherPositionSetting, uiDepthSetting, type UiDepth } from "../../ui/dashboard-settings";
+import { stereoInterface } from "../../ui/interface-style";
 import type { InputEvent } from "../../ui/gestures";
 import { Menu, type MenuDrawArgs } from "../../ui/menu-core";
 import { LIST_ROW_TEXT_INSET, listRowHeight } from "../../ui/metrics";
@@ -28,7 +29,7 @@ export class DepthPage implements OnboardingPage {
   });
 
   applies(): boolean {
-    return layoutHasDepth(appSwitcherPositionSetting.get());
+    return stereoInterface() || layoutHasDepth(appSwitcherPositionSetting.get());
   }
 
   enter(): void {

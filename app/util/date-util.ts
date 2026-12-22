@@ -3,6 +3,10 @@
 export const WEEKDAY_ABBREVIATIONS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** Short month names, indexed by `Date#getMonth()`. */
 export const MONTH_ABBREVIATIONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Weekday names in full, indexed by `Date#getDay()`. */
+export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** Month names in full, indexed by `Date#getMonth()`. */
+export const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** Local time of day in either clock format: "09:05" / "14:05", or "9:05 AM" / "2:05 PM". */
 export function formatHourMinute(date: Date, twelveHour: boolean): string {

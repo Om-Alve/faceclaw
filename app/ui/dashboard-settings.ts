@@ -24,6 +24,7 @@ import { normalizeOpenAiCompatibleUrl } from "../native/openai-chat";
 import { isValidSpotifyClientId, SPOTIFY_CLIENT_ID_KEY } from "../native/spotify-auth";
 import { drawRightValueMenuItem, drawToggleMenuItem, MenuItem, openModalMenu } from "./menu";
 import { ANIMATION_SPEEDS, animationSpeedLabel, scaleAnimationDuration, type AnimationSpeed } from "./animation-speed";
+import { DEFAULT_INTERFACE_STYLE, INTERFACE_STYLE_KEY, INTERFACE_STYLE_VALUES, stereoInterface, type InterfaceStyle } from "./interface-style";
 import { MENU_ANIMATION_KEY } from "./menu-animation-pref";
 import { LIST_ROW_TEXT_INSET, lineStep } from "./metrics";
 import { Layer, type LayerContext } from "./layers";
@@ -392,6 +393,20 @@ export const distanceUnitSetting = new ConfigSettingEnum<DistanceUnit>({
  */
 export type AppSwitcherPosition = "left" | "right" | "bottom" | "popup";
 
+const INTERFACE_STYLE_LABELS: Record<InterfaceStyle, string> = { stereo: "Stereo", classic: "Classic" };
+
+/** The shell's look (interface-style.ts). */
+export const interfaceStyleSetting = new ConfigSettingEnum<InterfaceStyle>({
+  id: "interface-style",
+  label: "Interface",
+  storageKey: INTERFACE_STYLE_KEY,
+  defaultValue: DEFAULT_INTERFACE_STYLE,
+  values: INTERFACE_STYLE_VALUES,
+  formatValue: (value) => INTERFACE_STYLE_LABELS[value] ?? value,
+  description:
+    "Stereo shows only what you're reading: time and weather when you wake the glasses, scroll for running apps, tap for all apps. Classic keeps the status bar and the app switcher beside windows. Open apps reopen at their new size.",
+});
+
 /** Which glasses the saved addresses belong to (set by pairing; see g2/device-addresses.ts). */
 export type GlassesType = "g2" | "rayneo-io" | "g1";
 
@@ -481,8 +496,9 @@ export function displayLayoutLabel(value: DisplayLayout): string {
   return DISPLAY_LAYOUT_LABELS[value] ?? value;
 }
 
-/** Whether the Full Screen display mode is available: with a bottom row or popup app switcher. */
+/** Whether the Full Screen display mode is available: with a bottom row or popup app switcher, or none beside windows (Stereo). */
 export function fullScreenAvailable(): boolean {
+  if (stereoInterface()) return true;
   const position = appSwitcherPositionSetting.get();
   return position === "bottom" || position === "popup";
 }
@@ -549,7 +565,8 @@ const UI_DEPTH_VALUES_FRAMED = ["-60", "-48", "-32", "-16", "0", "16", "32", "48
 export type UiDepth = (typeof UI_DEPTH_VALUES_UNFRAMED)[number] | (typeof UI_DEPTH_VALUES_FRAMED)[number];
 
 function uiDepthValues(): readonly UiDepth[] {
-  return windowBorderSetting.get() === "all" ? UI_DEPTH_VALUES_FRAMED : UI_DEPTH_VALUES_UNFRAMED;
+  const framed = !stereoInterface() && windowBorderSetting.get() === "all";
+  return framed ? UI_DEPTH_VALUES_FRAMED : UI_DEPTH_VALUES_UNFRAMED;
 }
 
 /**

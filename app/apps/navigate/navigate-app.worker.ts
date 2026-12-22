@@ -8,7 +8,7 @@
  */
 import "@nativescript/core/globals";
 import { finishWorkerShutdown } from "../../ui/shell/worker-lifecycle";
-import { GrayImage } from "../../graphics/image";
+import { GrayImage, type UiFont } from "../../graphics/image";
 import { flattenPlanesWithDraws, planesFingerprint, type Plane } from "../../graphics/plane";
 import { prepareFrameDraws } from "../../graphics/glyph-wire";
 import { getFont } from "../../graphics/bdffont";
@@ -93,6 +93,9 @@ import { isGooglePlacesConfigured, searchGooglePlaces } from "../../native/googl
 import { calibrateHeading, normalizeHeading } from "../compass/calibration";
 import { bearingDegrees, haversineMeters, RouteFollower, type RouteProgress } from "./route-follower";
 import { drawManeuverGlyph } from "./maneuver-icons";
+import { INTERFACE_STYLE_KEY, stereoInterface } from "../../ui/interface-style";
+import { stereoFont } from "../../ui/shell/stereo/stereo-text";
+import { drawWearer, paintStereoGuidance, STEREO_MAP_GAIN, stereoMapFetchHeight, stereoMapSize, trimStereoMap } from "./stereo-guidance";
 
 declare const global: any;
 
@@ -155,6 +158,12 @@ const COMPASS_OWNER = "navigate";
 const largeFont = getFont("terminus32");
 const mediumFont = getFont("terminus24");
 const smallFont = getDefaultSmallFont();
+/** Stereo's size for a page's title, which mediumFont is in Classic. */
+const STEREO_TITLE_SIZE = 22;
+
+function titleFont(): UiFont {
+  return stereoInterface() ? stereoFont(STEREO_TITLE_SIZE) : mediumFont;
+}
 
 type NavPhase = "idle" | "acquiring" | "routing" | "navigating" | "map" | "arrived";
 type MapMode = "follow" | "overview";
@@ -327,6 +336,13 @@ function post(message: WorkerAppReply): void {
 // Destinations edited on the phone (the text editor) repaint the idle list /
 // the edit screen live.
 onSettingsStoreChanged((key) => {
+  if (key === INTERFACE_STYLE_KEY) {
+    // The map is another size in the other interface.
+    resetMapState();
+    maybeRefreshMap();
+    render();
+    return;
+  }
   // The token key repaints too: the phone editor writes it live during
   // Edit token, and the idle page changes shape once one is set. So do the
   // distance unit and time format (Settings > Customization), for the
@@ -995,16 +1011,22 @@ function maybeRefreshMap(): void {
 
   mapInFlight = true;
   const generation = routeGeneration;
+  const size = mapDimensions();
+  // Beside Stereo's guidance the wearer is below the middle of the map: it is
+  // fetched taller, centred on them, and cut off at the window's bottom.
+  const guidanceStrip = stereoInterface() && phase === "navigating";
+  const height = guidanceStrip && view.camera.kind === "center" ? stereoMapFetchHeight(size.height) : size.height;
   fetchStaticMapGray({
     camera: view.camera,
-    ...mapDimensions(),
+    width: size.width,
+    height,
     routePath: view.path.length >= 2 ? view.path : undefined,
   })
     .then((image) => {
       if (generation !== routeGeneration) return; // Route/mode changed mid-fetch.
       mapInFlight = false;
-      levelMap(image);
-      mapImage = image;
+      levelMap(image, guidanceStrip ? STEREO_MAP_GAIN : MAP_GAIN);
+      mapImage = guidanceStrip ? trimStereoMap(image, size) : image;
       mapFetchedKey = view.key;
       mapFetchedBearingDeg = view.camera.kind === "center" ? view.camera.bearingDeg : 0;
       mapLastFetchAtMs = Date.now();
@@ -1034,6 +1056,7 @@ function mapDimensions(): { width: number; height: number } {
   if (phase === "map" && window) {
     return { width: window.viewportWidth, height: Math.max(1, footerY(window.viewport) - FOOTER_GAP) };
   }
+  if (stereoInterface() && window) return stereoMapSize(window.viewport, mapMode === "overview");
   const size = mapPaneSize();
   return { width: size, height: size };
 }
@@ -1049,13 +1072,16 @@ function simplifyPath(path: Array<[number, number]>, maxPoints: number): Array<[
   return out;
 }
 
+/** How far levelMap stretches what is above the black point. */
+const MAP_GAIN = 1.7;
+
 /**
  * Level the render for the lens. The dominant tone is the land fill: black
  * when the style override took, dark gray otherwise. Either way it becomes
  * the black point, and everything above it is stretched so roads survive
  * 4bpp quantization.
  */
-function levelMap(image: GrayImage): void {
+function levelMap(image: GrayImage, gain: number): void {
   const histogram = new Uint32Array(256);
   for (let i = 0; i < image.pixels.length; i++) histogram[image.pixels[i]!]++;
   let black = 0;
@@ -1067,7 +1093,7 @@ function levelMap(image: GrayImage): void {
   if (black > 64) black = 0;
   for (let i = 0; i < image.pixels.length; i++) {
     const value = image.pixels[i]!;
-    image.pixels[i] = value <= black ? 0 : Math.min(255, Math.round((value - black) * 1.7));
+    image.pixels[i] = value <= black ? 0 : Math.min(255, Math.round((value - black) * gain));
   }
 }
 
@@ -1629,7 +1655,7 @@ function paintEdit(image: GrayImage, win: NavWindow, edit: DestinationEdit): voi
   const { padding } = win.viewport;
   const text = pageText(win.viewport);
   const step = smallFont.lineHeight + 2;
-  image.drawText(mediumFont, text.x, padding.top, edit.title, 245);
+  image.drawText(titleFont(), text.x, padding.top, edit.title, 245);
   const messageY = padding.top + EDIT_MESSAGE_DROP;
   const lines = wrapText(smallFont, "Type the value in the phone app, or use voice input.", text.width);
   for (let index = 0; index < lines.length; index++) {
@@ -1649,7 +1675,7 @@ function paintEdit(image: GrayImage, win: NavWindow, edit: DestinationEdit): voi
 function paintIdle(image: GrayImage, win: NavWindow): void {
   const { padding } = win.viewport;
   const text = pageText(win.viewport);
-  image.drawText(mediumFont, text.x, padding.top, "Navigate", 245);
+  image.drawText(titleFont(), text.x, padding.top, "Navigate", 245);
   const busy = phase !== "idle";
   const entries = busy ? [] : idleEntries();
   const configured = isMapboxConfigured();
@@ -1744,7 +1770,7 @@ function choiceList(): Menu<GeocodeCandidate> {
 function paintPlaceChoice(image: GrayImage, win: NavWindow, pending: PlaceChoice): void {
   const { width, padding } = win.viewport;
   const text = pageText(win.viewport);
-  image.drawText(mediumFont, text.x, padding.top, "Pick a place", 245);
+  image.drawText(titleFont(), text.x, padding.top, "Pick a place", 245);
   const hintY = padding.top + IDLE_HINT_DROP;
   image.drawText(smallFont, text.x, hintY, truncateText(smallFont, `Matches for "${pending.query}"`, text.width), 170);
   const top = hintY + smallFont.lineHeight + 10;
@@ -1792,7 +1818,39 @@ const INSTRUCTION_Y = 70;
 const PANEL_STATUS_GAP = 10;
 const PANEL_ETA_GAP = 6;
 
+/** Navigate in Stereo: the map down one side, and what to do next at the other. */
+function paintNavigatingStereo(image: GrayImage, win: NavWindow): void {
+  const step = follower && progress ? follower.route.steps[progress.nextStepIndex] : null;
+  const following = mapMode === "follow";
+  paintStereoGuidance(image, win.viewport, {
+    map: mapImage,
+    mapMessage: mapImage ? "" : mapLastError ? "Map unavailable" : "Loading map...",
+    overview: !following,
+    wearerAngle: following && mapImage ? (headHeadingDeg === null ? 0 : headHeadingDeg - mapFetchedBearingDeg) : null,
+    status: statusMessage,
+    guidance: phase === "arrived"
+      ? { kind: "arrived", destination: destinationName }
+      : step && progress
+        ? {
+            kind: "step",
+            maneuverType: step.maneuverType,
+            maneuverModifier: step.maneuverModifier,
+            exit: step.maneuverType === "roundabout" || step.maneuverType === "rotary" ? step.exit : null,
+            distance: formatDistanceShort(progress.metersToNextManeuver),
+            // The road alone where it has a name: the arrow says the rest.
+            instruction: step.name || step.instruction || step.maneuverType,
+            arrival: formatClock(Date.now() + progress.remainingSec * 1000),
+            remaining: `${formatDurationShort(progress.remainingSec)} · ${formatDistance(progress.remainingMeters)}`,
+          }
+        : { kind: "waiting" },
+  });
+}
+
 function paintNavigating(image: GrayImage, win: NavWindow): void {
+  if (stereoInterface()) {
+    paintNavigatingStereo(image, win);
+    return;
+  }
   // Map pane (left).
   const mapSize = mapPaneSize();
   if (mapImage) {
@@ -1876,7 +1934,8 @@ function paintMap(image: GrayImage, win: NavWindow): void {
   const { width, height } = mapDimensions();
   if (mapImage) {
     image.bitBlt(mapImage, 0, 0);
-    drawChevron(image, width / 2, height / 2, headHeadingDeg ?? 0);
+    if (stereoInterface()) drawWearer(image, width / 2, height / 2, 1, headHeadingDeg ?? 0);
+    else drawChevron(image, width / 2, height / 2, headHeadingDeg ?? 0);
   } else {
     const text = mapLastError ? "Map unavailable; retrying..." : "Loading map...";
     image.drawText(smallFont, pageText(win.viewport).x, height / 2 - 8, text, 170);

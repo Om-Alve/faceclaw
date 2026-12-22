@@ -18,7 +18,7 @@ import {
 } from "../gestures";
 import type { KeyEvent } from "../../g2/keyboard/keys";
 import { Layer, LayerActions, LayerContext, LayerStack, noopLayerActions, type NotificationReplyRequest } from "../layers";
-import { CONTEXT_MENU_DIM, MenuLayer, type MenuItem } from "../menu";
+import { contextMenuDim, MenuLayer, type MenuItem } from "../menu";
 import { VoiceInputLayer, type VoiceInputLayerOptions, type VoiceSendTarget } from "./voice-input";
 import { KeyboardInputLayer, type KeyboardInputSession, type KeyboardInputVisibility } from "./keyboard-input";
 import { voiceActivity } from "./voice-activity";
@@ -28,6 +28,7 @@ import {
   BACKGROUND_TASKS_STORAGE_KEY,
   BackgroundTaskStore,
   needsApproval,
+  type BackgroundTaskRecord,
   type BackgroundTaskSource,
   type ConfirmationDecision,
 } from "../../assistant/background-tasks";
@@ -46,8 +47,10 @@ import { getStringSetting, setStringSetting } from "../../native/settings-store"
 import type { AssistantContext, AssistantTurnCallbacks, AssistantTurnMeta } from "../../assistant/types";
 import {
   DEFAULT_SURFACE_ID,
+  formatSurfaceEdit,
   formatSurfaceInteraction,
   isApprovalCardSurface,
+  requestInWords,
   type AgentSurfaceDraftMeta,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
@@ -114,8 +117,14 @@ import {
   type ShellChromeState,
   type ShellChromeWindow,
   type StatusItem,
+  ACTIVITY_TRAY_ID,
+  type StereoHome,
 } from "./chrome-layer";
+import type { GlanceWeather } from "./stereo/glance-view";
+import { wheelIndex } from "./stereo/stereo-wheel";
 import { ShellModalLayer } from "./modal-layer";
+import { answerShownMs, TaskResultLayer, type TaskResult } from "./task-result-layer";
+import { taskLine, type TaskLine } from "../../assistant/task-line";
 import { NotificationModalQueue } from "./notification-modal-queue";
 import { NotificationPopupLayer } from "./notification-popup-layer";
 import { NotificationPopupTimeout } from "./notification-popup-timeout";
@@ -128,6 +137,7 @@ import { toolRegistry } from "../../assistant/tool-registry";
 import { formatDateTime } from "../../assistant/date-format";
 import {
   appViewportRect,
+  LAUNCHER_APP_ID,
   sidebarWidth,
   switcherPosition,
   switcherRowHeight,
@@ -140,6 +150,7 @@ import {
   screenWidth,
 } from "./geometry";
 import type { Viewport } from "../viewport";
+import { stereoInterface } from "../interface-style";
 
 /**
  * The shell: owns the window registry, focus, screen on/off, and the shell
@@ -401,7 +412,9 @@ export type AppNotification = {
  * line that a tap opens there. Unlike an AppNotification it can be found
  * again, so it waits its turn and closes by itself like a phone notification.
  */
-type ResultNotice = { key: string; source: string; text: string; open: () => void };
+type ResultNotice = { key: string; source: string; text: string; open: () => void; taskId?: string;
+  /** Shown with the view to itself rather than as a line. */
+  result?: TaskResult };
 
 /** Said over a working assistant, this stops it rather than waiting its turn. */
 const STOP_REQUEST_RE = /^(?:please\s+)?(?:stop|cancel|never\s?mind)(?:\s+(?:that|it))?[.!]*$/i;
@@ -444,7 +457,7 @@ class ShellOverlayMenuLayer extends MenuLayer {
       width: SYSTEM_MENU_WIDTH,
       minHeight: SYSTEM_MENU_MIN_HEIGHT,
       squareCorners: true,
-      dimUnderneath: CONTEXT_MENU_DIM,
+      dimUnderneath: contextMenuDim(),
       depth: SYSTEM_MENU_DEPTH,
     });
   }
@@ -458,6 +471,8 @@ const RESULT_NOTICE_MS = 15_000;
 const HELD_NOTIFICATION_DELAY_MS = 500;
 /** How long a reply stays readable before the request that waited for it is sent. */
 const QUEUED_SPEECH_DELAY_MS = 3000;
+/** Stereo's glance goes dark again this long after a tap or a head tilt brought it up, unless it is used. */
+const BRIEF_GLANCE_MS = 8000;
 
 /**
  * A brief text popup on the shell surface (the assistant's show_alert tool and
@@ -523,7 +538,7 @@ const SWITCHER_SWIPES: Record<
  */
 function chromeSettingsKey(): string {
   return `${batteryIndicatorSettingsKey()}|${timeFormatSetting.get()}|${uiDepth()}|${statusBarPositionSetting.get()}`
-    + `|${statusBarVisibilitySetting.get()}|${windowBorderSetting.get()}`;
+    + `|${statusBarVisibilitySetting.get()}|${windowBorderSetting.get()}|${stereoInterface()}`;
 }
 
 class Shell {
@@ -531,7 +546,11 @@ class Shell {
   private selectedIndex = 0;
   /** Window ids in most-recently-visible-first order; closing the visible window returns to the next entry. */
   private mruWindowIds: string[] = [];
-  private focus: FocusKind = "sidebar";
+  private focusKind: FocusKind = "sidebar";
+  /** What Stereo's home shows while the shell has focus: the glance, or the running apps and which of them is picked. */
+  private homeWheel: { windowIds: string[]; index: number } | null = null;
+  /** The current weather for the glance; the Weather app's indicators supply it. */
+  private glanceWeather: () => GlanceWeather | null = () => null;
   /** The window last told it holds input focus (see syncInputFocus). */
   private inputFocusedWindowId: string | null = null;
   private screenOn = true;
@@ -579,6 +598,10 @@ class Shell {
   private readonly resultNotices = new Map<string, ResultNotice>();
   /** The screen came on for something that has since closed; it goes off again once nothing is open over the app. */
   private sleepWhenIdle = false;
+  /** An overlay is open that the lens doesn't show (see sceneFailed). */
+  private overlayUnseen = false;
+  /** Stereo's glance came up at a tap or a head tilt and hasn't been used since (see BRIEF_GLANCE_MS). */
+  private briefGlance = false;
   /** Said while the assistant was still working on the last request; sent once it is done. */
   private queuedSpeech: string | null = null;
   private queuedSpeechSubscribed = false;
@@ -643,10 +666,13 @@ class Shell {
   }
   private assistantLayer: AssistantLayer | null = null;
   private agentSurfaceLayer: AgentSurfaceLayer | null = null;
+  private alertLayer: ShellAlertLayer | null = null;
+  /** The card whose button a pending confirmation is for, by the confirmation's task. */
+  private readonly confirmedFrom = new Map<string, string>();
   /** Incremented whenever showAgentSurface applies a surface, so onTurnDone knows a tool drew UI. */
   private surfaceApplySeq = 0;
   /** A surface held back while voice/keyboard input is open. */
-  private pendingAgentSurface: { surface: AgentSurfaceSpec; source: AgentSurfaceSource } | null = null;
+  private pendingAgentSurfaces: { surface: AgentSurfaceSpec; source: AgentSurfaceSource }[] = [];
   private readonly assistantActivityListeners = new Set<(event: AssistantActivityEvent) => void>();
   private readonly alertListeners = new Set<(text: string) => void>();
   /** Running while a window has yet to answer the context-menu gesture (see CONTEXT_MENU_FALLBACK_MS). */
@@ -700,18 +726,43 @@ class Shell {
   /** A background Hermes run finished: say so, waking the screen as a phone notification does. */
   private showHermesResult(card: AmbientCard): void {
     const { taskId } = card;
+    const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
+    // With nothing else in view it gets the view; over an app it is a line.
+    const viewFree = stereoInterface() && (!this.screenOn || this.onGlance());
+    if (viewFree && task && needsApproval(task) && this.openBackgroundTaskSurface(task.id)) return;
     this.resultNotices.set(card.id, {
       key: card.id,
       source: card.title,
       text: card.lines.join(" "),
-      open: () => {
-        const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
-        if (task && needsApproval(task) && this.openBackgroundTaskSurface(task.id)) return;
-        this.openActivity(taskId);
-      },
+      taskId,
+      open: () => this.openTask(taskId),
+      ...(viewFree && task && !needsApproval(task)
+        ? { result: { state: task.status === "completed" ? "answer" : "failed", text: task.resultText ?? task.error ?? card.lines.join(" ") } } : {}),
     });
     const wokeScreen = this.screenOn ? false : this.wake("sidebar");
     this.openNotificationModal(card.id, wokeScreen);
+  }
+
+  /** Stereo's glance is what the lens shows. */
+  private onGlance(): boolean {
+    return stereoInterface() && this.screenOn && this.focus === "sidebar" && !this.homeWheel && this.stack.isAtBase();
+  }
+
+  /** Open a Hermes task: what it waits for the wearer to approve, else the task itself in Activity. */
+  private openTask(taskId?: string): void {
+    const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
+    if (task?.status === "awaiting_confirmation") {
+      this.showAgentSurface(this.confirmSurface(task), "confirmation");
+      return;
+    }
+    if (task && needsApproval(task) && this.openBackgroundTaskSurface(task.id)) return;
+    this.openActivity(taskId);
+  }
+
+  private confirmSurface(task: BackgroundTaskRecord): AgentSurfaceSpec {
+    return buildDelegationConfirmSurface({
+      taskId: task.id, task: task.task, preview: task.preview, reason: task.confirmationReason, defaultBackground: task.background,
+    });
   }
 
   private subscribeToChromeSettings(): void {
@@ -890,6 +941,22 @@ class Shell {
     this.lastInputAtMs = nowMs;
   }
 
+  private get focus(): FocusKind {
+    return this.focusKind;
+  }
+
+  private set focus(focus: FocusKind) {
+    // Stereo's home always comes up on the glance.
+    if (focus !== this.focusKind) this.homeWheel = null;
+    this.focusKind = focus;
+  }
+
+  /** Supply the weather Stereo's glance shows; `requestShellRender` follows when it changes. */
+  setGlanceWeather(read: () => GlanceWeather | null): void {
+    this.glanceWeather = read;
+    if (this.screenOn && stereoInterface()) this.config.requestShellRender();
+  }
+
   /** Where input currently goes: the sidebar strip or the foreground window. */
   getFocus(): FocusKind {
     return this.focus;
@@ -902,6 +969,11 @@ class Shell {
 
   /** The window whose sidebar icon is at screen (x, y), for mirror touches. */
   windowAtSidebarPoint(x: number, y: number): ShellWindow | null {
+    if (stereoInterface()) {
+      if (!this.homeWheel) return this.launcherWindow() ?? null;
+      const picked = this.chrome.wheelIndexAt(x, y);
+      return picked === null ? null : this.homeWindows()[picked] ?? null;
+    }
     const windows = this.switcherWindows();
     const index = this.chrome.windowIndexAt(x, y, windows.length);
     return index === null ? null : windows[index] ?? null;
@@ -967,6 +1039,7 @@ class Shell {
   wake(focus: FocusKind, nowMs = Date.now()): boolean {
     this.lastInputAtMs = nowMs;
     this.sleepWhenIdle = false;
+    this.briefGlance = false;
     const gaining = focus === "window" ? this.foregroundWindow() : undefined;
     const alreadyFocused = this.isFocusTarget(gaining);
     this.focus = focus;
@@ -976,6 +1049,7 @@ class Shell {
       return false;
     }
     this.screenOn = true;
+    this.homeWheel = null;
     this.config.onScreenStateChanged(true);
     for (const window of this.windows) {
       window.setScreenOn?.(true);
@@ -997,7 +1071,7 @@ class Shell {
     this.cancelContextMenuFallback();
     this.shellPressHeld = false;
     this.screenOn = false;
-    this.pendingAgentSurface = null;
+    this.pendingAgentSurfaces = [];
     this.heldNotifications.clear();
     this.resultNotices.clear();
     this.queuedSpeech = null;
@@ -1030,8 +1104,10 @@ class Shell {
   applyScreenTimeout(nowMs = Date.now()): boolean {
     // An app's own voice capture ends without telling the shell.
     this.showHeldNotifications();
-    const timeoutMs = this.config.getScreenTimeoutMs();
-    if (timeoutMs === null || !this.screenOn) return false;
+    if (!this.screenOn) return false;
+    const screenTimeoutMs = this.config.getScreenTimeoutMs();
+    const timeoutMs = this.glancingBriefly() ? Math.min(BRIEF_GLANCE_MS, screenTimeoutMs ?? BRIEF_GLANCE_MS) : screenTimeoutMs;
+    if (timeoutMs === null) return false;
     // An open voice dialog suspends the timeout: a long dictation or refine
     // has no button presses, but the screen must stay on for it. Sliding
     // lastInputAtMs forward also restarts the full timeout when it closes.
@@ -1076,6 +1152,17 @@ class Shell {
   private wearerEngaged(): boolean {
     return !!(this.inputDialogOpen() || this.assistantLayer || this.agentSurfaceLayer || this.activityLayer ||
       this.foregroundWindow()?.isVoiceCapturing?.());
+  }
+
+  private glancingBriefly(): boolean {
+    return this.briefGlance && this.focus === "sidebar" && this.stack.isAtBase();
+  }
+
+  /** The head went down again: a glance it brought up is over. Returns whether the screen went off. */
+  headDown(): boolean {
+    if (!this.screenOn || !this.glancingBriefly()) return false;
+    this.sleep();
+    return true;
   }
 
   /** Turn a screen off again that only came on for something now closed (see sleepWhenIdle). */
@@ -1140,7 +1227,7 @@ class Shell {
     const appNotification = this.appNotifications.get(notificationKey);
     const result = this.resultNotices.get(notificationKey);
     const close = () => this.closeNotificationModal(popup, notificationKey);
-    const content = appNotification
+    const content = appNotification || result?.result
       ? null
       : new SingleNotificationLayer(notificationKey, { origin: "new-notification-modal", onClose: close });
     // A phone notification's popup closes once left untouched for the
@@ -1149,6 +1236,7 @@ class Shell {
     // (e.g. a Nightscout alert) is nowhere else to be found, so it stays up.
     const timeout = new NotificationPopupTimeout(
       appNotification ? null
+        : result?.result ? answerShownMs(result.result.text)
         : result ? RESULT_NOTICE_MS : newNotificationDisplayTimeoutMs(newNotificationDisplaySetting.get()),
       () => {
         // Something over the popup (a voice dialog) is in use; count that
@@ -1157,30 +1245,42 @@ class Shell {
         else timeout.restart();
       },
     );
+    // Not through close(), which could put a screen it woke back to sleep.
+    const openResult = () => {
+      if (!result) return;
+      // Those waiting behind it wait on: the next would come up over what this opens.
+      for (const key of this.notificationModals.takeQueued()) this.heldNotifications.add(key);
+      this.resultNotices.delete(notificationKey);
+      this.stack.remove(popup.modal);
+      result.open();
+      this.flushHeldNotifications();
+    };
+    const resultLayer = result?.result ? new TaskResultLayer(result.result, {
+      onOpen: openResult,
+      onDone: () => {
+        if (result.taskId) this.getBackgroundTasks().markRead(result.taskId);
+        close();
+      },
+    }) : null;
     const popup: NotificationPopup = {
       content,
       modal: new NotificationPopupLayer({
         // An app's own notification opens in full: its layer is all there is of it.
         summary: () => {
           if (appNotification) return null;
-          if (result) return result;
+          if (result) return result.result ? null : result;
           const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === notificationKey);
           return notification ? notificationSummary(notification) : null;
         },
         waiting: () => this.notificationModals.queuedKeys().length,
-        full: new ShellModalLayer(appNotification ? appNotification.createLayer(close) : content!, this.config.actions),
+        full: resultLayer ?? new ShellModalLayer(appNotification ? appNotification.createLayer(close) : content!, this.config.actions),
         onDismissAll: () => {
           this.notificationModals.dismissedAll(popup);
           this.resultNotices.clear();
           this.stack.remove(popup.modal);
           this.config.requestShellRender();
         },
-        // Not through close(), which could put a screen it woke back to sleep.
-        onOpen: result ? () => {
-          this.resultNotices.delete(notificationKey);
-          this.stack.remove(popup.modal);
-          result.open();
-        } : undefined,
+        onOpen: result ? openResult : undefined,
         onInput: () => timeout.restart(),
         onRemoved: () => {
           timeout.stop();
@@ -1224,7 +1324,18 @@ class Shell {
   paintScene(): Uint8Array {
     if (!this.screenOn) return encodeShellScene([]);
     const planes = this.stack.paintUndimmed();
-    return spanCurrent("encode-scene", () => encodeShellScene(planes, uiDepth(this.foregroundWindow()?.appId)));
+    const scene = spanCurrent("encode-scene", () => encodeShellScene(planes, uiDepth(this.foregroundWindow()?.appId)));
+    this.overlayUnseen = false;
+    return scene;
+  }
+
+  /**
+   * The scene could not be painted or sent, so the lens still shows the last
+   * one. Whatever overlay is open must not act on taps meant for that: until
+   * a scene gets through, only a double tap, the way back, reaches it.
+   */
+  sceneFailed(): void {
+    this.overlayUnseen = !this.stack.isAtBase();
   }
 
   paintSurface(): Plane[] {
@@ -1311,10 +1422,12 @@ class Shell {
     this.lastInputAtMs = Date.now();
 
     if (!this.screenOn) {
+      if (event.type === "click" && stereoInterface()) return { shell: this.wakeToGlance(), window: false };
       const gesture = wakeGestureForInput(event.type);
       return { shell: gesture !== null && this.wakeByGesture(gesture), window: false };
     }
 
+    this.briefGlance = false;
     // Input with nothing open over the app: the wearer is using the screen now.
     if (this.stack.isAtBase()) this.sleepWhenIdle = false;
 
@@ -1357,7 +1470,8 @@ class Shell {
     }
 
     if (!this.stack.isAtBase()) {
-      await this.stack.handleInput(event);
+      if (this.overlayUnseen && event.type !== "double-click") this.config.requestShellRender();
+      else await this.stack.handleInput(event);
       return { shell: true, window: false };
     }
 
@@ -1390,6 +1504,9 @@ class Shell {
     if (this.activeVoiceLayer || !this.stack.isAtBase()) {
       return { shell: true, window: false };
     }
+    // On Stereo's running apps the gesture is for the one picked.
+    const picked = this.homeWheel ? this.homeWindows()[this.homeIndex()] : undefined;
+    if (picked) this.focusWindow(picked.windowId);
     const window = this.foregroundWindow();
     if (!window) {
       return { shell: true, window: false };
@@ -1416,7 +1533,7 @@ class Shell {
       if (this.stack.topMatches((top) => top === this.activeVoiceLayer)) {
         this.shellPressHeld = true;
         await this.stack.handleInput(event);
-      } else if (this.stack.topMatches((top) => top === this.agentSurfaceLayer)) {
+      } else if (!this.overlayUnseen && this.stack.topMatches((top) => top === this.agentSurfaceLayer)) {
         await this.stack.handleInput(event);
       }
       return { shell: true, window: false };
@@ -1425,7 +1542,9 @@ class Shell {
     if (!window) {
       return { shell: true, window: false };
     }
-    if (window.contextMenuOpen?.() || window.claimsLongPress?.()) {
+    // On Stereo's home no window shows, so a hold there is never one's own.
+    const onHome = stereoInterface() && this.focus === "sidebar";
+    if (!onHome && (window.contextMenuOpen?.() || window.claimsLongPress?.())) {
       this.focusForegroundWindow(window);
       // The window owns frameId from here (render or explicit finish).
       await window.handleInput(event, frameId);
@@ -1464,11 +1583,11 @@ class Shell {
    * gestures gives it. Returns whether the screen came on. The Glanceboard
    * is not the shell's to show: the controller hands the gesture to the
    * glance host before the shell sees it, so one that still gets here (the
-   * Glanceboard is turned off) does nothing.
+   * Glanceboard is turned off) does nothing, or in Stereo brings up its glance.
    */
   private wakeByGesture(gesture: WakeGesture): boolean {
     const destination = wakeGestureDestination(gesture);
-    if (destination === "glanceboard") return false;
+    if (destination === "glanceboard") return stereoInterface() && this.wake("sidebar");
     this.shellPressHeld = wakeGestureIsHeld(gesture);
     this.shellPressReleasedEarly = false;
     if (destination === "voice") {
@@ -1482,6 +1601,13 @@ class Shell {
     return true;
   }
 
+  /** Stereo's glance for a moment, as a tap or a head tilt brings it up. */
+  private wakeToGlance(): boolean {
+    const woke = this.wake("sidebar");
+    this.briefGlance = true;
+    return woke;
+  }
+
   /**
    * The stock display lifecycle woke (see the display-wake input event):
    * turn the screen on if it is off, and return whether it was. A physical
@@ -1492,6 +1618,7 @@ class Shell {
   applyDisplayWake(event: InputEvent): boolean {
     if (this.screenOn) return false;
     if (event.type === "display-wake" && event.doubleTap && this.wakeByGesture("double-tap")) return true;
+    if (stereoInterface()) return this.wakeToGlance();
     return this.wake(this.userWakeFocus());
   }
 
@@ -1606,6 +1733,7 @@ class Shell {
   }
 
   private handleSidebarInput(event: InputEvent): ShellInputOutcome {
+    if (stereoInterface()) return this.handleHomeInput(event);
     const type = isDirectionalInput(event) ? SWITCHER_SWIPES[switcherPosition()][event.type] : event.type;
     switch (type) {
       case "double-click":
@@ -1632,6 +1760,90 @@ class Shell {
       default:
         return { shell: false, window: false };
     }
+  }
+
+  private launcherWindow(): ShellWindow | undefined {
+    return this.windows.find((window) => window.appId === LAUNCHER_APP_ID);
+  }
+
+  /** The windows on Stereo's wheel of running apps, those closed since it came up left out. */
+  private homeWindows(): ShellWindow[] {
+    return (this.homeWheel?.windowIds ?? [])
+      .map((id) => this.windows.find((window) => window.windowId === id))
+      .filter((window): window is ShellWindow => !!window);
+  }
+
+  /** Which of them is picked; it stays in range as they close. */
+  private homeIndex(): number {
+    return Math.max(0, Math.min(this.homeWheel?.index ?? 0, this.homeWindows().length - 1));
+  }
+
+  /**
+   * Input to Stereo's home. On the glance a scroll brings up the running apps
+   * and a tap the app drawer, or what Hermes has waiting for the wearer; on the running apps a scroll moves between them
+   * and a tap opens the one picked. A double tap goes back from them to the
+   * glance, and from the glance to a dark lens.
+   */
+  private handleHomeInput(event: InputEvent): ShellInputOutcome {
+    const { type } = isDirectionalInput(event) ? directionalFallback(event) : event;
+    const handled = { shell: true, window: false };
+    switch (type) {
+      case "scroll-up":
+      case "scroll-down":
+        this.moveHomeSelection(type === "scroll-up" ? -1 : 1);
+        return handled;
+      case "click": {
+        const task = this.homeWheel ? null : this.taskLine();
+        if (task && task.state !== "working") {
+          this.openTask(task.taskId);
+          return handled;
+        }
+        const target = this.homeWheel ? this.homeWindows()[this.homeIndex()] : this.launcherWindow() ?? this.foregroundWindow();
+        if (target) {
+          this.focusWindow(target.windowId);
+          target.requestRender();
+        }
+        return handled;
+      }
+      case "double-click":
+        if (this.homeWheel) this.homeWheel = null;
+        else this.sleep();
+        return handled;
+      default:
+        return { shell: false, window: false };
+    }
+  }
+
+  /**
+   * Scroll among the running apps. The first scroll only brings them up, on
+   * the app that was last in front; the rest follow from the latest used to
+   * the earliest, and then the app drawer.
+   */
+  private moveHomeSelection(steps: -1 | 1): void {
+    const wheel = this.homeWheel;
+    if (!wheel) {
+      const launcher = this.launcherWindow();
+      const recent = this.mruWindowIds.filter((id) => id !== launcher?.windowId);
+      const rest = this.windows.map((window) => window.windowId).filter((id) => id !== launcher?.windowId && !recent.includes(id));
+      this.homeWheel = { windowIds: [...recent, ...rest, ...(launcher ? [launcher.windowId] : [])], index: 0 };
+      return;
+    }
+    const next = wheelIndex(this.homeIndex(), steps, this.homeWindows().length);
+    if (next === null) return;
+    wheel.index = next;
+    this.chrome.turnWheel(steps);
+  }
+
+  private taskLine(): TaskLine | null {
+    return taskLine(this.getBackgroundTasks().list(), Date.now());
+  }
+
+  private stereoHome(): StereoHome | null {
+    if (!stereoInterface() || this.focus !== "sidebar") return null;
+    // The glance would only flash up between "Hey Even" and the voice view.
+    if (this.voiceDialogPending) return { view: "clear" };
+    if (!this.homeWheel) return { view: "glance", weather: this.glanceWeather(), task: this.taskLine() };
+    return { view: "running", windows: this.homeWindows().map((window) => this.chromeWindow(window)), index: this.homeIndex() };
   }
 
   /**
@@ -2169,6 +2381,7 @@ class Shell {
    * would. Returns whether an overlay was actually open to close.
    */
   closeAssistant(): boolean {
+    this.assistantSession?.cancel();
     return this.closeAssistantLayer();
   }
 
@@ -2276,13 +2489,13 @@ class Shell {
   private syncActivityTrayIcon(): void {
     const store = this.backgroundTasks;
     if (!store || !store.hasAttention()) {
-      this.setTrayIcon("assistant-activity", null);
+      this.setTrayIcon(ACTIVITY_TRAY_ID, null);
       return;
     }
     const approvals = store.pendingApprovalCount?.() ?? store.pendingConfirmationCount();
     const running = store.runningCount();
     const unread = store.unreadCount();
-    this.setTrayIcon("assistant-activity", renderActivityTrayBadge({ approvals, running, unread }));
+    this.setTrayIcon(ACTIVITY_TRAY_ID, renderActivityTrayBadge({ approvals, running, unread }));
   }
 
   /** Open the glasses Activity overlay to inspect/cancel/retry/resume background tasks. */
@@ -2333,6 +2546,8 @@ class Shell {
   /** Register a consequential Hermes delegation/tap in the durable task store before dispatch. */
   private registerPendingConfirmation(options: {
     task: string;
+    summary?: string;
+    preview?: string;
     background: boolean;
     reason: string;
     sessionId: string;
@@ -2342,6 +2557,8 @@ class Shell {
     const store = this.getBackgroundTasks();
     const record = store.createTask({
       task: options.task,
+      summary: options.summary,
+      preview: options.preview,
       status: "awaiting_confirmation",
       source: options.source,
       conversationId: options.conversationId,
@@ -2349,13 +2566,7 @@ class Shell {
       background: options.background,
       confirmationReason: options.reason,
     });
-    const surface = buildDelegationConfirmSurface({
-      taskId: record.id,
-      task: record.task,
-      reason: options.reason,
-      defaultBackground: options.background,
-    });
-    return { taskId: record.id, surface };
+    return { taskId: record.id, surface: this.confirmSurface(record) };
   }
 
   /** Confirm, background, or cancel an awaiting_confirmation task (from glasses tap or phone UI). */
@@ -2363,10 +2574,15 @@ class Shell {
     const store = this.getBackgroundTasks();
     const task = store.get(taskId);
     if (!task || task.status !== "awaiting_confirmation") return false;
+    if (decision === "confirm" && !this.freeForAnswer()) return false;
     this.dismissAgentSurface(`${DELEGATION_CONFIRM_SURFACE_PREFIX}${taskId}`);
+    const askedFrom = this.confirmedFrom.get(taskId);
+    this.confirmedFrom.delete(taskId);
     if (decision === "cancel") {
       return this.cancelBackgroundTask(taskId);
     }
+    // The card whose button this confirms has had its answer.
+    if (askedFrom) this.dismissAgentSurface(askedFrom);
     return this.dispatchApprovedHermesTask(taskId, decision === "background", showOverlay);
   }
 
@@ -2428,9 +2644,7 @@ class Shell {
       const warning = "Check whether the original request went through before retrying.";
       if (!store.requestRetryConfirmation(taskId, warning)) return false;
       if (showOverlay) {
-        this.showAgentSurface(buildDelegationConfirmSurface({
-          taskId, task: task.task, reason: warning, defaultBackground: task.background,
-        }), "confirmation");
+        this.showAgentSurface(this.confirmSurface(task), "confirmation");
       }
       return true;
     }
@@ -2618,15 +2832,19 @@ class Shell {
         // The Hermes run carries on (and reports through Activity + an ambient card),
         // so the overlay has nothing more to show.
         onBackground: () => {
-          if (this.assistantSession?.detachToBackground()) this.closeAssistantLayer();
+          if (!this.assistantSession?.detachToBackground()) return;
+          this.closeAssistantLayer();
+          // Back on the glance with nothing to do there: it goes dark as any glance does.
+          if (this.onGlance()) this.briefGlance = true;
         },
         onClose: () => this.closeAssistantLayer(),
         onRemoved: () => {
           // Removed by any path (Done, or the screen sleeping mid-conversation):
-          // stop the turn and drop the overlay reference; keep shared history.
+          // drop the overlay reference; keep shared history. What Hermes was
+          // doing goes on in the background, and any other turn stops.
           // Closed mid-turn, what was waiting for that turn goes with it.
           if (this.assistantSession?.isTurnActive()) this.queuedSpeech = null;
-          this.assistantSession?.cancel();
+          if (!this.assistantSession?.detachToBackground?.()) this.assistantSession?.cancel();
           if (this.assistantLayer === created) this.assistantLayer = null;
           this.flushHeldNotifications();
           this.emitAssistantActivity({ phase: "closed", text: "" });
@@ -2639,13 +2857,20 @@ class Shell {
     return layer;
   }
 
-  private buildQuickActions(meta: AssistantTurnMeta | null, retry?: { text: string; route: AssistantRoute }): AssistantQuickAction[] {
+  private buildQuickActions(meta: AssistantTurnMeta | null, retry?: { text: string; route: AssistantRoute; taskId?: string }): AssistantQuickAction[] {
     const actions: AssistantQuickAction[] = [];
     if (retry) {
       actions.push({
         id: "retry",
         label: "Retry",
-        onSelect: () => this.sendToAssistant(retry.text, true, retry.route),
+        onSelect: () => {
+          if (!retry.taskId) {
+            this.sendToAssistant(retry.text, true, retry.route);
+            return;
+          }
+          this.closeAssistantLayer();
+          this.retryBackgroundTask(retry.taskId, true);
+        },
       });
     }
     for (const hint of meta?.quickActions ?? []) {
@@ -2683,7 +2908,7 @@ class Shell {
 
   private createTurnCallbacks(
     layer: AssistantLayer | null,
-    retryTarget: { text: string; route: AssistantRoute },
+    retryTarget: { text: string; route: AssistantRoute; taskId?: string },
   ): AssistantTurnCallbacks {
     let replySoFar = "";
     const surfaceSeqBefore = this.surfaceApplySeq;
@@ -2715,6 +2940,7 @@ class Shell {
         // destroy an open AgentSurfaceLayer sitting above it).
         if (layer && layer === this.assistantLayer) this.removeAssistantLayerOnly();
         if (surface) {
+          this.keepApproval(surface.spec, replySoFar, surface.sessionId);
           const isLocalConfirm = !!lastMeta?.awaitingConfirmationTaskId &&
             surface.spec.id === DELEGATION_CONFIRM_SURFACE_PREFIX + lastMeta.awaitingConfirmationTaskId;
           const source: AgentSurfaceSource = isLocalConfirm
@@ -2734,6 +2960,20 @@ class Shell {
   }
 
   /**
+   * An approval card a reply drew is kept with the tasks until it is answered,
+   * so that closing it or the lens going dark doesn't lose it.
+   */
+  private keepApproval(surface: AgentSurfaceSpec, reply: string, sessionId?: string): void {
+    const store = this.getBackgroundTasks();
+    if (!sessionId || !isApprovalCardSurface(surface) || store.list().some((task) => task.surface === surface)) return;
+    const task = store.createTask({
+      task: surface.title, status: "running", source: "hermes-interaction", background: false,
+      conversationId: this.getAssistantConversations().current().id, hermesSessionId: sessionId,
+    });
+    store.markCompleted(task.id, reply || surface.title, surface, sessionId);
+  }
+
+  /**
    * Run one turn of `session`, streaming into `layer` when the overlay is up.
    * The "hermes" route sends the text straight to Hermes (a tap on a surface
    * Hermes drew). When a turn draws a surface, the assistant overlay removes
@@ -2742,7 +2982,7 @@ class Shell {
   private runAssistantTurn(session: AssistantSession, layer: AssistantLayer | null, text: string,
       route: AssistantRoute = "assistant"): void {
     if (session.isTurnActive()) return;
-    layer?.startTurn(text);
+    layer?.startTurn(requestInWords(text));
     this.emitAssistantActivity({ phase: "thinking", text: "" });
     const callbacks = this.createTurnCallbacks(layer, { text, route });
     if (route === "hermes") {
@@ -2766,10 +3006,10 @@ class Shell {
       requireSession?: boolean;
     },
   ): boolean {
-    layer?.startTurn(options.task);
+    layer?.startTurn(requestInWords(options.task));
     this.emitAssistantActivity({ phase: "thinking", text: "" });
     const route: AssistantRoute = options.sessionId ? { kind: "hermes", sessionId: options.sessionId } : "hermes";
-    const callbacks = this.createTurnCallbacks(layer, { text: options.task, route });
+    const callbacks = this.createTurnCallbacks(layer, { text: options.task, route, taskId: options.taskId });
     return session.dispatchHermesTask(options, this.buildAssistantContext(), callbacks);
   }
 
@@ -2791,7 +3031,7 @@ class Shell {
     }
     // A reply must not steal input from a capture dialog or notification.
     if (this.surfaceBlocked()) {
-      this.pendingAgentSurface = { surface, source };
+      this.pendingAgentSurfaces.push({ surface, source });
       return { ok: true };
     }
     if (!this.screenOn) this.wake("sidebar");
@@ -2806,6 +3046,7 @@ class Shell {
       const created = new AgentSurfaceLayer(this.config.actions, {
         onInteract: (event, from) => this.onAgentSurfaceInteraction(event, from),
         onExpired: (meta, from) => this.onAgentSurfaceExpired(meta, from),
+        canAnswer: () => this.freeForAnswer(),
         onRetire: (spec) => this.backgroundTasks?.retireApproval(spec),
         onVoiceEdit: this.config.voiceInputEnabled === false ? undefined : (meta, from) => this.onAgentSurfaceVoiceEdit(meta, from),
         onClose: () => {
@@ -2829,23 +3070,29 @@ class Shell {
     return { ok: true };
   }
 
+  /** Whether an answer to a card can go out now: a Hermes task still in the foreground makes way for it. */
+  private freeForAnswer(): boolean {
+    const session = this.assistantSession;
+    if (!session?.isTurnActive() || session.detachToBackground()) return true;
+    this.showAlert("The assistant is still working on the previous request");
+    return false;
+  }
+
   private surfaceBlocked(): boolean {
     return !!(this.activeVoiceLayer || this.activeKeyboardLayer || this.voiceDialogPending || this.notificationModals.isShowing());
   }
 
   private flushPendingAgentSurface(): void {
     this.flushHeldNotifications();
-    const pending = this.pendingAgentSurface;
-    if (!pending || this.surfaceBlocked()) return;
-    this.pendingAgentSurface = null;
-    this.showAgentSurface(pending.surface, pending.source);
+    if (this.surfaceBlocked()) return;
+    for (const { surface, source } of this.pendingAgentSurfaces.splice(0)) this.showAgentSurface(surface, source);
   }
 
   /** Close the agent surfaces with this id, or all of them. False when none matched. */
   dismissAgentSurface(id?: string): boolean {
-    const pending = this.pendingAgentSurface;
-    const deferred = !!pending && (!id || id === (pending.surface.id ?? DEFAULT_SURFACE_ID));
-    if (deferred) this.pendingAgentSurface = null;
+    const waiting = this.pendingAgentSurfaces;
+    this.pendingAgentSurfaces = id ? waiting.filter(({ surface }) => id !== (surface.id ?? DEFAULT_SURFACE_ID)) : [];
+    const deferred = this.pendingAgentSurfaces.length < waiting.length;
     return !!this.agentSurfaceLayer?.dismiss(id) || deferred;
   }
 
@@ -2873,14 +3120,19 @@ class Shell {
         const sessionId = typeof source === "object"
           ? source.sessionId
           : conv.session?.history?.().hermesSessionId ?? conv.history?.hermesSessionId ?? "";
+        const spec = this.agentSurfaceLayer?.surface?.(event.surfaceId);
+        const summary = event.kind === "checklist" ? event.title : `${event.label}: ${event.title}`;
         const pending = this.registerPendingConfirmation({
           task: formatSurfaceInteraction(event),
+          summary,
+          preview: [summary, ...(spec?.kind === "card" ? spec.lines : [])].join(" · "),
           background: false,
           reason: classification.reason ?? "Consequential tap action",
           sessionId,
           conversationId: conv.id ?? "",
           source: "hermes-interaction",
         });
+        this.confirmedFrom.set(pending.taskId, event.surfaceId);
         this.showAgentSurface(pending.surface, "confirmation");
         return;
       }
@@ -2940,21 +3192,16 @@ class Shell {
               const task = store.get(taskId);
               if (!task || task.status !== "awaiting_confirmation") return;
               const revised = `${task.task} (Edit: ${edit})`;
-              if (!store.updatePendingTask(taskId, revised)) return;
+              const preview = task.preview && `${task.preview} (Edit: ${edit})`;
+              if (!store.updatePendingTask(taskId, revised, preview)) return;
               this.dismissAgentSurface(meta.surfaceId);
-              this.showAgentSurface(buildDelegationConfirmSurface({
-                taskId,
-                task: revised,
-                reason: task.confirmationReason,
-                defaultBackground: task.background,
-              }), "confirmation");
+              this.showAgentSurface(this.confirmSurface(task), "confirmation");
               return;
             }
             const route: AssistantRoute = typeof source === "object"
               ? source
               : source === "hermes" ? "hermes" : "assistant";
-            const draftTag = meta.draftId ? ` (draft ${meta.draftId})` : "";
-            this.sendToAssistant(`[Glasses UI] Edit draft "${meta.title}"${draftTag}: ${edit}`, true, route);
+            this.sendToAssistant(formatSurfaceEdit(meta.title, meta.draftId, edit), true, route, true);
           },
         },
       ],
@@ -3039,8 +3286,12 @@ class Shell {
         console.warn("alert listener failed", error);
       }
     }
-    const layer = new ShellAlertLayer(text, source, () => {
+    // A newer alert takes the last one's place: stacked, they would hide one
+    // another all the same, and each is a surface the glasses have to hold.
+    if (this.alertLayer) this.stack.remove(this.alertLayer);
+    const layer = this.alertLayer = new ShellAlertLayer(text, source, () => {
       this.stack.remove(layer);
+      if (this.alertLayer === layer) this.alertLayer = null;
       this.config.requestShellRender();
       this.sleepIfIdle();
     });
@@ -3173,12 +3424,7 @@ class Shell {
 
   private chromeState(): ShellChromeState {
     return {
-      windows: this.switcherWindows().map((window) => ({
-        windowId: window.windowId,
-        title: window.title,
-        attention: Boolean(this.attention.get(window.windowId)),
-        drawIcon: window.drawIcon,
-      })),
+      windows: this.switcherWindows().map((window) => this.chromeWindow(window)),
       selectedIndex: this.selectedStatus ? -1 : this.selectedIndex,
       selectedStatusItem: this.selectedStatus?.item ?? null,
       focus: this.focus,
@@ -3188,6 +3434,16 @@ class Shell {
       trayIcons: Array.from(this.trayIcons.keys())
         .sort()
         .map((ownerId) => ({ ownerId, icon: this.trayIcons.get(ownerId)!.icon })),
+      home: this.stereoHome(),
+    };
+  }
+
+  private chromeWindow(window: ShellWindow): ShellChromeWindow {
+    return {
+      windowId: window.windowId,
+      title: window.title,
+      attention: Boolean(this.attention.get(window.windowId)),
+      drawIcon: window.drawIcon,
     };
   }
 }

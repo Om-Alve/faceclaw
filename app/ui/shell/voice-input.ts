@@ -1,13 +1,15 @@
 import { type GrayImage } from "../../graphics/image";
+import { type Plane } from "../../graphics/plane";
 import { voiceControlBridge, type VoiceTranscriptEvent } from "../../native/voice-control";
 import { refineDictation, type AnthropicStreamHandle } from "../../native/anthropic";
 import { anthropicApiKeySetting } from "../dashboard-settings";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, gestureHints, type InputEvent } from "../gestures";
+import { stereoInterface } from "../interface-style";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
 import { MicLevelMeter } from "../listening-header";
 import { type Menu } from "../menu-core";
-import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
-import { paintListening } from "./notice-view";
+import { createInputDialogMenu, inputDialogParts, paintInputDialog, type InputDialogContent, type InputDialogRow } from "./input-dialog";
+import { LISTENING_STATUS, type ListeningContent, listeningViewParts, paintListening } from "./notice-view";
 // After native recognition finishes, a cloud final can still trail in.
 const FOLLOWUP_FINALIZE_TIMEOUT_MS = 1200;
 /** The capture hint while the press that started this utterance is still held. */
@@ -174,7 +176,7 @@ export class VoiceInputLayer implements Layer {
     if (this.micMeter || typeof voiceControlBridge.onMicLevel !== "function") return;
     if (typeof MicLevelMeter !== "function") return;
     const meter = new MicLevelMeter();
-    meter.start(() => this.actions.requestRender(), () => this.capturing && this.listening, voiceControlBridge);
+    meter.start(() => this.actions.requestRender(), () => this.capturing && this.listening, voiceControlBridge, stereoInterface());
     this.micMeter = meter;
   }
 
@@ -302,32 +304,53 @@ export class VoiceInputLayer implements Layer {
     return rows;
   }
 
+  /** Stereo listens with nothing else in view, whatever was up when it was called. */
+  get clearsView(): boolean {
+    return stereoInterface();
+  }
+
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
-    if (this.phase === "menu" && !this.pendingAutoSend) {
-      this.menu.setItems(this.menuRows());
-      paintInputDialog(image, {
-        title: "Voice",
-        status: this.headerStatusText(),
-        text: this.displayText() || this.placeholderText(),
-        menu: this.menu,
-      });
-      return image;
-    }
+    if (this.reviewing) paintInputDialog(image, this.reviewContent());
+    else paintListening(image, this.listeningContent());
+    return image;
+  }
+
+  paintParts(): Plane[] | null {
+    return this.reviewing ? inputDialogParts(this.reviewContent()) : listeningViewParts(this.listeningContent());
+  }
+
+  /** Whether the message is up to be sent, continued or discarded, rather than being spoken. */
+  private get reviewing(): boolean {
+    return this.phase === "menu" && !this.pendingAutoSend;
+  }
+
+  private reviewContent(): InputDialogContent<VoiceMenuRow> {
+    this.menu.setItems(this.menuRows());
+    return {
+      title: "Voice",
+      status: this.headerStatusText(),
+      text: this.displayText() || this.placeholderText(),
+      menu: this.menu,
+    };
+  }
+
+  private listeningContent(): ListeningContent {
     const words = this.displayText();
-    paintListening(image, {
+    const meter = this.capturing && this.listening ? this.micMeter : null;
+    return {
       status: this.headerStatusText(),
       words: words || this.placeholderText(),
       wordsMuted: !words,
-      widget: this.capturing && this.listening ? this.micMeter?.mark() : null,
+      widget: meter?.mark(),
+      level: meter?.level,
       hint: this.pendingAutoSend ? undefined : this.hintText(),
-    });
-    return image;
+    };
   }
 
   private headerStatusText(): string {
     if (this.stoppingCapture) return "Finishing transcription...";
-    if (this.capturing && this.listening && this.status === "Listening...") return "Listening";
+    if (this.capturing && this.listening && this.status === "Listening...") return LISTENING_STATUS;
     return this.status;
   }
 

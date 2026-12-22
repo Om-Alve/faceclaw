@@ -5,10 +5,11 @@
  * (shell.ts runSystemMenuAction); the shell also lists them in the menu it
  * draws itself for a window that does not answer the context-menu gesture.
  *
- * A leaf module, imported by app workers: it reads the one setting it needs
+ * A leaf module, imported by app workers: it reads the settings it needs
  * straight from the settings store instead of importing dashboard-settings.ts.
  */
 import { getStringSetting } from "../native/settings-store";
+import { stereoInterface } from "./interface-style";
 
 /** The System column's title. */
 export const SYSTEM_MENU_TITLE = "System";
@@ -35,6 +36,13 @@ const LABELS: Record<SystemMenuAction, string> = {
   brightness: "Brightness",
   debug: "Debug",
 };
+
+/** Stereo's glance is what a window leaves for, where Classic has its switcher. */
+const STEREO_FOCUS_SWITCHER_LABEL = "Home";
+
+function actionLabel(action: SystemMenuAction): string {
+  return action === "focus-switcher" && stereoInterface() ? STEREO_FOCUS_SWITCHER_LABEL : LABELS[action];
+}
 
 function activityAttentionCount(): number {
   const raw = getStringSetting(BACKGROUND_TASKS_KEY, "");
@@ -68,7 +76,7 @@ export function systemMenuEntries(window: { closeable: boolean; voiceInput?: boo
   actions.push("debug");
   return actions.map((action) => ({
     action,
-    label: action === "activity" && attention > 0 ? `${LABELS[action]} (${attention})` : LABELS[action],
+    label: action === "activity" && attention > 0 ? `${actionLabel(action)} (${attention})` : actionLabel(action),
   }));
 }
 

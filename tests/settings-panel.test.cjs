@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -7,7 +8,7 @@ const ts = require('typescript');
 
 function load(file, modules) {
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  const context = { exports: {}, console, require(name) { assert.ok(name in modules, name); return modules[name]; } };
+  const context = { exports: {}, console, require(name) { if (isStereoModule(name)) return classic; assert.ok(name in modules, name); return modules[name]; } };
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, context);

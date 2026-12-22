@@ -16,7 +16,8 @@ module.exports = function fixtures(app, bridge) {
     changed = signal(),
     speech = signal(),
     status = signal(),
-    end = signal();
+    end = signal(),
+    micLevel = signal();
   const notifications = new Map();
   const phone = { battery: 83, charging: false };
   const minute = 60000;
@@ -133,11 +134,13 @@ module.exports = function fixtures(app, bridge) {
     post,
     remove,
     keys,
+    level: micLevel.emit,
     transcript(text) {
       speech.emit({ text, isFinal: true });
       end.emit();
     },
     native: {
+      ...require("./navigation.cjs")(app),
       shouldShowNotificationOnGlasses: () => true,
       isNotificationListenerEnabled: () => true,
       onAndroidNotificationPosted: posted.subscribe,
@@ -181,7 +184,7 @@ module.exports = function fixtures(app, bridge) {
         onTranscript: speech.subscribe,
         onStatus: status.subscribe,
         onSpeechEnd: end.subscribe,
-        onMicLevel: signal().subscribe,
+        onMicLevel: micLevel.subscribe,
         startPushToTalk: () => status.emit({ listening: true, status: "Listening", detail: "" }),
         stopPushToTalk: async () => {},
       }),

@@ -25,12 +25,14 @@ object DimDither {
     /**
      * Even- and odd-parity tables scaling light to factor256/256. Each level takes the half-step
      * perceptually nearest its dimmed light, never brighter than the original, and a visible
-     * level keeps at least the 1/0 halftone.
+     * level keeps at least the 1/0 halftone. A factor of 0 leaves no light at all, for a layer
+     * that has the view to itself (app/ui/layers.ts Layer.clearsView).
      */
     fun tables(factor256: Int): Pair<IntArray, IntArray> {
         require(factor256 in 0..256)
         val even = IntArray(16)
         val odd = IntArray(16)
+        if (factor256 == 0) return even to odd
         for (level in 1..15) {
             val target = lightness(levelLight[level] * factor256 / 256)
             val step = (1..2 * level).minBy { abs(lightness(halfStepLight[it]) - target) }

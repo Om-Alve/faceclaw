@@ -1,12 +1,12 @@
 // NativeScript Worker boundary. Keep each bundle's global and module state
 // separate but share the deterministic timers and native preview target.
 module.exports = function workers(app, bundle, load) {
-  const games = new Set(["blocks", "freecell", "minesweeper", "pinball", "flappy"]);
+  const bundled = new Set(["blocks", "freecell", "minesweeper", "pinball", "flappy", "navigate"]);
   return class Worker {
     constructor(file) {
       const name = file.slice(2).split("-app.worker")[0];
       const send = (data) => queueMicrotask(() => this.onmessage?.({ data }));
-      if (games.has(name)) {
+      if (bundled.has(name)) {
         const scope = { isAndroid: true, postMessage: send, close: () => this.terminate() };
         this.ready = bundle({ entryPoints: [`app/apps/${name}/${name}-app.worker.ts`] }).then((result) => {
           new Function("global", "require", result.outputFiles[0].text)(scope, load);

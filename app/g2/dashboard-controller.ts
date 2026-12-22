@@ -89,6 +89,7 @@ import { ALL_APPS } from "../apps/all-apps";
 import { type AppContext, type AppDefinition, type AppLaunchParams, type TextEditorHost } from "../apps/app-definition";
 import { type InProcessAppOptions, type InProcessWindow } from "../ui/shell/in-process-window";
 import { loadPersistedOpenApps, savePersistedOpenApps } from "../ui/shell/open-apps-persistence";
+import { stereoInterface } from "../ui/interface-style";
 import { appViewportRect, isOnSwitcherEdge, screenHeight, screenWidth, sidebarStripVisible, windowEdges, type ScreenRect, type WindowHeightMode } from "../ui/shell/geometry";
 import { sameEdges } from "../ui/viewport";
 import { type ContinuousCaptureOptions, type LayerActions, type MicCount, type TextSettingsEditToggle, type TranscriptionChoice } from "../ui/layers";
@@ -233,12 +234,13 @@ function viewportSizesKey(): string {
     : position === "popup" ? `popup|${statusBarVisibilitySetting.get()}|${framed}`
     : "strip";
   const layout = displayLayoutSetting.get();
+  if (stereoInterface()) return `${screenWidth()}x${screenHeight()}|${layout.startsWith("band-") ? "band" : layout}|stereo`;
   return `${screenWidth()}x${screenHeight()}|${layout.startsWith("band-") ? "band" : layout}|${switcher}`;
 }
 
 /** The global settings that move window surfaces without resizing them. */
 function windowPlacementKey(): string {
-  return `${displayLayoutSetting.get()}|${appSwitcherPositionSetting.get()}|${statusBarPositionSetting.get()}`;
+  return `${stereoInterface()}|${displayLayoutSetting.get()}|${appSwitcherPositionSetting.get()}|${statusBarPositionSetting.get()}`;
 }
 
 function createInitialDisplayPreview(): ImageSource | null {
@@ -2557,12 +2559,14 @@ class DashboardController {
     let frameOwned = false;
     try {
       if (event.kind === "sys-event" && event.eventType === OsEventTypeList.HEAD_DOWN_EVENT) {
-        // Only the Glanceboard cares (it ends a head-tilt showing); never
+        // Only a glance cares (it ends one a head tilt brought up); never
         // shell input, so it can't count as activity or wake anything.
-        const glanceEvent = this.glance.eventForGesture("head-down");
+        const glanceEvent = this.glance.isVisible() ? this.glance.eventForGesture("head-down") : null;
         if (glanceEvent) {
           await this.glance.handleEvent(glanceEvent, frameId);
           frameOwned = true;
+        } else if (shell.headDown()) {
+          this.requestShellRender(frameId);
         }
         return;
       }
@@ -3061,7 +3065,9 @@ class DashboardController {
           await this.renderShell();
         } while (this.shellRenderQueued);
       } catch (error) {
+        shell.sceneFailed();
         this.appendLog(`shell render failed: ${this.formatError(error)}`);
+        console.error(`shell render failed: ${this.formatError(error)}`);
       } finally {
         this.shellRenderInProgress = false;
       }

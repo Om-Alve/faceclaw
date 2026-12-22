@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const path = require('node:path');
 const { loader } = require('./helpers/load-typescript.cjs');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const { bordered, unbordered, edged } = require('./helpers/viewport.cjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -61,7 +62,7 @@ function fixture() {
     exports, global, Uint8Array,
     setTimeout: (fn, delayMs) => { fn.delayMs = delayMs; timeouts.add(fn); return fn; }, clearTimeout: fn => timeouts.delete(fn),
     setInterval: fn => { timers.add(fn); return fn; }, clearInterval: fn => timers.delete(fn),
-    console: { log() {}, warn() {}, error: error => errors.push(error) }, require: id => modules[id] ?? {},
+    console: { log() {}, warn() {}, error: error => errors.push(error) }, require: id => modules[id] ?? (isStereoModule(id) ? classic : {}),
   });
   const send = data => global.onmessage({ data });
   send({ type: 'open-window', windowId: 'navigate:main', surfaceId: 'window:navigate:main', title: 'Navigate', viewport: bordered(576, 480) });

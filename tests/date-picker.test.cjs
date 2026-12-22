@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -7,7 +8,7 @@ const ts = require('typescript');
 
 function load(file, modules = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  const context = { exports: {}, require: (name) => modules[name] ?? {}, console, Date };
+  const context = { exports: {}, require: (name) => modules[name] ?? (isStereoModule(name) ? classic : {}), console, Date };
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, context, { filename: file });
@@ -28,7 +29,7 @@ const layers = load('app/ui/layers.ts', {
 });
 const picker = load('app/ui/date-picker.ts', {
   '../graphics/textwrap': textwrap, '../graphics/ui-fonts': fonts, './gestures': gestures,
-  './menu': { CONTEXT_MENU_DIM: 0.25 }, './metrics': load('app/ui/metrics.ts'),
+  './menu': { contextMenuDim: () => 0.25 }, './metrics': load('app/ui/metrics.ts'),
 });
 
 const day = (year, month, date) => ({ year, month: month - 1, day: date });

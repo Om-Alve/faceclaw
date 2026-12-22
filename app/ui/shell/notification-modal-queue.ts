@@ -113,6 +113,13 @@ export class NotificationModalQueue<M> {
     return this.current !== null;
   }
 
+  /** Take the waiting notifications off the queue, to be posted again later. Urgent ones stay. */
+  takeQueued(): string[] {
+    const waiting = this.queued.filter((entry) => !entry.urgent).map((entry) => entry.notificationKey);
+    this.queued.splice(0, this.queued.length, ...this.queued.filter((entry) => entry.urgent));
+    return waiting;
+  }
+
   /** Notifications waiting behind the open modal. */
   queuedKeys(): string[] {
     return this.queued.map((entry) => entry.notificationKey);

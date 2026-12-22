@@ -545,18 +545,38 @@ export function surfaceReply(text: string): SurfaceReply {
   };
 }
 
+/** Opens every message that reports what the wearer did on a surface. HERMES_SURFACE_PROMPT (prompts.ts) names it to Hermes. */
+export const SURFACE_MESSAGE_MARK = "[Glasses UI]";
+
+/** The message sent back to the agent when the user edits a draft by voice. */
+export function formatSurfaceEdit(title: string, draftId: string | undefined, edit: string): string {
+  return `${SURFACE_MESSAGE_MARK} Edit draft "${title}"${draftId ? ` (draft ${draftId})` : ""}: ${edit}`;
+}
+
+/** What was asked, as the wearer reads it: a message about a surface becomes the choice and the surface it was made on. */
+export function requestInWords(text: string): string {
+  if (!text.startsWith(SURFACE_MESSAGE_MARK)) return text;
+  const message = text.slice(SURFACE_MESSAGE_MARK.length).trim();
+  const edit = /^Edit draft "(.*?)"(?: \(draft [^)]*\))?: ([\s\S]*)$/.exec(message);
+  if (edit) return `${edit[1]}: ${edit[2]}`;
+  const title = / on "(.*?)" \(surface /.exec(message)?.[1];
+  if (!title) return message;
+  const choice = /^The user (?:chose|selected item \d+,) "(.*?)" \(/.exec(message)?.[1];
+  return choice ? `${choice}: ${title}` : title;
+}
+
 /** The message sent back to the agent when the user acts on its surface. */
 export function formatSurfaceInteraction(event: AgentSurfaceInteraction): string {
   const on = `on "${event.title}" (surface ${event.surfaceId})`;
   switch (event.kind) {
     case "action":
-      return `[Glasses UI] The user chose "${event.label}" (action ${event.actionId}) ${on}.`;
+      return `${SURFACE_MESSAGE_MARK} The user chose "${event.label}" (action ${event.actionId}) ${on}.`;
     case "select":
-      return `[Glasses UI] The user selected item ${event.index + 1}, "${event.label}" (id ${event.itemId}), ${on}.`;
+      return `${SURFACE_MESSAGE_MARK} The user selected item ${event.index + 1}, "${event.label}" (id ${event.itemId}), ${on}.`;
     case "checklist": {
       const names = (items: ReadonlyArray<{ id: string; label: string }>) =>
         items.length ? items.map((item) => `"${item.label}" (${item.id})`).join(", ") : "none";
-      return `[Glasses UI] The user submitted the checklist ${on}. Checked: ${names(event.checked)}. Unchecked: ${names(event.unchecked)}.`;
+      return `${SURFACE_MESSAGE_MARK} The user submitted the checklist ${on}. Checked: ${names(event.checked)}. Unchecked: ${names(event.unchecked)}.`;
     }
   }
 }

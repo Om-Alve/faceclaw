@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,7 +11,7 @@ const events = require('../.test-build/app/g2/events.js');
 // The real restart backoff: it has no dependencies, and what is under test constructs it.
 const captureRestart = require('./helpers/load-typescript.cjs').loader()('app/native/capture-restart.ts');
 function load(file, modules, globals = {}) {
-  const context = { exports: {}, require: id => {
+  const context = { exports: {}, require: id => { if (isStereoModule(id)) return classic;
     if (id.endsWith('/capture-restart')) return captureRestart;
     if (!(id in modules)) throw new Error(`Unstubbed import: ${id}`);
     return modules[id];

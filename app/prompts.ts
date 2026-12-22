@@ -1,4 +1,6 @@
 import type { AssistantContext } from "./assistant/types";
+import { SURFACE_MESSAGE_MARK } from "./assistant/agent-surface";
+import { HERMES_STEP_MARK } from "./assistant/hermes-steps";
 
 /**
  * All hardcoded LLM prompt text lives here, so prompts can be reviewed and
@@ -47,12 +49,15 @@ export const HERMES_SURFACE_PROMPT = [
   'checklist {"items": [<=20 {"id","label","checked"?}], "submitLabel"?};',
   'briefing {"pages": [<=10 {"heading"?, "lines": [<=8 strings], "action"?: {"id","label"}}]};',
   'metrics {"tiles": [<=6 {"label","value","sub"?,"sparkline"?}], "actions"?}.',
-  "Keep any text outside the block to one short sentence. The user's choice comes back as a message starting with [Glasses UI].",
+  `Keep any text outside the block to one short sentence. The user's choice comes back as a message starting with ${SURFACE_MESSAGE_MARK}.`,
 ].join(" ");
 
 /** Hermes brings its own persona and tools; it only needs to know where the reply is shown. */
 export const HERMES_SYSTEM_PROMPT =
   "The user is talking to you through smart glasses with a small text display. Reply briefly in plain text, without Markdown. " +
+  `Before each step that uses tools, write one line that starts with "${HERMES_STEP_MARK}" and says in two to six plain words what you are doing for the user, ` +
+  `such as "${HERMES_STEP_MARK} Looking up your home address", with no tool names, commands or paths. ` +
+  "Those lines are shown as progress and left out of the reply. Start the reply itself with a short sentence that says the outcome, such as \"Address sent.\". " +
   HERMES_SURFACE_PROMPT;
 
 /** What a delegated Hermes task is told: HERMES_SYSTEM_PROMPT plus the device context. */

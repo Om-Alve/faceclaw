@@ -692,7 +692,7 @@ test('AssistantLayer formats tool progress, shows fast-path timing, and triggers
   const { AssistantLayer } = loader({ setInterval: () => 0, clearInterval: () => {} }, {
     '../gestures': { GESTURE_CLICK: '●', GESTURE_DOUBLE_CLICK: '●●', gestureHints: pairs => pairs.map(([g, a]) => `${g} ${a}`).join('   ') },
     '../layers': {},
-    './notice-view': { paintListening: (_image, options) => painted.push(options) },
+    './notice-view': { LISTENING_STATUS: 'Listening', paintListening: (_image, options) => painted.push(options) },
     './input-dialog': {
       createInputDialogMenu: (items = []) => new Menu({ items, selectedIndex: 0, wrap: true, getHeight: () => 1, draw() {} }),
       paintInputDialog: (_image, options) => painted.push(options),
@@ -843,7 +843,7 @@ test('VoiceInputLayer shows mode-specific listening status and drives MicLevelMe
         mark() { return { width: 32, paint() {} }; }
       },
     },
-    './notice-view': { paintListening: (_image, options) => painted.push(options) },
+    './notice-view': { LISTENING_STATUS: 'Listening', paintListening: (_image, options) => painted.push(options) },
     './input-dialog': {
       createInputDialogMenu: (items = []) => new Menu({ items, selectedIndex: 0, wrap: true, getHeight: () => 1, draw() {} }),
       paintInputDialog: (_image, options) => painted.push(options),

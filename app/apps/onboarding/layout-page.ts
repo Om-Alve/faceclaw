@@ -1,5 +1,6 @@
 import type { GrayImage, UiFont } from "../../graphics/image";
 import { appSwitcherPositionSetting, glassesTypeSetting, type AppSwitcherPosition } from "../../ui/dashboard-settings";
+import { stereoInterface } from "../../ui/interface-style";
 import type { InputEvent } from "../../ui/gestures";
 import { Menu, MENU_HIGHLIGHT_FILL, MENU_HIGHLIGHT_STROKE, type MenuDrawArgs } from "../../ui/menu-core";
 import { LIST_ROW_TEXT_INSET, listRowHeight } from "../../ui/metrics";
@@ -54,6 +55,12 @@ export function layoutHasDepth(position: AppSwitcherPosition): boolean {
  */
 export class LayoutPage implements OnboardingPage {
   readonly immersive = true;
+
+  /** Stereo has no switcher to place. */
+  applies(): boolean {
+    return !stereoInterface();
+  }
+
   /**
    * The layouts and which is selected (kept across visits, so going back
    * returns to the last choice); painted as the list on a short screen.

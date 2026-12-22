@@ -1,4 +1,5 @@
 [
+  {"settings":{"display.interface":"classic"},"wait":300},
   {"input":"sleep","wait":250,"assert":{"screenOn":false}},
   {"input":"tap","wait":300,"capture":"glance","assert":{"glanceVisible":true}},
   {"input":"double-tap","wait":300,"capture":"launcher","assert":{"screenOn":true,"glanceVisible":false,"foreground":"launcher"}},

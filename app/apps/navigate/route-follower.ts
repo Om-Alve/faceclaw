@@ -118,14 +118,27 @@ export class RouteFollower {
   routeSliceAround(alongMeters: number, behindMeters: number, aheadMeters: number): Array<[number, number]> {
     const from = Math.max(0, alongMeters - behindMeters);
     const to = Math.min(this.totalMeters, alongMeters + aheadMeters);
-    const slice: Array<[number, number]> = [];
+    // Its ends are cut where they fall, not at the nearest vertex: on a long
+    // straight road that can be off the map, and the wearer off the slice.
+    const slice: Array<[number, number]> = [this.pointAt(from)];
     for (let i = 0; i < this.route.coordinates.length; i++) {
       const at = this.vertexMeters[i]!;
-      if (at < from) continue;
-      if (at > to) break;
-      slice.push(this.route.coordinates[i]!);
+      if (at > from && at < to) slice.push(this.route.coordinates[i]!);
     }
-    return slice.length >= 2 ? slice : this.route.coordinates.slice(0, 2);
+    slice.push(this.pointAt(to));
+    return slice;
+  }
+
+  /** The point `alongMeters` along the route. */
+  private pointAt(alongMeters: number): [number, number] {
+    const { coordinates } = this.route;
+    const next = this.vertexMeters.findIndex((at) => at >= alongMeters);
+    if (next < 0) return coordinates[coordinates.length - 1]!;
+    if (next === 0) return coordinates[0]!;
+    const a = coordinates[next - 1]!, b = coordinates[next]!;
+    const start = this.vertexMeters[next - 1]!, length = this.vertexMeters[next]! - start;
+    const t = length > 0 ? (alongMeters - start) / length : 1;
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
   }
 
   /**

@@ -82,6 +82,8 @@ export type WeatherReading = {
   isDaytime: boolean;
   /** Rounded, unit-less ("72°"), to stay compact. */
   temperature: string;
+  /** In words, as the forecast gives it ("Partly Cloudy"). */
+  description: string;
 };
 
 /** The current reading, or null when there is none or it has gone stale. */
@@ -92,6 +94,7 @@ export function weatherReading(state: WeatherState, nowMs: number): WeatherReadi
     condition: current.condition,
     isDaytime: current.isDaytime,
     temperature: current.temperatureF === null ? "--°" : formatTemperature(current.temperatureF, false),
+    description: current.description,
   };
 }
 

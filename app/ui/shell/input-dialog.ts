@@ -1,9 +1,15 @@
+import type { TaskLineState } from "../../assistant/task-line";
 import { GrayImage, type UiFont } from "../../graphics/image";
 import { wrapText, truncateText } from "../../graphics/textwrap";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
+import { type IconName } from "../../graphics/icons";
+import { type Plane } from "../../graphics/plane";
+import { stereoInterface } from "../interface-style";
 import { Menu, type MenuDrawArgs } from "../menu-core";
 import { lineStep, listRowHeight, textInkBounds } from "../metrics";
 import { minWindowHeight, minWindowTop, screenWidth } from "./geometry";
+import { drawReadingRow, readingParts, readingRowHeight } from "./stereo/reading-view";
+import { composeParts } from "./stereo/stereo-parts";
 
 /**
  * The shared look of the shell's text dialogs (voice input, phone keyboard
@@ -67,6 +73,10 @@ export type InputDialogHeaderWidget = {
 export type InputDialogContent<T extends InputDialogRow = InputDialogRow> = {
   title: string;
   status: string;
+  /** Stereo's emblem for the dialog, in place of its title; the assistant's circle when left out. */
+  icon?: IconName;
+  /** Stereo's emblem for a Hermes task, in place of either. */
+  mark?: TaskLineState;
   /** Gray level of the status line. Default 130. */
   statusValue?: number;
   /** Optional right-aligned header badge (e.g. elapsed seconds or "Fast · 8ms"). */
@@ -106,10 +116,10 @@ export function createInputDialogMenu<T extends InputDialogRow>(items: readonly 
     items,
     selectedIndex,
     wrap: true,
-    rowGap: MENU_ROW_GAP,
-    highlight: { radius: 6 },
-    getHeight: () => listRowHeight(getDefaultSmallFont()),
-    draw: drawMenuRow,
+    rowGap: stereoInterface() ? 0 : MENU_ROW_GAP,
+    highlight: stereoInterface() ? false : { radius: 6 },
+    getHeight: () => stereoInterface() ? readingRowHeight() : listRowHeight(getDefaultSmallFont()),
+    draw: (row) => stereoInterface() ? drawReadingRow(row) : drawMenuRow(row),
   });
 }
 
@@ -120,8 +130,17 @@ function drawMenuRow({ image, item, x, y, width, selected }: MenuDrawArgs<InputD
   image.drawText(font, x + MENU_LABEL_INSET_X, y + MENU_LABEL_INSET_Y, label, value);
 }
 
+/** The dialog as the shell's scene takes it in Stereo, which gives it the view (Layer.paintParts); null in Classic. */
+export function inputDialogParts<T extends InputDialogRow>(content: InputDialogContent<T>): Plane[] | null {
+  return stereoInterface() ? readingParts(content) : null;
+}
+
 /** Paint the dialog onto `image` (an already-painted canvas of the layers below). */
 export function paintInputDialog<T extends InputDialogRow>(image: GrayImage, content: InputDialogContent<T>): void {
+  if (stereoInterface()) {
+    composeParts(image, readingParts(content));
+    return;
+  }
   const font = getDefaultSmallFont();
   const menuRowH = listRowHeight(font);
   const top = dialogY();

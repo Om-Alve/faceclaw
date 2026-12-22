@@ -34,6 +34,11 @@ export class NotificationPopupLayer implements Layer {
     return this.expanded;
   }
 
+  /** As a line it leaves the view as it is; in full it is the full view's to say. */
+  get clearsView(): boolean {
+    return (this.expanded || !this.options.summary()) && !!this.options.full.clearsView;
+  }
+
   paint(ctx: LayerContext, paintBelow: PaintBelow): GrayImage {
     const summary = this.expanded ? null : this.options.summary();
     // Withdrawn while showing as a line: the full view closes itself.

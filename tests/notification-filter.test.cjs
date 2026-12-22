@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const { bordered } = require('./helpers/viewport.cjs');
 const fs = require('node:fs');
@@ -128,6 +129,7 @@ function ui(fontSize = 12, optionsOrIconSize = {}) {
     './gestures': {},
   };
   const requireModule = (name) => {
+    if (isStereoModule(name)) return classic;
     assert.ok(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   };

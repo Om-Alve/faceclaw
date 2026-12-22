@@ -1,4 +1,5 @@
 import type { LlmStreamHandle, LlmStreamOptions } from "../assistant/llm-protocol";
+import { HermesStepFilter, hermesToolStep } from "../assistant/hermes-steps";
 import { openSseRequest, type SseListener } from "./sse";
 
 /**
@@ -76,6 +77,26 @@ export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle 
     lastActivity = clean;
     options.onToolActivity?.(clean);
   };
+  // The step Hermes last wrote stands until a tool it covers has finished;
+  // a tool started after that without a new one is put into words instead.
+  let stepStands = false;
+  const steps = new HermesStepFilter((step) => {
+    stepStands = true;
+    emitActivity(step.includes(" ") ? step : `${step}...`);
+  });
+  const addText = (added: string) => {
+    // Hermes opens its answer with blank lines after the reasoning or a step; drop them.
+    const delta = text ? added : added.trimStart();
+    if (!delta) return;
+    text += delta;
+    options.onTextDelta?.(delta, text);
+  };
+  /** Progress of a tool Hermes runs itself (its hermes.tool.progress event). */
+  const toolProgress = (tool: string, status: unknown) => {
+    addText(steps.flush());
+    if (status === "completed") stepStands = false;
+    else if (!stepStands) emitActivity(hermesToolStep(tool));
+  };
 
   const fail = (message: string) => {
     if (settled) return;
@@ -85,6 +106,7 @@ export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle 
   };
   const done = () => {
     if (settled) return;
+    addText(steps.flush());
     // A failed or interrupted run still ends with a finish chunk and [DONE]; the
     // chunk carries an error object only when Hermes has a message to show.
     if (finishReason === "error") {
@@ -138,6 +160,10 @@ export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle 
         fail(`Hermes: ${String(event.error.message ?? event.error)}`);
         return;
       }
+      if (typeof event?.tool === "string" && event.tool.trim()) {
+        toolProgress(event.tool, event.status);
+        return;
+      }
       const choice = event?.choices?.[0];
       // Surface live tool/status progress when Hermes emits it during multi-step runs.
       const toolName = choice?.delta?.tool_calls?.[0]?.function?.name;
@@ -149,17 +175,12 @@ export function streamHermesChat(options: HermesStreamOptions): LlmStreamHandle 
       if (statusText) {
         emitActivity(statusText);
       } else if (typeof toolName === "string" && toolName.trim()) {
-        emitActivity(toolName.trim());
+        toolProgress(toolName, "running");
       } else if (!text && typeof choice?.delta?.reasoning_content === "string" && choice.delta.reasoning_content.trim()) {
         emitActivity("Thinking...");
       }
       // reasoning_content is the agent's thinking; only the answer goes to the glasses.
-      // Hermes opens its answer with blank lines after the reasoning; drop them.
-      const delta = text ? choice?.delta?.content : String(choice?.delta?.content ?? "").trimStart();
-      if (typeof delta === "string" && delta) {
-        text += delta;
-        options.onTextDelta?.(delta, text);
-      }
+      if (typeof choice?.delta?.content === "string") addText(steps.push(choice.delta.content));
       if (choice?.finish_reason) finishReason = String(choice.finish_reason);
     },
     onHttpError: (code: number, errorBody: string) => fail(describeHttpError(Number(code), String(errorBody))),

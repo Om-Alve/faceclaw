@@ -1,8 +1,13 @@
 import type { GrayImage } from "../../graphics/image";
+import type { Plane } from "../../graphics/plane";
 import { truncateText, wrapText } from "../../graphics/textwrap";
 import { getDefaultMediumFont, getDefaultSmallFont } from "../../graphics/ui-fonts";
+import { stereoInterface } from "../interface-style";
 import { lineStep } from "../metrics";
 import { minWindowHeight, minWindowTop, screenWidth, SHELL_OPAQUE_BLACK, windowFooterHeight } from "./geometry";
+import { paintStereoNotice } from "./stereo/notice";
+import { composeParts } from "./stereo/stereo-parts";
+import { listeningParts } from "./stereo/voice-view";
 
 /**
  * The two things the shell says without being opened: a notice (a phone
@@ -40,6 +45,9 @@ export type Notice = {
   hint?: string;
 };
 
+/** The status while the microphone is live. */
+export const LISTENING_STATUS = "Listening";
+
 export type ListeningContent = {
   /** What is happening, in a word or two. */
   status: string;
@@ -49,6 +57,8 @@ export type ListeningContent = {
   wordsMuted?: boolean;
   /** Something to draw at the left of the status, such as the microphone's level. */
   widget?: { width: number; paint: (image: GrayImage, x: number, baseline: number, height: number) => void } | null;
+  /** The voice's level, 0 to 1, for Stereo's circle in place of the widget. */
+  level?: number;
   /** At the right of the status line, e.g. the seconds a turn has taken. */
   badge?: string;
   hint?: string;
@@ -67,6 +77,7 @@ function clearBlock(image: GrayImage, height: number): NoticeRect {
 
 /** Draw a notice at the bottom of the window band; returns where it went. */
 export function paintNotice(image: GrayImage, notice: Notice): NoticeRect {
+  if (stereoInterface()) return paintStereoNotice(image, notice, bandBottom());
   const font = getDefaultSmallFont();
   const step = lineStep(font);
   const textWidth = screenWidth() - 2 * SIDE_MARGIN - 2 * PADDING_X;
@@ -89,12 +100,21 @@ export function paintNotice(image: GrayImage, notice: Notice): NoticeRect {
   return rect;
 }
 
+/** The listening view as the shell's scene takes it in Stereo, which gives it the view (Layer.paintParts); null in Classic. */
+export function listeningViewParts(content: ListeningContent): Plane[] | null {
+  return stereoInterface() ? listeningParts(content) : null;
+}
+
 /**
  * Draw the listening view: a status line, then the latest words in large
  * type, then a gesture hint. It is as tall as what it holds, so it starts as
  * a single line and grows upward as the wearer speaks.
  */
 export function paintListening(image: GrayImage, content: ListeningContent): NoticeRect {
+  if (stereoInterface()) {
+    composeParts(image, listeningParts(content));
+    return { x: 0, y: 0, width: image.width, height: image.height };
+  }
   const font = getDefaultSmallFont();
   const large = getDefaultMediumFont();
   const largeStep = lineStep(large);

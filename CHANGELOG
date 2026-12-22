@@ -2,6 +2,14 @@
 
 ## 0.9.2 - Future
 
+* New interface, Stereo: no window borders, switcher or status bar. Waking the glasses, or a tap while they are dark, shows the time, weather, notifications and batteries. From there scroll for your running apps, tap for all apps, hold to talk, or double-tap to turn the display off. Choose Settings > Customization > Interface > Classic for the previous one
+* In Stereo, "Hey Even" clears the view and listens behind an eclipse whose corona swells with your voice, with your words under it
+* In Stereo, Navigate shows the map in a strip at the left with you below its middle, and the next turn and your arrival time at the right
+* In Stereo, the home screen has one line for your Hermes tasks: what the current one is doing, what it came to, or what it needs you to approve. Tap the home screen to open a result or an approval that is waiting. A result that arrives while the display is off wakes it, then lets it turn off again
+* Hermes says what it is doing in plain words, and a task that takes more than a few seconds moves to the background by itself. Turning the display off no longer cancels it
+* Hermes approvals stay until you answer them, one no longer replaces another, and a tap right after one appears is ignored
+* Fix a view too large to send freezing the display while it still took taps
+* Navigate: Fix the route missing from the map around you on long straight roads
 * Add Gemini as a transcription provider for voice input, Transcribe and Translate. It works with a free Google AI Studio key: add it in Settings > API Keys, then choose Gemini in Settings > Voice
 * Voice input shows your words in large type at the bottom of the view, without a box, and they stay up while the assistant works
 * New notifications, assistant alerts and Hermes results share one style at the bottom of the view. A notification starts as one line: tap to open it with its actions, double-tap to clear it and any waiting behind it. Notifications wait while you are speaking, typing or reading a reply

@@ -5,14 +5,17 @@ and open http://127.0.0.1:4173 (override with `PORT`). Restart after edits.
 The page shares one in-memory session. Keyboard shortcuts appear on the buttons.
 Use Space to tap, Escape to double-tap, arrows to scroll, WASD to swipe, and
 V then a typed transcript to speak. Hold and release are separate inputs.
-Press X to sleep, then T for Glanceboard, L to lower your head, or Escape
-to wake. Daylight and dusk use a generated backdrop or a browser-local photo.
+Press X to sleep, then Space or T for the glance, L to lower your head, or
+Escape to wake. Daylight and dusk use a generated backdrop or a browser-local photo.
 
 ## Headless
 
 ```sh
 npm run sim:run -- tools/simulator/smoke.json --out /tmp/g2
 ```
+
+`smoke-classic.json` is the same run through the Classic interface
+(`"settings":{"display.interface":"classic"}`).
 
 A script is an array. Each step applies changes, advances UTC timers by
 `wait` milliseconds (default zero), optionally saves a PNG, then checks state.
@@ -28,7 +31,7 @@ nonzero and leaves `state.json` with all steps through the failure.
   {"input":"wakeword","wait":300},
   {"transcript":"Hello","wait":2000,"capture":"reply"},
   {"input":"sleep","assert":{"screenOn":false}},
-  {"input":"tilt","wait":300,"capture":"board","assert":{"glanceVisible":true}}
+  {"input":"tilt","wait":300,"capture":"glance","assert":{"home":"glance"}}
 ]
 ```
 
@@ -36,17 +39,21 @@ Use settings storage keys and boolean or string values. Time accepts HH:MM
 or an ISO timestamp. Input names are `tap`, `double-tap`, `scroll-up`,
 `scroll-down`, `hold`, `release`, `tap-then-hold`, `swipe-left`, `swipe-right`,
 `swipe-up`, `swipe-down`, `tilt`, `lower`, `wakeword` and `sleep`.
-The dump includes focus, windows, shell overlays, context menu, voice and
+`level` (0 to 1) is the loudness of the microphone while something listens.
+The dump includes focus, Stereo's home view (`home`), windows, shell overlays, context menu, voice and
 the last focused in-process grid/menu selection where available.
 
 ## Coverage
 
 The Android dashboard controller runs its preview-only path with the real
 shell, launcher, GlanceHost, in-process apps, notification and voice/assistant
-layers. Glanceboard starts enabled. Five game workers (Blocks, Flappy,
-FreeCell, Minesweeper and Pinball) run their own bundles on the same JS thread.
+layers. Glanceboard starts enabled; in Stereo only a wake gesture set to it shows it. Six app workers (Blocks, Flappy,
+FreeCell, Minesweeper, Pinball and Navigate) run their own bundles on the same
+JS thread. Navigate drives a made-up route over a generated street grid.
 Other workers get labeled placeholders. Calendar, weather, media, notifications,
 batteries, permissions, speech and local model replies use offline fixtures.
+Hermes is the app's real client with its connection replaced: `boot()` returns
+`hermes`, the requests it sent, for a test to answer (`tests/hermes-tasks.test.cjs`).
 Native-only integrations may be inert or incomplete. No BLE, sensors, audio,
 network services, durable storage or worker thread timing.
 

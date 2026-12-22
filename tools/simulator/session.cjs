@@ -40,6 +40,8 @@ async function session() {
         index: cursor?.cursorIndex ?? cursor?.selectedIndex ?? null,
         label: typeof item?.label === "string" ? item.label : null,
       },
+      // Stereo's view while the shell has focus: "glance" or "running".
+      home: shell.isScreenOn() ? shell.stereoHome()?.view ?? null : null,
       glanceVisible: controller.glance.isVisible(),
       notifications: fixtures.keys(),
       batteries: { ...shell.getBatteryLevels(), phone: fixtures.phone.battery },
@@ -48,7 +50,7 @@ async function session() {
   }
   async function step(action) {
     if (typeof action === "string") action = { input: action };
-    const { input, wait = 0, post, remove, transcript, settings, batteries, time, launch } = action;
+    const { input, wait = 0, post, remove, transcript, level, settings, batteries, time, launch } = action;
     for (const key of Object.keys(action))
       if (
         ![
@@ -57,6 +59,7 @@ async function session() {
           "post",
           "remove",
           "transcript",
+          "level",
           "settings",
           "batteries",
           "time",
@@ -106,6 +109,7 @@ async function session() {
           input.startsWith("swipe") ? "watch" : "ring",
         );
     }
+    if (level !== undefined) fixtures.level(level);
     if (transcript !== undefined) fixtures.transcript(transcript);
     if (!Number.isFinite(wait) || wait < 0) throw Error("Invalid wait");
     // Flush asynchronous launches before advancing game timers.
