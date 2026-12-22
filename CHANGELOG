@@ -2,6 +2,7 @@
 
 ## 0.9.2 - Future
 
+* G2: Fix "Hey Even" not waking the glasses when its detector had been left off
 * G2 firmware 46 lets you remove old keyboard pairings from the glasses under Settings > Keyboard > Bluetooth keyboard > Manage pairings. A full pairing table now has its own error message.
 * Improve BLE bandwidth usage, animation framerates and screen-wake times
 * Terminal scroll gestures now reach apps that capture the mouse wheel. Fix missing shell history in g2mirror and after resizing tmux panes. Shift+PageUp and Shift+PageDown still browse terminal history
