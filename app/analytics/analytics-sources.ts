@@ -25,6 +25,7 @@ const API_KEY_SETTINGS: Record<string, string> = {
   openai: "voice.openAiApiKey",
   elevenlabs: "voice.elevenLabsApiKey",
   soniox: "voice.sonioxApiKey",
+  gemini: "voice.geminiApiKey",
   "whisper-server": "voice.whisperServerApiKey",
   mapbox: "maps.mapboxApiKey",
   "google-places": "maps.googlePlacesApiKey",

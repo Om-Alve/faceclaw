@@ -26,7 +26,7 @@ function harness(provider = 'elevenlabs', continuous = true, extraOptions = {}) 
       toJavaBytes: bytes => bytes,
     },
   });
-  const names = { elevenlabs: 'ElevenLabsSttClient', openai: 'OpenAiRealtimeSttClient', soniox: 'SonioxSttClient' };
+  const names = { elevenlabs: 'ElevenLabsSttClient', openai: 'OpenAiRealtimeSttClient', soniox: 'SonioxSttClient', gemini: 'GeminiSttClient' };
   const Provider = load(`app/native/${provider}-stt.ts`)[names[provider]];
   const { ReconnectingSttClient } = load('app/native/reconnecting-stt.ts');
   const client = new ReconnectingSttClient(options => new Provider(options), {
@@ -35,7 +35,10 @@ function harness(provider = 'elevenlabs', continuous = true, extraOptions = {}) 
   }, () => continuous);
   client.start();
   return { client, sockets, events, statuses, errors, timers,
-    open() { sockets.at(-1).listener.onOpen(); },
+    open() {
+      sockets.at(-1).listener.onOpen();
+      if (provider === 'gemini') sockets.at(-1).listener.onTextMessage('{"setupComplete":{}}');
+    },
     message(message, socket = sockets.at(-1)) { socket.listener.onTextMessage(JSON.stringify(message)); },
     tick() { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.fn(); return timer.delay; },
   };
@@ -47,7 +50,7 @@ function pcm(amplitude, ms = 50) {
   return bytes;
 }
 
-for (const provider of ['elevenlabs', 'openai', 'soniox']) {
+for (const provider of ['elevenlabs', 'openai', 'soniox', 'gemini']) {
   test(`${provider}: failure and close reconnect, stale callbacks are ignored, stop cancels retry`, () => {
     const h = harness(provider);
     h.open();
@@ -192,6 +195,63 @@ test('an unsolicited Soniox session end finalizes visible text and reconnects', 
   h.tick(); h.open();
   assert.equal(h.sockets.length, 2);
   h.client.stop();
+});
+
+const geminiSent = h => h.sockets.at(-1).sent.slice(1).map(text => Object.keys(JSON.parse(text).realtimeInput)[0]);
+const geminiInterim = text => ({ serverContent: { interimInputTranscription: { text } } });
+const geminiFinal = text => ({ serverContent: { inputTranscription: { text } } });
+const geminiEnd = { serverContent: {}, voiceActivity: { type: 'ACTIVITY_END' } };
+
+test('Gemini waits for setup, replaces interims and finishes on the end of the activity', () => {
+  const h = harness('gemini', false, { language: 'ja' });
+  h.sockets[0].listener.onOpen();
+  h.client.acceptPcm(pcm(3000));
+  assert.equal(h.sockets[0].sent.length, 1, 'only the setup goes out before setupComplete');
+  assert.deepEqual(JSON.parse(h.sockets[0].sent[0]).setup.inputAudioTranscription.languageCodes, ['ja-JP']);
+  h.message({ setupComplete: {} });
+  h.message(geminiInterim('Open')); h.message(geminiInterim('Open the music'));
+  assert.equal(h.events.at(-1).text, 'Open the music');
+  h.client.finish();
+  assert.deepEqual(geminiSent(h), ['activityStart', 'audio', 'activityEnd']);
+  h.message(geminiFinal('Open the music app.')); h.message(geminiEnd);
+  assert.deepEqual(h.events.filter(e => e.isFinal).map(e => e.text), ['Open the music app.']);
+  assert.equal(h.sockets[0].closed, true);
+  h.client.stop();
+});
+
+test('Gemini holds the next segment until the last one is confirmed', () => {
+  const h = harness('gemini'); h.open();
+  h.client.acceptPcm(pcm(3000)); h.client.acceptPcm(pcm(0, 1500));
+  h.client.acceptPcm(pcm(3000));
+  assert.deepEqual(geminiSent(h), ['activityStart', 'audio', 'audio', 'activityEnd']);
+  h.message(geminiFinal('First.')); h.message(geminiEnd);
+  assert.deepEqual(geminiSent(h).slice(4), ['activityStart', 'audio']);
+  assert.equal(h.events.at(-1).text, 'First.');
+  assert.equal(h.events.at(-1).paragraphBreakAfter, true);
+  h.client.stop();
+});
+
+test('Gemini never ends an empty activity, and silence still finalizes', () => {
+  const empty = harness('gemini', false); empty.open(); empty.client.finish();
+  assert.deepEqual(geminiSent(empty), []);
+  assert.equal(empty.events.at(-1).isFinal, true);
+  empty.client.stop();
+  const silent = harness('gemini', false); silent.open();
+  silent.client.acceptPcm(pcm(0)); silent.client.finish(); silent.message(geminiEnd);
+  assert.deepEqual([silent.events.at(-1).text, silent.events.at(-1).isFinal], ['', true]);
+  silent.client.stop();
+});
+
+test('Gemini reports a refused key once, but reconnects after a session or quota limit', () => {
+  for (const [code, reason] of [[1007, 'API key not valid. Please pass a valid API key.'], [1008, 'Permission denied on the service.']]) {
+    const h = harness('gemini'); h.sockets[0].listener.onClosed(code, reason);
+    assert.deepEqual([h.errors.length, h.timers.size], [1, 0]);
+  }
+  for (const [code, reason] of [[1008, 'Session timed out'], [1011, 'Resource exhausted'], [1000, '']]) {
+    const h = harness('gemini'); h.open(); h.sockets[0].listener.onClosed(code, reason);
+    assert.deepEqual([h.errors.length, h.timers.size], [0, 1]);
+    h.client.stop();
+  }
 });
 
 test('provider selection falls back to on-device without a key and connects the chosen provider with one', () => {

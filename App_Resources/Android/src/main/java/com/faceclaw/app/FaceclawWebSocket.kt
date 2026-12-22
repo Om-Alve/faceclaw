@@ -11,11 +11,13 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
  * Thin okhttp WebSocket wrapper for the TypeScript side. Sends text frames
- * (JSON protocols) and binary frames (raw audio for Soniox). Listener callbacks are
+ * (JSON protocols) and binary frames (raw audio for Soniox). Received
+ * binary frames are delivered as UTF-8 text (Gemini sends its JSON that way). Listener callbacks are
  * posted to the Looper of the thread that constructed this object, so a JS
  * isolate (main thread or app worker) always receives them on its own
  * thread; a Looper-less constructing thread falls back to the main thread.
@@ -72,6 +74,10 @@ constructor(url: String?, listener: FaceclawWebSocketListener?, headerName: Stri
                         Log.w(TAG, "listener onTextMessage failed", t)
                     }
                 }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                onMessage(webSocket, bytes.utf8())
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

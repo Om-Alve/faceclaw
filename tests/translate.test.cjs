@@ -17,7 +17,7 @@ function settingsHarness({ main = 'onboard', setUp = [] } = {}) {
     set(value) { this.value = value; return value; }
     displayValue(value = this.get()) { return this.formatValue ? this.formatValue(value) : String(value); }
   }
-  const labels = { elevenlabs: 'ElevenLabs', whisper: 'OpenAI (Whisper)', soniox: 'Soniox', 'whisper-server': 'Whisper server' };
+  const labels = { elevenlabs: 'ElevenLabs', whisper: 'OpenAI (Whisper)', soniox: 'Soniox', gemini: 'Gemini', 'whisper-server': 'Whisper server' };
   const available = new Set(setUp);
   return loader({}, {
     '../../ui/dashboard-settings': {
@@ -236,7 +236,7 @@ test('an explicit provider is used only while it is set up, and on-device ones a
   assert.equal(settings.resolveTranslateProvider('elevenlabs'), null);
   assert.equal(settings.translateProviderSetting.isDisabled('elevenlabs'), true);
   assert.equal(settings.translateProviderSetting.isDisabled('auto'), false);
-  assert.deepEqual(plain(settings.translateProviderSetting.values), ['auto', 'elevenlabs', 'whisper', 'soniox', 'whisper-server']);
+  assert.deepEqual(plain(settings.translateProviderSetting.values), ['auto', 'elevenlabs', 'whisper', 'soniox', 'gemini', 'whisper-server']);
 });
 
 test('the spoken language defaults to auto-detect and resolves to an ISO 639-1 code once chosen', () => {

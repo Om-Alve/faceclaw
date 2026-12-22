@@ -80,8 +80,8 @@ import it into the new version (see [config transfer](scripts/config-transfer.md
 <!-- Generated from website/content/features.md by scripts/sync-site.mjs; edit there. -->
 <!-- BEGIN GENERATED: features -->
  * **A voice assistant** that wakes up when you say "Hey Even", transcribes
-   text with an on-device model, OpenAI Whisper, ElevenLabs, or Soniox API,
-   and responds to queries and commands using an onboard model (Qwen3 4B,
+   text with an on-device model, OpenAI Whisper, ElevenLabs, Soniox, or Gemini
+   API, and responds to queries and commands using an onboard model (Qwen3 4B,
    slow) or with an Anthropic, OpenAI, or OpenAI-compatible Chat Completions
    model (including Venice and private Open WebUI servers; model ID and
    usually an API key required), with optional Venice web search for supported

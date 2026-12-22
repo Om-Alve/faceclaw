@@ -1054,7 +1054,7 @@ export function effectiveRingConnectionMode(): RingConnectionMode {
 // keeps its name (it's a persisted setting on real installs) but its label
 // below now says "OpenAI" to tell the two apart in the picker.
 // "whisper-server" is a self-hosted OpenAI-compatible Whisper (e.g. vLLM).
-export type VoiceProvider = "onboard" | "onboard-whisper" | "elevenlabs" | "whisper" | "soniox" | "whisper-server";
+export type VoiceProvider = "onboard" | "onboard-whisper" | "elevenlabs" | "whisper" | "soniox" | "gemini" | "whisper-server";
 
 // On iOS "onboard" is Apple's on-device recognizer, and there is no
 // "onboard-whisper" (the sherpa-onnx models are Android-only).
@@ -1064,6 +1064,7 @@ const voiceProviderLabels: Record<VoiceProvider, string> = {
   elevenlabs: "ElevenLabs",
   whisper: "OpenAI (Whisper)",
   soniox: "Soniox",
+  gemini: "Gemini",
   "whisper-server": "Whisper server (self-hosted)",
 };
 
@@ -1073,15 +1074,15 @@ export const voiceProviderSetting = new ConfigSettingEnum<VoiceProvider>({
   storageKey: "voice.provider",
   defaultValue: "onboard",
   values: global.isIOS
-    ? ["onboard", "elevenlabs", "whisper", "soniox", "whisper-server"]
-    : ["onboard", "onboard-whisper", "elevenlabs", "whisper", "soniox", "whisper-server"],
+    ? ["onboard", "elevenlabs", "whisper", "soniox", "gemini", "whisper-server"]
+    : ["onboard", "onboard-whisper", "elevenlabs", "whisper", "soniox", "gemini", "whisper-server"],
   formatValue: (value) => voiceProviderLabels[value] ?? value,
   // Whisper server stays selectable before it has a URL: its rows only appear
   // in Settings once it is the selected provider.
   isDisabled: (value) => value !== "whisper-server" && !isVoiceProviderSetUp(value),
   description: global.isIOS
-    ? "Speech-to-text engine for voice input. ElevenLabs, OpenAI, and Soniox are cloud services that need an API key (Settings > API Keys), with significantly better accuracy than on-device transcription. Whisper server is your own OpenAI-compatible Whisper; choosing it shows its settings below. On-device uses your iPhone's speech language and never leaves the phone."
-    : "Speech-to-text engine for voice input. ElevenLabs, OpenAI, and Soniox are cloud services that need an API key, with significantly better accuracy than on-device transcription. Whisper server is your own OpenAI-compatible Whisper; choosing it shows its settings below. The two On-device options need their voice model downloaded (below) and never leave the phone.",
+    ? "Speech-to-text engine for voice input. ElevenLabs, OpenAI, Soniox, and Gemini are cloud services that need an API key (Settings > API Keys), with significantly better accuracy than on-device transcription. Gemini has a free tier. Whisper server is your own OpenAI-compatible Whisper; choosing it shows its settings below. On-device uses your iPhone's speech language and never leaves the phone."
+    : "Speech-to-text engine for voice input. ElevenLabs, OpenAI, Soniox, and Gemini are cloud services that need an API key, with significantly better accuracy than on-device transcription. Gemini has a free tier. Whisper server is your own OpenAI-compatible Whisper; choosing it shows its settings below. The two On-device options need their voice model downloaded (below) and never leave the phone.",
 });
 
 /**
@@ -1093,6 +1094,7 @@ export function isVoiceProviderSetUp(value: VoiceProvider): boolean {
   if (value === "elevenlabs") return elevenLabsApiKeySetting.get().trim().length > 0;
   if (value === "whisper") return openAiApiKeySetting.get().trim().length > 0;
   if (value === "soniox") return sonioxApiKeySetting.get().trim().length > 0;
+  if (value === "gemini") return geminiApiKeySetting.get().trim().length > 0;
   if (value === "whisper-server") return Boolean(normalizeWhisperServerUrl(whisperServerUrlSetting.get()));
   return true;
 }
@@ -1314,6 +1316,17 @@ export const sonioxApiKeySetting = new ConfigSettingString({
   glassesEditTitle: "Edit Soniox key",
   formatValue: (value) => (value ? `${value.slice(0, 6)}...` : "(not set)"),
   description: "Soniox API key, used when Soniox is the transcription provider.",
+});
+
+export const geminiApiKeySetting = new ConfigSettingString({
+  id: "gemini-api-key",
+  label: "Gemini key",
+  storageKey: "voice.geminiApiKey",
+  defaultValue: "",
+  editorTitle: "Gemini API key",
+  glassesEditTitle: "Edit Gemini key",
+  formatValue: (value) => (value ? `${value.slice(0, 6)}...` : "(not set)"),
+  description: "Gemini API key, used when Gemini is the transcription provider. Create one at aistudio.google.com/apikey; the free tier is enough, but Google may use audio sent on it to improve its products.",
 });
 
 export const whisperServerUrlSetting = new ConfigSettingString({

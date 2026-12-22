@@ -7,11 +7,11 @@ const { join, resolve } = require('node:path');
 const root = resolve(__dirname, '..'), dir = mkdtempSync(join(tmpdir(), 'faceclaw-socket-'));
 execFileSync('xcrun', ['clang', '-fobjc-arc', '-framework', 'Foundation', '-I', 'App_Resources/iOS/src',
   'tests/native/ios-socket-test.m', 'App_Resources/iOS/src/FaceclawSocket.m', '-o', join(dir, 'socket-test')], { cwd: root, stdio: 'inherit' });
-// Requires the handshake header; answers binary frames with their hex, echoes text and closes.
+// Requires the handshake header; answers binary frames with their hex (in a binary frame), echoes text and closes.
 const server = new WebSocketServer({ host: '127.0.0.1', port: 0,
   verifyClient: (info, done) => done(info.req.headers['x-faceclaw-key'] === 'secret', 401, 'Unauthorized') });
 server.on('connection', socket => socket.on('message', data => {
-  if (Buffer.isBuffer(data)) socket.send(`binary:${data.toString('hex')}`);
+  if (Buffer.isBuffer(data)) socket.send(Buffer.from(`binary:${data.toString('hex')}`));
   else socket.send(data, () => socket.close(1000, 'done'));
 }));
 server.on('listening', () => {

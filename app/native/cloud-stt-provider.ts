@@ -1,5 +1,6 @@
 import type { CloudSttClient, CloudSttOptions } from "./cloud-stt";
 import { ElevenLabsSttClient } from "./elevenlabs-stt";
+import { GeminiSttClient } from "./gemini-stt";
 import { OpenAiRealtimeSttClient } from "./openai-stt";
 import { ReconnectingSttClient } from "./reconnecting-stt";
 import { SonioxSttClient } from "./soniox-stt";
@@ -20,6 +21,7 @@ export type VoiceProviderSelection = {
   elevenLabsApiKey: string;
   openAiApiKey: string;
   sonioxApiKey: string;
+  geminiApiKey?: string;
   /** Self-hosted Whisper ("whisper-server"); the key is optional there. */
   whisperServerUrl?: string;
   whisperServerModel?: string;
@@ -48,6 +50,11 @@ const CLOUD_PROVIDERS: Partial<Record<VoiceProviderKind, CloudProvider>> = {
     name: "Soniox",
     apiKey: (selection) => selection.sonioxApiKey,
     create: (options) => new SonioxSttClient(options),
+  },
+  gemini: {
+    name: "Gemini",
+    apiKey: (selection) => selection.geminiApiKey ?? "",
+    create: (options) => new GeminiSttClient(options),
   },
   whisper: {
     name: "OpenAI",

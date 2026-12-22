@@ -48,8 +48,10 @@
         FaceclawSocket *owner = weakSelf; if (!owner) return;
         @synchronized(owner) { if (owner.ended) return; }
         if (error) { [owner enqueue:@{@"kind": @"error", @"text": error.localizedDescription}]; [owner close]; return; }
-        if (message.type == NSURLSessionWebSocketMessageTypeString)
-            [owner enqueue:@{@"kind": @"text", @"text": message.string}];
+        // Gemini sends its JSON in binary frames.
+        NSString *text = message.type == NSURLSessionWebSocketMessageTypeString ? message.string
+            : [[NSString alloc] initWithData:message.data encoding:NSUTF8StringEncoding];
+        if (text) [owner enqueue:@{@"kind": @"text", @"text": text}];
         [owner receiveNext];
     }];
 }

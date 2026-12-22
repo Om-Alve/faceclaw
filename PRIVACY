@@ -121,8 +121,8 @@ on-device model is selected, audio never leaves your device, and is not stored
 after it is processed.
 
 Users can also provide their own API key for a third-party transcription
-service such as OpenAI Whisper, ElevenLabs, or Soniox, which may offer better
-accuracy.
+service such as OpenAI Whisper, ElevenLabs, Soniox, or Gemini, which may offer
+better accuracy.
 Faceclaw never transmits audio to any party other than a user-selected
 transcription service. If a third-party transcription service is selected,
 audio will be sent to that third party, is linked to the account with which
@@ -132,9 +132,11 @@ policies:
   OpenAI: https://openai.com/policies/row-privacy-policy/
   ElevenLabs: https://elevenlabs.io/privacy-policy
   Soniox: https://soniox.com/policies/privacy-policy
+  Gemini: https://ai.google.dev/gemini-api/terms
 
 Third party data retention and privacy policies may differ based on the API
-key provided. API keys are part of a relationship between the user and the API
+key provided. In particular, Google may use audio sent with a free-tier Gemini
+key to improve its products. API keys are part of a relationship between the user and the API
 provider; Faceclaw does not manage accounts or process billing information.
 
 

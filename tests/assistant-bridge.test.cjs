@@ -176,7 +176,7 @@ test('Whisper server can be chosen before its URL is set, while the key-based pr
     const provider = settings.voiceProviderSetting;
     assert.equal(provider.isDisabled('whisper-server'), false);
     assert.equal(settings.isVoiceProviderSetUp('whisper-server'), false, 'Translate still asks for the URL');
-    for (const keyed of ['elevenlabs', 'whisper', 'soniox']) {
+    for (const keyed of ['elevenlabs', 'whisper', 'soniox', 'gemini']) {
       assert.equal(provider.isDisabled(keyed), true, keyed);
       assert.equal(settings.isVoiceProviderSetUp(keyed), false, keyed);
     }
