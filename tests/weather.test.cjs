@@ -276,7 +276,7 @@ function indicatorHarness() {
       temperatureUnitSetting: new Setting({ storageKey: 'display.temperatureUnit', defaultValue: 'fahrenheit' }),
       onAnySettingChanged: listener => { settingListeners.add(listener); return () => settingListeners.delete(listener); },
     },
-    '../../ui/shell/shell': { shell: { setTrayIcon: (id, icon) => trays.push([id, icon]) } },
+    '../../ui/shell/shell': { shell: { setTrayIcon: (id, icon) => trays.push([id, icon]), setGlanceWeather() {} } },
     '../glanceboard/configuration': { isSystemCardWidgetInUse: () => systemCardInUse },
   })('app/apps/weather/weather-indicators.ts');
   return {

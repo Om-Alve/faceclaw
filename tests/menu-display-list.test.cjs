@@ -1,4 +1,5 @@
 const test=require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
@@ -8,7 +9,7 @@ const planes=require('../.test-build/app/graphics/plane.js');
 const wire=require('../.test-build/app/graphics/presentation-wire.js');
 const {encodeShellScene}=require('../.test-build/app/graphics/shell-scene.js');
 function load(file,modules) {
-  const context={exports:{},require:name=>{assert.ok(name in modules, name);return modules[name];}};
+  const context={exports:{},require:name=>{ if (isStereoModule(name)) return classic;assert.ok(name in modules, name);return modules[name];}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,context);
   return context.exports;
 }
@@ -68,7 +69,7 @@ test('a replayed image is occluded only by later planes drawn into the screen, a
 
 const {LayerStack,noopLayerActions}=load('app/ui/layers.ts',{
   './viewport':require('../.test-build/app/ui/viewport.js'),
-  '../graphics/image':graphics,'../graphics/plane':planes,'../native/frame-timings':{spanCurrent:(_name,fn)=>fn()},'../graphics/screen-size':{screenWidth:()=>640,screenHeight:()=>480},'./gestures':{},
+  '../graphics/image':graphics,'../graphics/plane':planes,'../graphics/shell-scene':require('../.test-build/app/graphics/shell-scene.js'),'../native/frame-timings':{spanCurrent:(_name,fn)=>fn()},'../graphics/screen-size':{screenWidth:()=>640,screenHeight:()=>480},'./gestures':{},
 });
 test('context menu surface and selected row both use +4 without changing the app screen',()=>{
   const base=new graphics.GrayImage(100,90,96);
@@ -168,7 +169,7 @@ test('shell modal carries its inner menu highlight animation instead of baking i
     '../viewport':require('../.test-build/app/ui/viewport.js'),
     '../../graphics/image':graphics,'../../graphics/plane':planes,'../gestures':{},'../layers':load('app/ui/layers.ts',{
       './viewport':require('../.test-build/app/ui/viewport.js'),
-      '../graphics/image':graphics,'../graphics/plane':planes,'../native/frame-timings':{spanCurrent:(_name,fn)=>fn()},'../graphics/screen-size':{screenWidth:()=>640,screenHeight:()=>480},
+      '../graphics/image':graphics,'../graphics/plane':planes,'../graphics/shell-scene':require('../.test-build/app/graphics/shell-scene.js'),'../native/frame-timings':{spanCurrent:(_name,fn)=>fn()},'../graphics/screen-size':{screenWidth:()=>640,screenHeight:()=>480},
       './gestures':{isDirectionalInput:()=>false},
     }),
     './geometry':{appViewportSize:()=>({width:120,height:110}),appViewportRect:()=>({x:10,y:20,width:120,height:110}),SHELL_OPAQUE_BLACK:1},
@@ -194,7 +195,7 @@ test('a stack without its own size follows the screen when the glasses type chan
   const screen={width:540,height:220};
   const {LayerStack}=load('app/ui/layers.ts',{
     './viewport':require('../.test-build/app/ui/viewport.js'),
-    '../graphics/image':graphics,'../graphics/plane':planes,'../native/frame-timings':{spanCurrent:(_name,fn)=>fn()},
+    '../graphics/image':graphics,'../graphics/plane':planes,'../graphics/shell-scene':require('../.test-build/app/graphics/shell-scene.js'),'../native/frame-timings':{spanCurrent:(_name,fn)=>fn()},
     '../graphics/screen-size':{screenWidth:()=>screen.width,screenHeight:()=>screen.height},'./gestures':{},
   });
   const stack=new LayerStack({paint:()=>new graphics.GrayImage(screen.width,screen.height,0)},noopLayerActions);

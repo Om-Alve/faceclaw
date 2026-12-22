@@ -599,7 +599,7 @@ export class IosPreviewController {
           this.shellRenderQueued = false
           await this.renderShell()
         } while (this.shellRenderQueued)
-      } catch (error) { this.fail(error) }
+      } catch (error) { shell.sceneFailed(); this.fail(error) }
       finally { this.shellRenderInProgress = false }
     })()
   }
@@ -1144,10 +1144,11 @@ export class IosPreviewController {
     this.inputQueue = this.inputQueue.then(async () => {
       if (this.state.phase !== 'connected') return
       if (input.kind === 'sys-event' && input.eventType === OsEventTypeList.HEAD_DOWN_EVENT) {
-        // As on Android: only the Glanceboard uses it (it ends a head-tilt
-        // showing); it never reaches the shell or counts as activity.
-        const glanceEvent = this.glance.eventForGesture('head-down')
+        // As on Android: only a glance uses it (it ends one a head tilt
+        // brought up); it never reaches the shell or counts as activity.
+        const glanceEvent = this.glance.isVisible() ? this.glance.eventForGesture('head-down') : null
         if (glanceEvent) await this.glance.handleEvent(glanceEvent, 0)
+        else if (shell.headDown()) this.requestShellRender()
         return
       }
       this.onActivity()

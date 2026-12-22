@@ -1,0 +1,350 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Faceclaw · G2 simulator</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    background: #101214;
+    color: #f1f3f3;
+    font: 14px system-ui;
+    margin: 0;
+  }
+  main {
+    max-width: 1130px;
+    margin: 5vh auto;
+    padding: 20px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 322px;
+    gap: 32px;
+  }
+  h1 {
+    font-size: 18px;
+    margin: 0;
+    font-weight: 600;
+  }
+  header,
+  footer,
+  form,
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  header,
+  footer {
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  footer {
+    margin-top: 12px;
+    color: #a5adad;
+    font:
+      12px ui-monospace,
+      monospace;
+  }
+  h2 {
+    color: #aab5b6;
+    text-transform: uppercase;
+    font-size: 11px;
+    letter-spacing: 1.6px;
+    margin: 22px 0 10px;
+  }
+  aside h2:first-child {
+    margin-top: 6px;
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+    border: 1px solid #363b3d;
+    border-radius: 7px;
+    min-width: 0;
+    padding: 8px 10px;
+    background: #222629;
+  }
+  input {
+    background: #151819;
+    flex: 1;
+    width: 100%;
+  }
+  button,
+  select {
+    cursor: pointer;
+  }
+  button:hover,
+  button:active {
+    border-color: #70da9a;
+  }
+  button:active {
+    background: #235535;
+  }
+  button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  kbd {
+    font: 12px monospace;
+    color: #92a29f;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  form,
+  .row {
+    margin-top: 8px;
+  }
+  label {
+    color: #aab5b6;
+    font-size: 12px;
+  }
+  label input {
+    margin-top: 5px;
+  }
+  #lens {
+    background: #000;
+    position: relative;
+    aspect-ratio: 4/3;
+    overflow: hidden;
+    border-radius: 12px;
+    isolation: isolate;
+  }
+  #lens > * {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+  }
+  #scene {
+    filter: blur(3px);
+    transform: scale(1.03);
+    display: none;
+    background: center/cover;
+  }
+  #lens.bright #scene,
+  #lens.dark #scene {
+    display: block;
+  }
+  #lens.dark #scene {
+    filter: blur(3px) brightness(0.27) saturate(0.7);
+  }
+  #frame {
+    mix-blend-mode: screen;
+  }
+  #notice {
+    flex: 1;
+  }
+  #error {
+    color: #ffb4a8;
+  }
+  @media (max-width: 860px) {
+    main {
+      display: block;
+      margin: 0 auto;
+      max-width: 680px;
+    }
+    aside {
+      margin-top: 22px;
+    }
+  }
+</style>
+<main>
+  <section>
+    <header>
+      <h1>Faceclaw / G2</h1>
+      <select id="light" aria-label="Background">
+        <option value="">Black</option>
+        <option value="bright">Daylight</option>
+        <option value="dark">Dusk</option>
+      </select>
+    </header>
+    <div id="lens"><canvas id="scene" width="640" height="480"></canvas><img id="frame" alt="G2 lens" /></div>
+    <footer><span id="status">Starting…</span><span>640 × 480</span></footer>
+    <label>Local photo <input type="file" id="photo" accept="image/*" /></label>
+    <div id="error"></div>
+  </section>
+  <aside>
+    <h2>Ring</h2>
+    <div id="ring" class="grid"></div>
+    <h2>Watch & head</h2>
+    <div id="watch" class="grid"></div>
+    <h2>Voice</h2>
+    <div id="voice"></div>
+    <form id="speech"><input id="words" placeholder="Transcript" required /><button>Send</button></form>
+    <h2>Notifications</h2>
+    <form id="post">
+      <input id="sender" value="Alex" aria-label="Sender" /><input
+        id="message"
+        value="Coffee?"
+        aria-label="Message"
+      /><button>Post</button>
+    </form>
+    <div class="row">
+      <select id="notice" aria-label="Notification"></select
+      ><button id="remove">Remove</button>
+    </div>
+    <h2>Device</h2>
+    <div class="row" id="levels"></div>
+    <div class="row">
+      <input type="time" id="time" aria-label="Clock" /><button id="setTime">Set time</button>
+    </div>
+  </aside>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const queue = [],
+    keys = new Map();
+  function send(action) {
+    queue.push(action);
+  }
+  function controls(group, items) {
+    for (const [input, label, key] of items) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      const hint = document.createElement("kbd");
+      hint.textContent = key === " " ? "Space" : key;
+      button.append(hint);
+      button.onclick = () => send({ input });
+      keys.set(key, input);
+      $(group).append(button);
+    }
+  }
+  controls("ring", [
+    ["tap", "Tap", " "],
+    ["double-tap", "Double tap", "Escape"],
+    ["scroll-up", "Scroll up", "ArrowUp"],
+    ["scroll-down", "Scroll down", "ArrowDown"],
+    ["hold", "Hold", "h"],
+    ["release", "Release", "r"],
+    ["tap-then-hold", "Tap + hold", "m"],
+    ["sleep", "Sleep", "x"],
+  ]);
+  controls(
+    "watch",
+    ["up", "left", "down", "right"]
+      .map((d, i) => ["swipe-" + d, "Swipe " + d, "wasd"[i]])
+      .concat([
+        ["tilt", "Tilt up", "t"],
+        ["lower", "Lower", "l"],
+      ]),
+  );
+  controls("voice", [["wakeword", "Hey Even", "v"]]);
+  document.onkeydown = (e) => {
+    if (e.target.matches("input,select") || e.metaKey || e.ctrlKey || e.altKey || !keys.has(e.key)) return;
+    e.preventDefault();
+    if (!e.repeat || e.key.startsWith("Arrow")) send({ input: keys.get(e.key) });
+  };
+  $("speech").onsubmit = (e) => {
+    e.preventDefault();
+    send({ transcript: $("words").value });
+    $("words").value = "";
+    $("words").blur();
+  };
+  let serial = 0;
+  $("post").onsubmit = (e) => {
+    e.preventDefault();
+    send({ post: { key: "msg-" + ++serial, title: $("sender").value, text: $("message").value } });
+  };
+  $("remove").onclick = () => send({ remove: $("notice").value });
+  $("setTime").onclick = () => send({ time: $("time").value });
+  $("light").onchange = () => ($("lens").className = $("light").value);
+  // Defocused cityscape with a bright sky, shaded buildings and street lights.
+  const ctx = $("scene").getContext("2d");
+  const sky = ctx.createLinearGradient(0, 0, 0, 480);
+  sky.addColorStop(0, "#90b4d3");
+  sky.addColorStop(0.58, "#ffedd1");
+  sky.addColorStop(1, "#626765");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 640, 480);
+  for (let x = 0; x < 640; x += 32) {
+    const top = 270 - Math.random() * 120 - Math.abs(x - 320) * 0.35;
+    ctx.fillStyle = "hsl(210 12% " + (25 + Math.random() * 40) + "%)";
+    ctx.fillRect(x, top, 33, 480);
+    for (let y = top + 8; y < 460; y += 17) {
+      ctx.fillStyle = Math.random() < 0.22 ? "#ffeaaa" : "#43505a";
+      ctx.fillRect(x + 6, y, 18, 9);
+    }
+  }
+  ctx.fillStyle = "#6b6b69";
+  ctx.beginPath();
+  ctx.moveTo(320, 310);
+  ctx.lineTo(640, 480);
+  ctx.lineTo(0, 480);
+  ctx.fill();
+  for (let i = 0; i < 85; i++) {
+    const side = Math.random() < 0.5 ? -1 : 1,
+      dist = Math.random();
+    ctx.beginPath();
+    ctx.arc(
+      320 + side * dist * 320,
+      310 + (Math.random() - 0.15) * dist * 155,
+      2 + dist * 11,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fillStyle = ["#fff6cebb", "#fe623c99", "#fff9", "#242e33aa"][i % 4];
+    ctx.fill();
+  }
+  $("photo").onchange = async () => {
+    const file = $("photo").files[0];
+    if (!file) return;
+    const photo = await createImageBitmap(file);
+    const scale = Math.max(640 / photo.width, 480 / photo.height);
+    const w = photo.width * scale,
+      h = photo.height * scale;
+    ctx.drawImage(photo, (640 - w) / 2, (480 - h) / 2, w, h);
+    photo.close();
+    $("light").value = "bright";
+    $("light").onchange();
+  };
+  function update(s) {
+    $("status").textContent = s.glanceVisible
+      ? "Glanceboard"
+      : s.screenOn
+        ? [s.foreground, s.focus, ...s.overlays].join(" / ")
+        : "Asleep";
+    if (!$("levels").children.length) {
+      for (const key of ["headset", "ring", "watch", "phone"]) {
+        const label = document.createElement("label"),
+          field = document.createElement("input");
+        label.textContent = key === "headset" ? "Glasses" : key;
+        Object.assign(field, { type: "number", min: 0, max: 100, value: s.batteries[key] });
+        field.onchange = () => {
+          if (field.checkValidity()) send({ batteries: { [key]: +field.value } });
+        };
+        label.append(field);
+        $("levels").append(label);
+      }
+      $("time").value = s.time.slice(11, 16);
+    }
+    const list = $("notice");
+    if (list.dataset.ids !== JSON.stringify(s.notifications)) {
+      list.dataset.ids = JSON.stringify(s.notifications);
+      list.replaceChildren(...s.notifications.map((k) => new Option(k, k)));
+    }
+  }
+  async function poll() {
+    try {
+      const response = await fetch("/step", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(queue.shift() || {}),
+      });
+      if (!response.ok) throw Error(await response.text());
+      const { state, png } = await response.json();
+      $("frame").src = "data:image/png;base64," + png;
+      update(state);
+      $("error").textContent = "";
+    } catch (e) {
+      $("error").textContent = e.message;
+    }
+    setTimeout(poll, queue.length ? 0 : 65);
+  }
+  poll();
+</script>

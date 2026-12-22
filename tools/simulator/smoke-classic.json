@@ -1,0 +1,20 @@
+[
+  {"settings":{"display.interface":"classic"},"wait":300},
+  {"input":"sleep","wait":250,"assert":{"screenOn":false}},
+  {"input":"tap","wait":300,"capture":"glance","assert":{"glanceVisible":true}},
+  {"input":"double-tap","wait":300,"capture":"launcher","assert":{"screenOn":true,"glanceVisible":false,"foreground":"launcher"}},
+  {"input":"tap","wait":300,"assert":{"focus":"window"}},
+  {"input":"scroll-down","wait":60,"capture":"sliding"},
+  {"wait":240,"capture":"move"},
+  {"input":"scroll-up","wait":300},
+  {"input":"tap","wait":300},
+  {"input":"tap","wait":300,"capture":"open"},
+  {"input":"double-tap","wait":300,"assert":{"focus":"sidebar"}},
+  {"input":"wakeword","wait":350,"capture":"voice","assert":{"voice":{"phase":"capturing"}}},
+  {"transcript":"Hello there","wait":250,"capture":"transcript","assert":{"voice":{"text":"Hello there"}}},
+  {"wait":1600,"capture":"reply","assert":{"overlays":["AssistantLayer"]}},
+  {"input":"double-tap","wait":500},
+  {"post":{"key":"demo","title":"Alex","text":"Coffee at noon?"},"wait":800,"capture":"popup","assert":{"overlays":["NotificationPopupLayer"]}},
+  {"remove":"demo","wait":300},
+  {"input":"sleep","wait":400,"capture":"sleep","assert":{"screenOn":false}}
+]

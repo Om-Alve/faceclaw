@@ -3,7 +3,7 @@ import { truncateText } from "../graphics/textwrap";
 import { getDefaultMediumFont, getDefaultSmallFont } from "../graphics/ui-fonts";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_SCROLL, gestureHints, type InputEvent } from "./gestures";
 import type { Layer, LayerContext, PaintBelow } from "./layers";
-import { CONTEXT_MENU_DIM } from "./menu";
+import { contextMenuDim } from "./menu";
 import { centeredTextY } from "./metrics";
 
 /** A calendar day with no time or zone attached; month is 0-11, as in Date. */
@@ -105,7 +105,7 @@ export type DatePickerOptions = {
  */
 export class DatePickerLayer implements Layer {
   readonly acceptsDirectional = true;
-  readonly dimUnderneath = CONTEXT_MENU_DIM;
+  get dimUnderneath(): number { return contextMenuDim(); }
   private date: CalendarDay;
   /** The day of month to aim for when month or year steps pass through shorter months. */
   private preferredDay: number;

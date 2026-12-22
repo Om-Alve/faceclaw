@@ -1,4 +1,4 @@
-import { needsApproval } from "../../../assistant/background-tasks";
+import { approvalTitle, needsApproval } from "../../../assistant/background-tasks";
 import { stripHudMarkdown } from "../../../assistant/hud-text";
 import {
   fetchTwilightStatus,
@@ -104,7 +104,7 @@ export class TwilightWidget implements GlanceWidget {
     if (!capacity) return;
     const rows: Array<{ text: string; value: number }> = [];
     for (const task of tasks.filter(needsApproval)) {
-      rows.push({ text: `! Approve: ${task.summary}`, value: APPROVAL_VALUE });
+      rows.push({ text: `! Approve: ${approvalTitle(task)}`, value: APPROVAL_VALUE });
     }
     if (snapshot?.configured && !snapshot.online) {
       rows.push({

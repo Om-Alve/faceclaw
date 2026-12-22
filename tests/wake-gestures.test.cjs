@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -102,6 +103,7 @@ function settingsEnv(stored = {}) {
     id => id.includes('settings-store') ? settingsStore : { Layer: class {}, ASSISTANT_MODEL_CHOICES: [] });
   const settings = run('app/ui/wake-gesture-settings.ts', id => {
     if (id === './dashboard-settings') return dashboardSettings;
+    if (isStereoModule(id)) return classic;
     if (id === '../native/settings-store') return settingsStore;
     if (id === '../g2/wake-gestures') return rules;
     if (id === '../apps/glanceboard/configuration') return { GLANCEBOARD_ENABLED_KEY: 'glanceboard.enabled',

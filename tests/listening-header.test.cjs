@@ -78,6 +78,21 @@ test('the meter repaints only when the lit segment count changes, and only while
   assert.equal(h.levelListeners.size, 0);
 });
 
+test('a view that moves with the voice is repainted while a level holds, and not in silence', () => {
+  const h = harness();
+  const meter = new h.MicLevelMeter();
+  let renders = 0;
+  meter.start(() => renders++, () => true, undefined, true);
+  h.level(0.5); h.tick();
+  h.level(0.5); h.tick();
+  assert.equal(renders, 2);
+  for (let i = 0; i < 6; i++) h.tick();
+  const settled = renders;
+  h.tick();
+  assert.equal(renders, settled);
+  meter.stop();
+});
+
 test('the header puts title and status on one line, truncated before the meter', () => {
   const h = harness();
   const meter = new h.MicLevelMeter();

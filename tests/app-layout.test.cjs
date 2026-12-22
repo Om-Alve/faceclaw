@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,7 +18,7 @@ function geometry(screen = { width: 640, height: 480 }) {
     appSwitcherPositionSetting: 'left', uiDepthSetting: '0', statusBarPositionSetting: 'top',
     statusBarVisibilitySetting: 'always', windowBorderSetting: 'all',
   }).map(([name, value]) => [name, { value, get() { return this.value; } }]));
-  const context = { exports: {}, require: (name) => {
+  const context = { exports: {}, require: (name) => { if (isStereoModule(name)) return classic;
     if (name === '../../graphics/screen-size') {
       return { screenWidth: () => screen.width, screenHeight: () => screen.height, isRayNeoIoConfigured: () => screen.width === 540 };
     }
@@ -692,7 +693,7 @@ function chromeLayer(g, { notifications = 0, phoneBattery = null, windows = 1, t
       Math.max(0, selected < scroll ? selected : selected >= scroll + visible ? selected - visible + 1 : scroll)) },
     './geometry': g,
   };
-  const context = { exports: {}, require: (name) => modules[name] ?? {} };
+  const context = { exports: {}, require: (name) => modules[name] ?? (isStereoModule(name) ? classic : {}) };
   vm.runInNewContext(js(read('app/ui/shell/chrome-layer.ts')), context);
   const state = {
     windows: Array.from({ length: windows }, (_, i) => ({ title: `Window ${i}`, attention: false,
@@ -1299,6 +1300,7 @@ test('Navigate resize preserves its active route and window, and remeasures an o
   let mapResets = 0, mapRefreshes = 0;
   const resize = resizeHandler('app/apps/navigate/navigate-app.worker.ts', {
     window, route, phase: 'navigating', render: () => { paints++; }, sameViewport,
+    stereoInterface: classic.stereoInterface,
     resetMapState: () => { mapResets++; }, maybeRefreshMap: () => { mapRefreshes++; },
   }, ['MAP_SIZE', 'mapPaneSize', 'mapDimensions']);
   resize(bordered(576, 260));

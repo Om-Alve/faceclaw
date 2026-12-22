@@ -1,6 +1,7 @@
 import { GrayImage } from "../graphics/image";
 import { screenHeight, screenWidth } from "../graphics/screen-size";
 import { dimPlanes, type Plane } from "../graphics/plane";
+import { fittingSurfaces } from "../graphics/shell-scene";
 import { spanCurrent } from "../native/frame-timings";
 import { type ConfigSettingBoolean, type ConfigSettingString, type VoiceProvider } from "./dashboard-settings";
 import { type VoiceReplay } from "../native/voice-control";
@@ -133,7 +134,21 @@ export interface LayerContext {
 
 export interface Layer {
   readonly depth?: number;
-  paintParts?(): Plane[];
+  /**
+   * The layer as separate surfaces, bottom to top, for the shell's scene
+   * (paintUndimmed): there each surface has a size limit and is sent whole
+   * when anything on it changes, so a view of several blocks gives each its
+   * own. A part without a shellKey is given one that goes with its place in
+   * the list. For a stacked layer, null (as when the method is missing) means
+   * paint() as usual, which must draw the same picture either way.
+   */
+  paintParts?(ctx: LayerContext): Plane[] | null;
+  /**
+   * The layer has the view to itself: nothing beneath it shows, neither the
+   * layers under it in its stack nor, for the shell's stack, the window
+   * surfaces, though it may leave most of its own canvas unpainted.
+   */
+  readonly clearsView?: boolean;
   readonly paintOverBase?: boolean;
   /**
    * True when this layer stands in for `below`, a stacked layer directly
@@ -188,6 +203,7 @@ export class LayerStack {
     return this.nextShellKey++;
   }
   private readonly shellKeys = new WeakMap<Layer, number>();
+  private readonly partKeys = new WeakMap<Layer, number[]>();
   private readonly ctx: LayerContext;
   /**
    * The base viewport, or null to follow the paired glasses' screen as it
@@ -366,7 +382,16 @@ export class LayerStack {
   /** Paint layer `index`; `dimSoFar` is the factor the layers above apply to it. */
   private paintLayer(index: number, dimSoFar: number, raw = false): Plane[] {
     const layer = this.layers[index]!;
-    if (raw && index === 0 && layer.paintParts) return layer.paintParts();
+    if (raw && layer.paintParts) {
+      const parts = layer.paintParts(this.ctx);
+      if (parts) {
+        const own = this.keyParts(layer, parts);
+        if (layer.clearsView) return [clearedView(), ...own];
+        const dim = layer.dimUnderneath === false ? 1 : layer.dimUnderneath ?? 1;
+        if (own.length && dim < 1) own[0] = { ...own[0]!, dimUnderneath: dim };
+        return index === 0 ? own : [...this.paintLayer(this.indexBelow(layer, index), dimSoFar * dim, true), ...own];
+      }
+    }
     let key = this.shellKeys.get(layer);
     if (key === undefined) { key = LayerStack.allocateShellKey(); this.shellKeys.set(layer, key); }
     let canvas: GrayImage | null = null;
@@ -381,23 +406,59 @@ export class LayerStack {
         return canvas;
       }),
     );
-    const dim = layer.dimUnderneath || 1;
+    const dim = layer.dimUnderneath === false ? 1 : layer.dimUnderneath ?? 1;
     // Whoever composites the planes dims under this one: always for the
     // shell's scene (raw), and for a plane with stereo depth, which the
     // glasses draw over the screen rather than into it. Otherwise the planes
     // below are dimmed here, and this plane asks for no more.
     const dimsAtComposite = raw || !!layer.depth;
     const ownPlane: Plane = { image, x: 0, y: 0, shellKey: key, depth: layer.depth, dimUnderneath: dimsAtComposite ? dim : 1 };
+    const own = raw ? fittingSurfaces(ownPlane, (band) => this.partKey(layer, band)) : [ownPlane];
     if (index <= 0) {
       this.lastBaseDim = dimSoFar;
-      return [ownPlane];
+      return own;
     }
+    if (layer.clearsView) return raw ? [clearedView(), ...own] : own;
     if (!belowRequested) {
-      return [ownPlane];
+      return own;
     }
-    let belowIndex = layer.paintOverBase ? 0 : index - 1;
-    while (belowIndex > 0 && layer.replacesLayerBelow?.(this.layers[belowIndex]!)) belowIndex--;
-    const below = this.paintLayer(belowIndex, dimSoFar * dim, raw);
-    return [...(!dimsAtComposite && dim < 1 ? dimPlanes(below, dim) : below), ownPlane];
+    const below = this.paintLayer(this.indexBelow(layer, index), dimSoFar * dim, raw);
+    return [...(!dimsAtComposite && dim < 1 ? dimPlanes(below, dim) : below), ...own];
   }
+
+  /**
+   * The layer painted beneath `layer`, painted as the one at `index`. By now
+   * it may have left the stack: a notification withdrawn on the phone closes
+   * its view as that paints.
+   */
+  private indexBelow(layer: Layer, index: number): number {
+    let below = layer.paintOverBase ? 0 : index - 1;
+    while (below > 0 && layer.replacesLayerBelow?.(this.layers[below]!)) below--;
+    return below;
+  }
+
+  /** A layer's parts with a shell key each, the same from paint to paint. */
+  private keyParts(layer: Layer, parts: readonly Plane[]): Plane[] {
+    return parts.map((part, index) => part.shellKey !== undefined ? part : { ...part, shellKey: this.partKey(layer, index) });
+  }
+
+  private partKey(layer: Layer, index: number): number {
+    let keys = this.partKeys.get(layer);
+    if (!keys) this.partKeys.set(layer, (keys = []));
+    return keys[index] ??= LayerStack.allocateShellKey();
+  }
+}
+
+/** Opaque black on the shell's surface (shell/geometry.ts SHELL_OPAQUE_BLACK). */
+const CLEAR_VIEW_PIXEL = 1;
+/** The surface everything a clearing layer covers is blacked out under (see Layer.clearsView). */
+const CLEAR_VIEW_SHELL_KEY = 0;
+
+/**
+ * The plane that clears the view: it dims all beneath it to nothing. A
+ * surface has to hold a pixel to be sent at all, and which of a layer's own do
+ * can change, so this is one of its own, a single opaque black pixel.
+ */
+function clearedView(): Plane {
+  return { image: new GrayImage(1, 1, CLEAR_VIEW_PIXEL), x: 0, y: 0, shellKey: CLEAR_VIEW_SHELL_KEY, dimUnderneath: 0 };
 }

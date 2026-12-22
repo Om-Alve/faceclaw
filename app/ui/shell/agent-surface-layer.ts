@@ -3,8 +3,10 @@ import type { GrayImage, UiFont } from "../../graphics/image";
 import { truncateText, wrapText } from "../../graphics/textwrap";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import {
+  APPROVAL_ARM_DELAY_MS,
   DEFAULT_CHECKLIST_SUBMIT_LABEL,
   DEFAULT_SURFACE_ID,
+  isApprovalCardSurface,
   type AgentSurfaceDraftMeta,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
@@ -14,6 +16,7 @@ import {
   type SurfaceBriefingPage,
 } from "../../assistant/agent-surface";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_LONG_PRESS, GESTURE_SCROLL, gestureHints, type InputEvent } from "../gestures";
+import { stereoInterface } from "../interface-style";
 import type { Layer, LayerActions, LayerContext } from "../layers";
 import { Menu, type MenuDrawArgs } from "../menu-core";
 import { LIST_ROW_TEXT_INSET, lineStep, listRowHeight } from "../metrics";
@@ -79,8 +82,8 @@ type SurfaceStackEntry = {
   /** Checklist ticks by item id, as the user has left them. */
   checked: Map<string, boolean>;
   pageIndex: number;
-  /** Monotonic/wall timestamp when this card mounted (for armDelayMs). */
-  mountedAtMs: number;
+  /** When what it now says came into view, from which armDelayMs counts. */
+  shownAtMs: number;
   /** Wall timestamp when this card auto-cancels, or null when untimed. */
   expiresAtMs: number | null;
   /** Single-use draftId already consumed; ignore duplicate taps. */
@@ -94,7 +97,9 @@ export type AgentSurfaceLayerCallbacks = {
   onExpired?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
   /** The user long-pressed a voice-editable approval card to revise the draft. */
   onVoiceEdit?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
-  /** A guarded draft was used or expired and must not be reopened from Activity. */
+  /** Whether an answer to an approval card can be sent now. When not, it says why, and the card stays as it is. */
+  canAnswer?: () => boolean;
+  /** A guarded draft was used, replaced or expired and must not be reopened from Activity. */
   onRetire?: (surface: AgentSurfaceSpec) => void;
   /** The last surface closed; the owner removes the layer. */
   onClose: () => void;
@@ -111,6 +116,11 @@ type Rect = { x: number; y: number; width: number; height: number };
 
 function surfaceId(spec: AgentSurfaceSpec): string {
   return spec.id ?? DEFAULT_SURFACE_ID;
+}
+
+/** How long after it comes into view a card ignores taps other than Cancel: always a moment for an approval. */
+function armDelayOf(spec: AgentSurfaceSpec): number {
+  return spec.kind === "card" && isApprovalCardSurface(spec) ? Math.max(APPROVAL_ARM_DELAY_MS, spec.armDelayMs ?? 0) : 0;
 }
 
 function isCancel(row: SurfaceRow): boolean {
@@ -141,6 +151,8 @@ export class AgentSurfaceLayer implements Layer {
   private readonly entries: SurfaceStackEntry[] = [];
   private expiryTicker: ReturnType<typeof setInterval> | null = null;
   private armTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The entry that was on top at the last change. */
+  private lastTop: SurfaceStackEntry | null = null;
   private readonly now: () => number;
 
   constructor(
@@ -170,7 +182,15 @@ export class AgentSurfaceLayer implements Layer {
     } else if (op === "push") {
       this.entries.push(this.makeEntry(spec, source));
     } else if (this.entries.length) {
-      this.entries[this.entries.length - 1] = this.makeEntry(spec, source);
+      const top = this.entries[this.entries.length - 1]!;
+      const unanswered = isApprovalCardSurface(top.spec) && !top.consumedDraft;
+      if (unanswered && surfaceId(top.spec) !== surfaceId(spec)) {
+        // It still waits for an answer: the new surface goes over it.
+        this.entries.push(this.makeEntry(spec, source));
+      } else {
+        this.entries[this.entries.length - 1] = this.makeEntry(spec, source);
+        if (unanswered && top.spec !== spec) this.callbacks.onRetire?.(top.spec);
+      }
     } else {
       this.entries.push(this.makeEntry(spec, source));
     }
@@ -211,6 +231,11 @@ export class AgentSurfaceLayer implements Layer {
 
   hasSurface(id: string): boolean {
     return this.findEntry(id) !== null;
+  }
+
+  /** The open surface with this id. */
+  surface(id: string): AgentSurfaceSpec | null {
+    return this.findEntry(id)?.spec ?? null;
   }
 
   /**
@@ -266,7 +291,7 @@ export class AgentSurfaceLayer implements Layer {
       menu: rows.length ? this.createMenu(rows) : null,
       checked,
       pageIndex: 0,
-      mountedAtMs: nowMs,
+      shownAtMs: nowMs,
       expiresAtMs,
       consumedDraft: false,
     };
@@ -296,12 +321,13 @@ export class AgentSurfaceLayer implements Layer {
     const nextExpiry = spec.kind === "card" ? spec.expiresInSec : undefined;
     if (nextDraft !== prevDraft || (!nextDraft && previousExpiry !== nextExpiry)) {
       entry.pageIndex = 0;
-      entry.mountedAtMs = this.now();
       entry.consumedDraft = false;
       entry.expiresAtMs = spec.kind === "card" && typeof spec.expiresInSec === "number"
-        ? entry.mountedAtMs + spec.expiresInSec * MS_PER_SECOND
+        ? this.now() + spec.expiresInSec * MS_PER_SECOND
         : null;
     }
+    // A tap on its way was meant for what the card said before.
+    entry.shownAtMs = this.now();
     entry.spec = spec;
     entry.pageIndex = Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
     entry.source = source;
@@ -331,6 +357,10 @@ export class AgentSurfaceLayer implements Layer {
     image.drawText(font, x + inset, y + LIST_ROW_TEXT_INSET, truncateText(font, label, width - 2 * inset), value);
   }
 
+  get clearsView(): boolean {
+    return stereoInterface();
+  }
+
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
     const entry = this.top();
@@ -343,7 +373,7 @@ export class AgentSurfaceLayer implements Layer {
       height: minWindowHeight() - 2 * BOX_MARGIN_Y,
     };
     image.fillRect(box.x, box.y, box.width, box.height, SHELL_OPAQUE_BLACK);
-    image.drawRect(box.x, box.y, box.width, box.height, BORDER_VALUE);
+    if (!stereoInterface()) image.drawRect(box.x, box.y, box.width, box.height, BORDER_VALUE);
 
     const inner: Rect = { x: box.x + PAD_X, y: box.y + PAD_Y, width: box.width - 2 * PAD_X, height: box.height - 2 * PAD_Y };
     const spec = entry.spec;
@@ -675,6 +705,7 @@ export class AgentSurfaceLayer implements Layer {
         // Accidental-tap arming guard: block non-cancel actions until armDelayMs elapses.
         const cancelling = isCancel(row);
         if (!cancelling && this.isArming(entry)) return;
+        if (isApprovalCardSurface(spec) && this.callbacks.canAnswer?.() === false) return;
         if (spec.draftId) entry.consumedDraft = true;
         if (spec.draftId || spec.armDelayMs) this.callbacks.onRetire?.(spec);
         approvedDraft = !cancelling && Boolean(spec.draftId || spec.armDelayMs);
@@ -715,8 +746,7 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   private isArming(entry: SurfaceStackEntry): boolean {
-    if (entry.spec.kind !== "card" || !entry.spec.armDelayMs) return false;
-    return this.now() - entry.mountedAtMs < entry.spec.armDelayMs;
+    return this.now() - entry.shownAtMs < armDelayOf(entry.spec);
   }
 
   private cardHeaderBadge(entry: SurfaceStackEntry): string {
@@ -730,6 +760,10 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   private syncTimers(): void {
+    const top = this.top();
+    // Uncovered by the surface over it closing, a card arms again.
+    if (top && top !== this.lastTop) top.shownAtMs = this.now();
+    this.lastTop = top;
     const hasTimed = this.entries.some((entry) => entry.expiresAtMs !== null);
     if (hasTimed && this.expiryTicker === null && typeof setInterval === "function") {
       this.expiryTicker = setInterval(() => {
@@ -739,9 +773,9 @@ export class AgentSurfaceLayer implements Layer {
       this.stopExpiryTicker();
     }
     this.stopArmTimer();
-    const top = this.top();
-    if (top && top.spec.kind === "card" && top.spec.armDelayMs && typeof setTimeout === "function") {
-      const remaining = top.spec.armDelayMs - (this.now() - top.mountedAtMs);
+    const armDelayMs = top ? armDelayOf(top.spec) : 0;
+    if (top && armDelayMs && typeof setTimeout === "function") {
+      const remaining = armDelayMs - (this.now() - top.shownAtMs);
       if (remaining > 0) {
         this.armTimer = setTimeout(() => {
           this.armTimer = null;

@@ -2,7 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { isStereoModule, classic, stereo } = require('./interface-style.cjs');
 
+// `mocks.stereo` runs it as the Stereo interface; otherwise it is Classic.
 // Execute production TypeScript with only the native boundary and clock stubbed.
 exports.loader = (globals = {}, mocks = {}) => {
   const cache = new Map();
@@ -18,6 +20,8 @@ exports.loader = (globals = {}, mocks = {}) => {
       exports: output, console, Uint8Array, ...globals,
       require(name) {
         if (name in mocks) return mocks[name];
+        if (name.endsWith('/interface-style') && mocks.stereo) return stereo;
+        if (isStereoModule(name) && !mocks.stereo) return classic;
         if (!name.startsWith('.')) throw new Error(`Unmocked module: ${name}`);
         return load(path.resolve(path.dirname(file), name + '.ts'));
       },

@@ -1,10 +1,11 @@
 const { test } = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
 
 // dashboard-settings.ts over an in-memory settings store (as in brightness-curve.test.cjs).
 function settingsFixture(store = new Map()) {
-  const context = { exports: {}, global: { isIOS: false }, require: id => {
+  const context = { exports: {}, global: { isIOS: false }, require: id => { if (isStereoModule(id)) return classic;
     if (id.includes('settings-store')) return {
       onSettingsStoreChanged() {}, getStringSetting: (k, d) => store.get(k) ?? d,
       setStringSetting: (k, v) => store.set(k, v),

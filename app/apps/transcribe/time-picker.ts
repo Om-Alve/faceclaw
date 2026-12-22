@@ -2,7 +2,7 @@ import { GrayImage } from "../../graphics/image";
 import { getDefaultMediumFont, getDefaultSmallFont } from "../../graphics/ui-fonts";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, GESTURE_SCROLL, gestureHints, type InputEvent } from "../../ui/gestures";
 import type { Layer, LayerContext, PaintBelow } from "../../ui/layers";
-import { CONTEXT_MENU_DIM } from "../../ui/menu";
+import { contextMenuDim } from "../../ui/menu";
 import { centeredTextY } from "../../ui/metrics";
 import { formatReplayTime, stepReplaySeconds, TIME_FIELDS, type TimeField } from "./replay-time";
 
@@ -31,7 +31,7 @@ export type TimePickerOptions = {
  */
 export class TimePickerLayer implements Layer {
   readonly acceptsDirectional = true;
-  readonly dimUnderneath = CONTEXT_MENU_DIM;
+  get dimUnderneath(): number { return contextMenuDim(); }
   private readonly fields: readonly TimeField[];
   private readonly maxSeconds: number;
   private seconds: number;

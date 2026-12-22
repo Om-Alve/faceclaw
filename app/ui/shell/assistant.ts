@@ -2,13 +2,17 @@ import { stripHudMarkdown } from "../../assistant/hud-text";
 import { formatElapsedBadge, formatToolActivityLabel } from "../../assistant/progress-labels";
 import type { AssistantTurnMeta } from "../../assistant/types";
 import { type GrayImage } from "../../graphics/image";
+import { type Plane } from "../../graphics/plane";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, gestureHints, type InputEvent } from "../gestures";
+import { stereoInterface } from "../interface-style";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
-import { createInputDialogMenu, paintInputDialog, type InputDialogRow } from "./input-dialog";
-import { paintListening } from "./notice-view";
+import { createInputDialogMenu, inputDialogParts, paintInputDialog, type InputDialogContent, type InputDialogRow } from "./input-dialog";
+import { type ListeningContent, listeningViewParts, paintListening } from "./notice-view";
 
 /** How often the elapsed progress counter refreshes while a turn is running. */
 const ELAPSED_TICK_MS = 1000;
+/** A Hermes task that has been silent for this long goes on in the background, off the lens. */
+const HAND_OFF_MS = 5000;
 /** Most contextual quick actions appended below Done / Follow-up so the dialog stays compact. */
 const MAX_QUICK_ACTIONS = 2;
 
@@ -63,6 +67,7 @@ export class AssistantLayer implements Layer {
   private canBackground = false;
   private turnStartedAtMs = Date.now();
   private elapsedTicker: ReturnType<typeof setInterval> | null = null;
+  private handOffTimer: ReturnType<typeof setTimeout> | null = null;
   private turnMeta: AssistantTurnMeta | null = null;
   private quickActions: AssistantQuickAction[] = [];
   private pageIndex = 0;
@@ -76,6 +81,7 @@ export class AssistantLayer implements Layer {
 
   /** Shell: a new turn (initial utterance or follow-up) is starting. */
   startTurn(request = ""): void {
+    this.stopHandOff();
     this.phase = "thinking";
     this.request = request;
     this.canBackground = false;
@@ -94,6 +100,8 @@ export class AssistantLayer implements Layer {
 
   onTextDelta(_delta: string, textSoFar: string): void {
     this.replyText = textSoFar;
+    // Its answer is arriving: that is worth staying for.
+    this.startHandOff();
     if (this.phase === "thinking") {
       this.status = textSoFar.trim() ? "Replying..." : "Thinking...";
     }
@@ -108,6 +116,7 @@ export class AssistantLayer implements Layer {
   /** Shell: the turn is now waiting on a Hermes delegation that can be backgrounded. */
   setCanBackground(canBackground: boolean): void {
     this.canBackground = canBackground;
+    this.startHandOff();
     this.actions.requestRender();
   }
 
@@ -125,6 +134,7 @@ export class AssistantLayer implements Layer {
   }
 
   onTurnDone(): void {
+    this.stopHandOff();
     this.phase = "done";
     this.canBackground = false;
     this.pageIndex = 0;
@@ -139,6 +149,7 @@ export class AssistantLayer implements Layer {
   }
 
   onError(message: string): void {
+    this.stopHandOff();
     this.phase = "error";
     this.canBackground = false;
     this.stopElapsedTicker();
@@ -148,8 +159,26 @@ export class AssistantLayer implements Layer {
     this.actions.requestRender();
   }
 
+  /** Stereo answers with nothing else in view, as it listened. */
+  get clearsView(): boolean {
+    return stereoInterface();
+  }
+
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
+    const { listening, dialog } = this.content();
+    if (listening) paintListening(image, listening);
+    else paintInputDialog(image, dialog);
+    return image;
+  }
+
+  paintParts(): Plane[] | null {
+    const { listening, dialog } = this.content();
+    return listening ? listeningViewParts(listening) : inputDialogParts(dialog);
+  }
+
+  /** What to show: the listening view until there is a reply, then the reply. */
+  private content(): { listening: ListeningContent; dialog?: undefined } | { listening?: undefined; dialog: InputDialogContent<AssistantMenuRow> } {
     const inMenu = this.phase !== "thinking";
 
     const cleanText = stripHudMarkdown(this.replyText);
@@ -158,17 +187,16 @@ export class AssistantLayer implements Layer {
       : `${GESTURE_DOUBLE_CLICK} cancel`;
     if (!inMenu && !cleanText.trim()) {
       // Carries on from the listening view, with the wearer's words in place.
-      paintListening(image, {
+      return { listening: {
         status: stripHudMarkdown(this.status),
         words: this.request,
         wordsMuted: true,
         badge: this.headerRightText(),
         hint,
-      });
-      return image;
+      } };
     }
     const headerRight = () => this.headerRightText();
-    paintInputDialog(image, {
+    return { dialog: {
       title: this.phase === "thinking" ? "Assistant ●" : "Assistant",
       status: stripHudMarkdown(this.status),
       statusValue: this.phase === "error" ? ERROR_VALUE : STATUS_VALUE,
@@ -186,13 +214,13 @@ export class AssistantLayer implements Layer {
         if (changed) this.syncMenuRows();
       },
       hint: inMenu ? undefined : hint,
-    });
-    return image;
+    } };
   }
 
   /** Stop the turn in progress and say so. */
   cancelTurn(): void {
     if (this.phase !== "thinking") return;
+    this.stopHandOff();
     this.stopElapsedTicker();
     this.callbacks.onCancel();
     this.phase = "done";
@@ -205,8 +233,7 @@ export class AssistantLayer implements Layer {
   handleInput(event: InputEvent, _ctx: LayerContext): void {
     if (this.phase === "thinking") {
       if (event.type === "click" && this.backgroundable()) {
-        this.canBackground = false;
-        this.callbacks.onBackground?.();
+        this.background();
         return;
       }
       if (event.type === "double-click") {
@@ -311,11 +338,32 @@ export class AssistantLayer implements Layer {
     this.elapsedTicker = null;
   }
 
+  private startHandOff(): void {
+    this.stopHandOff();
+    if (!this.backgroundable() || typeof setTimeout !== "function") return;
+    this.handOffTimer = setTimeout(() => {
+      this.handOffTimer = null;
+      if (this.phase === "thinking" && this.backgroundable()) this.background();
+    }, HAND_OFF_MS);
+  }
+
+  private stopHandOff(): void {
+    if (this.handOffTimer !== null) clearTimeout(this.handOffTimer);
+    this.handOffTimer = null;
+  }
+
+  private background(): void {
+    this.stopHandOff();
+    this.canBackground = false;
+    this.callbacks.onBackground?.();
+  }
+
   private backgroundable(): boolean {
     return this.canBackground && !!this.callbacks.onBackground;
   }
 
   onRemoved(): void {
+    this.stopHandOff();
     this.stopElapsedTicker();
     this.callbacks.onRemoved?.();
   }

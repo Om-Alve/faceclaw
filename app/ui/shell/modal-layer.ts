@@ -1,6 +1,7 @@
 import { GrayImage } from "../../graphics/image";
 import { flattenPlanes } from "../../graphics/plane";
 import { InputEvent } from "../gestures";
+import { stereoInterface } from "../interface-style";
 import { Layer, LayerActions, LayerContext, LayerStack, PaintBelow } from "../layers";
 import { appViewportRect, appViewportSize, SHELL_OPAQUE_BLACK } from "./geometry";
 import { uniformEdges, type Viewport, viewportWith } from "../viewport";
@@ -61,6 +62,11 @@ export class ShellModalLayer implements Layer {
     this.hooks.removed?.();
   }
 
+  /** Stereo has no box to set the modal apart, so it has the view to itself. */
+  get clearsView(): boolean {
+    return stereoInterface();
+  }
+
   paint(_ctx: LayerContext, paintBelow: PaintBelow): GrayImage {
     const image = paintBelow();
     // Track a display-mode switch while the modal is up, so the inner stack
@@ -79,7 +85,7 @@ export class ShellModalLayer implements Layer {
     const rect = modalRect();
     const innerX = rect.x + MODAL_PADDING, innerY = rect.y + MODAL_PADDING;
     image.fillRect(rect.x, rect.y, rect.width, rect.height, SHELL_OPAQUE_BLACK);
-    image.drawRect(rect.x, rect.y, rect.width, rect.height, 110);
+    if (!stereoInterface()) image.drawRect(rect.x, rect.y, rect.width, rect.height, 110);
     image.bitBlt(inner, innerX, innerY, { transparentZero: true });
     top.image.copyPresentationsInto(image, innerX + top.x, innerY + top.y);
     return image;

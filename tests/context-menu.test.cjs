@@ -2,6 +2,7 @@
 // System entries) that a window draws as a layer of its own stack, at stereo
 // depth, dimming the content under it at composite time.
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,7 +17,7 @@ const metrics = require('../.test-build/app/ui/metrics.js');
 const viewports = require('../.test-build/app/ui/viewport.js');
 
 function load(file, modules) {
-  const context = { exports: {}, require: (name) => { assert.ok(name in modules, `${name} in ${file}`); return modules[name]; } };
+  const context = { exports: {}, require: (name) => { if (isStereoModule(name)) return classic; assert.ok(name in modules, `${name} in ${file}`); return modules[name]; } };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, context, { filename: file });
@@ -48,6 +49,7 @@ const menu = load('app/ui/menu.ts', {
 const layers = load('app/ui/layers.ts', {
   './viewport': viewports, '../graphics/image': graphics, '../graphics/plane': planes, './gestures': gestures,
   '../native/frame-timings': { spanCurrent: (_name, fn) => fn() },
+  '../graphics/shell-scene': require('../.test-build/app/graphics/shell-scene.js'),
   '../graphics/screen-size': { screenWidth: () => 640, screenHeight: () => 480 },
 });
 // Display > Brightness, as the System column reads it from the settings store.

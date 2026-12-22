@@ -1,3 +1,4 @@
+import { requestInWords } from "../assistant/agent-surface";
 import {
   formatTaskDuration,
   formatTaskStatusLabel,
@@ -129,7 +130,8 @@ export function presentPhoneTask(task: BackgroundTaskRecord, nowMs = Date.now())
   }
 
   const bodyParts: string[] = [];
-  if (task.task !== task.summary) bodyParts.push(task.task);
+  const request = requestInWords(task.task);
+  if (request !== task.summary) bodyParts.push(request);
   if (task.status === "awaiting_confirmation") {
     bodyParts.push("Once confirmed and sent, Hermes executes its own remote tools directly.");
   }

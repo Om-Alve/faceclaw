@@ -149,7 +149,7 @@ test('Hermes Tailscale URL detection, Tailscale failure hint, and live tool prog
   req.listener.onLine(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning_content: 'planning' } }] })}`);
   req.listener.onLine(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ function: { name: 'jev_personal_navigate' } }] } }] })}`);
   req.listener.onLine(`data: ${JSON.stringify({ status: 'Opening WhatsApp chat...' })}`);
-  assert.deepEqual(activities, ['Thinking...', 'jev_personal_navigate', 'Opening WhatsApp chat...']);
+  assert.deepEqual(activities, ['Thinking...', 'Working on it', 'Opening WhatsApp chat...']);
 
   req.listener.onFailure('timeout');
   assert.match(errors[0], /Tailscale VPN/i);
@@ -463,7 +463,10 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
   assert.equal(shell.agentSurfaceState().top.id, 'slack-manik');
 
   // 2. Tapping Send on the armed approval card skips double-confirmation and dismisses the card
-  const source = lastSurfaceLayer.stack.at(-1).source;
+  const { source, spec: shownSpec } = lastSurfaceLayer.stack.at(-1);
+  assert.equal(shell.getBackgroundTasks().pendingApprovalCount(), 1, 'the card is kept until it is answered');
+  lastSurfaceLayer.cbs.onRetire(shownSpec);
+  assert.equal(shell.getBackgroundTasks().pendingApprovalCount(), 0);
   lastSurfaceLayer.cbs.onInteract({
     kind: 'action',
     surfaceId: 'slack-manik',
@@ -527,9 +530,10 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
   await shell.receiveInput({ type: 'double-click', source: 'ring', timestampMs: Date.now() });
   assert.equal(tasks.pendingApprovalCount(), 1);
   assert.equal(shell.openBackgroundTaskSurface(detached.id), true);
-  assert.equal(tasks.pendingApprovalCount(), 0);
+  assert.equal(tasks.pendingApprovalCount(), 1, 'opening it is not answering it');
   assert.equal(lastSurfaceLayer.stack.at(-1).source.sessionId, detached.hermesSessionId);
   lastSurfaceLayer.cbs.onRetire(detached.surface);
+  assert.equal(tasks.pendingApprovalCount(), 0);
   assert.equal(shell.openBackgroundTaskSurface(detached.id), false);
 
   // 4. Readable top-bar badges render crisp non-empty images wider than the old 11x11 diamond
@@ -730,7 +734,7 @@ test('Twilight responds to server settings, ignores superseded probes and priori
   store.markCompleted(done.id, 'Done');
   const rows = paint();
   assert.ok(rows.includes('1 APPROVAL'));
-  assert.ok(rows.includes('! Approve: Draft'));
+  assert.ok(rows.includes('! Approve: Review'));
   assert.ok(rows.includes('✓ Result'));
   assert.ok(!rows.some(row => row.includes('Stale')));
   create('Working');

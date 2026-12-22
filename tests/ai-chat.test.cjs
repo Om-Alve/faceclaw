@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { isStereoModule, classic } = require('./helpers/interface-style.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +12,7 @@ function load(file, deps, globals = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText, { exports, console, setTimeout, clearTimeout, ...globals, require(name) {
+  }).outputText, { exports, console, setTimeout, clearTimeout, ...globals, require(name) { if (isStereoModule(name)) return classic;
     assert.ok(name in deps, `Unexpected import ${name} in ${file}`);
     return deps[name];
   } });
@@ -269,6 +270,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
   const layers = load('app/ui/layers.ts', {
     './viewport': require('../.test-build/app/ui/viewport.js'),
     '../graphics/image': images, '../graphics/plane': { dimPlanes: (planes) => planes },
+    '../graphics/shell-scene': require('../.test-build/app/graphics/shell-scene.js'),
     '../native/frame-timings': timings, './gestures': gestures,
     '../graphics/screen-size': { screenWidth: () => 640, screenHeight: () => 480 },
   });
@@ -310,7 +312,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
     '../../graphics/shell-scene': { encodeShellScene: () => new Uint8Array([0, 0]) },
     '../../native/frame-timings': { runWithFrame: (frameId, fn) => fn(), spanCurrent: (name, fn) => fn() },
     '../../graphics/image': images, '../../graphics/plane': {}, '../../graphics/ui-fonts': {}, '../../g2/events': load('app/g2/events.ts', {}),
-    '../gestures': gestures, '../layers': layers, '../menu': { MenuLayer: Menu },
+    '../gestures': gestures, '../layers': layers, '../menu': { MenuLayer: Menu, contextMenuDim: () => 0.25 },
     '../input-monitor': load('app/ui/input-monitor.ts', {}),
     './voice-input': { VoiceInputLayer: class {
       constructor(options) { this.options = options; voiceDialogs.push(options); }
@@ -320,6 +322,7 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
       pressReleased() { this.options.releases = (this.options.releases ?? 0) + 1; }
       onRemoved() { this.options.onClosed(); }
     } }, './keyboard-input': {}, './voice-activity': { voiceActivity: { setActive() {} } }, './activity-layer': {}, './assistant': {},
+    './task-result-layer': {}, '../../assistant/task-line': {},
     '../../assistant/local-fast-path': {
       matchLocalFastPath: (text) => text.startsWith('open') ? { domain: 'app' } : null,
       runLocalFastPath: async (match) => { localCommands.push(match.domain); return { handled: true, result: { domain: match.domain, ok: true, reply: 'Opened' } }; },

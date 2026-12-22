@@ -25,6 +25,7 @@ import {
 } from "../g2/wake-gestures";
 import { getBooleanSetting } from "../native/settings-store";
 import { ConfigSettingEnum } from "./dashboard-settings";
+import { stereoInterface } from "./interface-style";
 
 /** The Settings section's label, which is also how other apps deep-link to it. */
 export const GESTURES_SETTINGS_SECTION = "Gestures";
@@ -68,12 +69,16 @@ const WAKE_DESTINATION_LABELS: Record<WakeDestination, string> = {
 /** The Glanceboard only shows while it is turned on in its own app; turned off, a gesture set to it does nothing. */
 const GLANCEBOARD_OFF_LABEL = "Glanceboard (off)";
 
+/** What Stereo comes up on where Classic has its switcher. */
+const STEREO_SWITCHER_LABEL = "Glance";
+
 function wakeDestinationLabel(destination: WakeDestination): string {
+  if (destination === "switcher" && stereoInterface()) return STEREO_SWITCHER_LABEL;
   return destination === "glanceboard" && !isGlanceboardEnabled() ? GLANCEBOARD_OFF_LABEL : WAKE_DESTINATION_LABELS[destination];
 }
 
 /** Ends each gesture's description: why choosing for one can move another (the description band holds three lines). */
-const RULE_NOTE = " One gesture must open the app switcher or the last app.";
+const RULE_NOTE = " One gesture must open the app switcher (in Stereo, the glance) or the last app.";
 
 /**
  * One gesture's destination. Reads and writes go through the rule that some

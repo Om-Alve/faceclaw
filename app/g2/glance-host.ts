@@ -12,6 +12,7 @@ import { prepareFrameDraws } from "../graphics/glyph-wire";
 import { flattenPlanesWithDraws, planesFingerprint, type Plane } from "../graphics/plane";
 import * as frameTimings from "../native/frame-timings";
 import { type DisplayTarget } from "../native/preview-display";
+import { stereoInterface } from "../ui/interface-style";
 import { minWindowTop, screenHeight, screenWidth, type ScreenRect } from "../ui/shell/geometry";
 import { beginRenderPass, endRenderPass } from "../util/render-freshness";
 import { type GlanceBoardInstance, type GlanceboardProvider } from "../apps/app-definition";
@@ -89,7 +90,7 @@ export class GlanceHost {
    * or null when the shell should see the input as usual: nothing while the
    * board is disabled, no press from a tap when "Show on tap" is disabled,
    * no tilt from a head-tilt when "Show on head tilt" is off (it then wakes
-   * the regular UI), and from a wake gesture (double-tap, hold,
+   * the regular UI; Stereo's own glance takes both), and from a wake gesture (double-tap, hold,
    * short-then-long) only what its setting gives the board: showing it when
    * set to it, dismissing it on the way elsewhere when not. A release always
    * passes so a hold in progress can end.
@@ -97,6 +98,7 @@ export class GlanceHost {
   eventForGesture(gesture: "head-tilt" | (string & {})): GlanceEvent | null {
     const provider = this.options.getProvider();
     if (!provider?.isEnabled()) return null;
+    if ((gesture === "click" || gesture === "head-tilt") && stereoInterface()) return null;
     if (gesture === "click" && !provider.showOnTap()) return null;
     if (gesture === "head-tilt" && !provider.showOnHeadTilt()) return null;
     const wakeGesture = wakeGestureForInput(gesture);

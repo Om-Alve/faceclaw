@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Faceclaw home designs</title>
+<meta name="claude:search" content="A gallery of forty home interface designs for Faceclaw smart glasses: ten each by Claude, Astra and Gemini Neon, plus ten more by Claude inspired by film, products, instruments and toys. Every design shows eight screens: wake, running apps, app drawer, in an app, app menu, voice, answer and notification. Compare designs or one screen across all of them, open any as a live ring-controlled prototype, and keep a shortlist.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/*FONTS*/
+/* Layout: a sticky filter bar over one long wall; each design is a caption column beside its eight lenses. */
+:root{--wall:#e6e8e6;--ink:#171b19;--soft:#59615c;--rule:#c6cbc7;--accent:#0b6b3a;--on-accent:#fff;--lens:#7dffa3;--ui:"Geist",system-ui,sans-serif;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--wall:#1d211f;--ink:#edf1ee;--soft:#a0aaa4;--rule:#363d39;--accent:#8fe8ae;--on-accent:#10231a;color-scheme:dark}}
+:root[data-theme="dark"]{--wall:#1d211f;--ink:#edf1ee;--soft:#a0aaa4;--rule:#363d39;--accent:#8fe8ae;--on-accent:#10231a;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:128px}body{margin:0;background:var(--wall);color:var(--ink);font:400 15px/1.5 var(--ui)}
+button{font:500 14px/1 var(--ui);color:inherit;background:none;border:0;cursor:pointer}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.in{max-width:1480px;margin:0 auto;padding:0 28px}
+header{padding:36px 0 18px}h1{font-size:34px;line-height:1.1;font-weight:600;letter-spacing:-.02em;margin:0 0 8px;text-wrap:balance}header p{margin:0;color:var(--soft);max-width:64ch}
+.bar{position:sticky;top:0;z-index:5;background:var(--wall);border-bottom:1px solid var(--rule)}
+.bar .in{display:flex;flex-wrap:wrap;gap:6px 18px;padding-top:10px;padding-bottom:10px;align-items:center}
+.grp{display:flex;gap:2px;overflow-x:auto;max-width:100%}.grp button{padding:10px 10px;border-radius:7px;color:var(--soft);white-space:nowrap}.grp button:hover{color:var(--ink)}.grp button[aria-pressed=true]{background:var(--ink);color:var(--wall)}
+.right{margin-left:auto}
+section{display:grid;grid-template-columns:250px minmax(0,1fr);gap:28px;padding:34px 0;border-top:1px solid var(--rule)}section:first-child{border-top:0}
+h2{font-size:25px;line-height:1.15;font-weight:600;letter-spacing:-.01em;margin:0}.by{color:var(--soft);margin:3px 0 14px}.cap p{margin:0 0 10px;max-width:60ch}.cap .sub{color:var(--soft);font-size:14px}
+.acts{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.acts button,.pad button{padding:11px 14px;border-radius:7px;border:1px solid var(--rule)}.acts button:hover,.pad button:hover{border-color:var(--ink)}
+.acts .go{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.keep[aria-pressed=true]{background:var(--ink);color:var(--wall);border-color:var(--ink)}
+.eight{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 12px}.wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:24px 16px;padding:30px 0}
+.shot{display:block;width:100%;padding:0;text-align:left;font-weight:400;font-size:13px;line-height:1.4;color:var(--soft)}.shot b{color:var(--ink);font-weight:500;font-size:15px}.shot:hover .lens{outline:2px solid var(--accent);outline-offset:2px}
+.lens{position:relative;aspect-ratio:4/3;background:#000;border-radius:7px;overflow:hidden;color:var(--lens);margin-bottom:6px}.lens svg{position:absolute;inset:0;width:100%;height:100%;display:block}.lens svg text{fill:currentColor}
+.photo .lens{background:center/cover url("/*PHOTO*/")}.photo .lens svg{mix-blend-mode:screen}
+.none{padding:70px 0;color:var(--soft);max-width:52ch}
+dialog{border:0;padding:0;background:var(--wall);color:var(--ink);width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px);border-radius:12px;overflow:auto}dialog::backdrop{background:rgba(8,12,10,.72)}
+.dl{padding:18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.top button{padding:10px 12px}.pad{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.say{color:var(--soft);margin:12px 0 0;min-height:3em}
+@media(max-width:1000px){section{grid-template-columns:1fr;gap:18px}.right{margin-left:0}}
+@media(max-width:640px){.in{padding-left:16px;padding-right:16px}.eight{grid-template-columns:repeat(2,minmax(0,1fr))}.wall{grid-template-columns:1fr}h1{font-size:28px}html{scroll-padding-top:190px}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><!--SYMBOLS-->
+<linearGradient id="eg"><stop offset="0" stop-color="#000"/><stop offset=".12" stop-color="#fff"/><stop offset=".88" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+<mask id="edge" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="480"><rect width="640" height="480" fill="url(#eg)"/></mask></defs></svg>
+<div id="root">
+<div class="in"><header><h1>Faceclaw home designs</h1><p>Forty designs with every screen. The newest ten come first, each inspired by a film, product, instrument or toy. Select any screen to try that design with ring controls.</p></header></div>
+<div class="bar"><div class="in"><div class="grp" id="who" role="group" aria-label="Designer"></div><div class="grp" id="what" role="group" aria-label="Screen"></div><div class="grp right"><button id="glass" aria-pressed="false">See through</button></div></div></div>
+<main class="in" id="main"></main>
+<dialog id="dlg" aria-labelledby="dname"><div class="dl"><div class="top"><h2 id="dname"></h2><button id="shut">Close</button></div><div class="lens" id="live"><svg viewBox="0 0 640 480"></svg></div>
+<div class="pad" id="pad"><button data-g="up">Scroll up</button><button data-g="down">Scroll down</button><button data-g="tap">Tap</button><button data-g="double">Double tap</button><button data-g="hold">Hold</button><button data-g="menu">Tap, then hold</button><button data-g="hey">Hey Even</button><button data-g="note">Notification</button></div><p class="say" id="say"></p></div></dialog>
+</div>
+<script>
+/*DESIGNS*/
+const $ = (i) => document.getElementById(i), svg = (h) => `<svg viewBox="0 0 640 480" aria-hidden="true">${h}</svg>`;
+const ALL = SETS.flatMap((t) => t.designs.map((d) => ({ d, by: t.name, id: d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") })));
+const KEY = "faceclaw-home-shortlist"; let kept = new Set(); try { kept = new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch {}
+let who = "all", what = "all";
+const shot = (e, k, label) => `<button class="shot" data-open="${e.id}" data-scr="${k}" aria-label="Try ${e.d.name}: ${label}"><span class="lens" style="display:block">${svg(draw(e.d, k, fresh()))}</span>${label}</button>`;
+const keepBtn = (e) => `<button class="keep" data-keep="${e.id}" aria-pressed="${kept.has(e.id)}">${kept.has(e.id) ? "Shortlisted" : "Shortlist"}</button>`;
+function bars() { $("who").innerHTML = [["all", `All ${ALL.length}`], ...SETS.map((t) => [t.name, t.name]), ["kept", `Shortlist (${kept.size})`]].map(([k, l]) => `<button data-who="${k}" aria-pressed="${who === k}">${l}</button>`).join("");
+  $("what").innerHTML = [["all", "Every screen"], ...SCREENS].map(([k, l]) => `<button data-what="${k}" aria-pressed="${what === k}">${l}</button>`).join(""); }
+function render() { bars(); const list = ALL.filter((e) => who === "all" || (who === "kept" ? kept.has(e.id) : e.by === who));
+  $("main").innerHTML = !list.length ? `<p class="none">Nothing shortlisted yet. Choose Shortlist on any design to compare your favourites here.</p>`
+    : what === "all" ? list.map((e) => `<section id="${e.id}"><div class="cap"><h2>${e.d.name}</h2><div class="by">${e.by}</div><p>${e.d.idea}</p>${e.d.from ? `<p class="sub">Inspired by: ${e.d.from}</p>` : ""}<p class="sub">Best at: ${e.d.good}</p><p class="sub">Trade-off: ${e.d.cost}</p><div class="acts"><button class="go" data-open="${e.id}" data-scr="glance">Try it</button>${keepBtn(e)}</div></div><div class="eight">${SCREENS.map(([k, l]) => shot(e, k, l)).join("")}</div></section>`).join("")
+    : `<div class="wall">${list.map((e) => shot(e, what, `<b>${e.d.name}</b><br>${e.by}`).replace(/aria-label="[^>]*?"( ?)>/, `aria-label="Try ${e.d.name}">`)).join("")}</div>`; }
+let cur = ALL[0].d, scr = "glance", back = "glance", s = fresh(), goal = { sel: 0, run: 0, menu: 0 }, raf = 0, last = 0;
+const HINT = { dark: "Dark. Tap or double tap to wake.", glance: "Scroll for running apps. Tap for all apps. Double tap to go dark.", running: "Scroll to choose, tap to switch, double tap to go back.", drawer: "Scroll to choose, tap to open, double tap to go back.",
+  app: "Double tap for home. Tap, then hold for the app menu.", menu: "Scroll to choose, tap to pick, double tap to close.", listen: "The view clears first, so nothing sits behind your words. Tap to finish.", answer: "Hold to ask more. Double tap to clear.", note: "Tap to reply by voice. Double tap to clear." };
+const wrapN = (v, n) => ((v % n) + n) % n, calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
+function live() { $("live").firstElementChild.innerHTML = draw(cur, scr, s); $("say").textContent = HINT[scr]; }
+function tick(t) { const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t; let busy = scr === "listen" && !calm && $("dlg").open; if (busy) s.t += dt;
+  for (const k of ["sel", "run", "menu"]) { const d = goal[k] - s[k]; if (!calm && Math.abs(d) > 0.004) { s[k] += d * Math.min(1, dt * 16); busy = true; } else s[k] = goal[k]; } live(); raf = busy ? requestAnimationFrame(tick) : 0; }
+const kick = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+function go(n) { if (n === "menu") s.menu = goal.menu = 0; if (n === "listen" && scr !== "listen" && scr !== "answer" && scr !== "note") back = ["drawer", "running", "dark"].includes(scr) ? "glance" : scr === "menu" ? "app" : scr; if (n === "note" && !["note", "listen", "answer"].includes(scr)) back = scr; scr = n; live(); kick(); }
+function input(g) { const step = g === "down" ? 1 : g === "up" ? -1 : 0; if (g === "hey") return go("listen"); if (g === "note") return go("note");
+  if (scr === "dark") return g === "tap" || g === "double" ? go("glance") : g === "hold" ? go("listen") : 0;
+  if (g === "hold") return go("listen"); if (g === "menu") return scr === "app" ? go("menu") : 0;
+  if (step) { if (scr === "glance") return go("running"); if (scr === "running") goal.run = Math.max(0, Math.min(RUN.length - 1, goal.run + step)); if (scr === "menu") goal.menu = Math.max(0, Math.min(MENU.length - 1, goal.menu + step)); if (scr === "drawer") goal.sel += step; return kick(); }
+  const tap = g === "tap"; if (scr === "glance") return go(tap ? "drawer" : "dark"); if (scr === "running") { if (tap) s.app = RUN[goal.run]; return go(tap ? "app" : "glance"); }
+  if (scr === "drawer") { if (tap) s.app = cur.order[wrapN(goal.sel, cur.order.length)]; return go(tap ? "app" : "glance"); } if (scr === "app") return tap ? 0 : go("glance"); if (scr === "menu") return go(tap && goal.menu === 3 ? "glance" : "app");
+  if (scr === "listen") return go(tap ? "answer" : back); if (scr === "answer") return go(back); if (scr === "note") return go(tap ? "listen" : back); }
+function openLive(id, k) { const e = ALL.find((x) => x.id === id); cur = e.d; s = fresh(); goal = { sel: 0, run: 0, menu: 0 }; back = k === "menu" ? "app" : "glance"; scr = k; $("dname").textContent = `${e.d.name}, by ${e.by}`; $("dlg").showModal(); live(); kick(); }
+document.addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (!b) return; const q = b.dataset;
+  if (q.who) { who = q.who; render(); top0(); } else if (q.what) { what = q.what; render(); top0(); } else if (q.open) openLive(q.open, q.scr); else if (q.g) input(q.g);
+  else if (q.keep) { kept.has(q.keep) ? kept.delete(q.keep) : kept.add(q.keep); try { localStorage.setItem(KEY, JSON.stringify([...kept])); } catch {} if (who === "kept") render(); else { bars(); b.setAttribute("aria-pressed", kept.has(q.keep)); b.textContent = kept.has(q.keep) ? "Shortlisted" : "Shortlist"; } }
+  else if (b.id === "shut") $("dlg").close(); else if (b.id === "glass") b.setAttribute("aria-pressed", $("root").classList.toggle("photo")); });
+$("dlg").addEventListener("keydown", (e) => { const g = { ArrowUp: "up", ArrowDown: "down" }[e.key]; if (g) { e.preventDefault(); input(g); } });
+const top0 = () => { const y = $("main").offsetTop - document.querySelector(".bar").offsetHeight; if (scrollY > y) scrollTo(0, y); };
+const jump = () => { const e = ALL.find((x) => x.id === location.hash.slice(1)); if (e) { who = what = "all"; render(); $(e.id).scrollIntoView(); } };
+async function start() { await Promise.all([...document.fonts].map((f) => f.load())); render(); jump(); addEventListener("hashchange", jump); window.ready = 1; }
+start();
+</script></body></html>

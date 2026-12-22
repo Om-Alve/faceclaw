@@ -1,3 +1,4 @@
+import type { TaskLine } from "../../assistant/task-line";
 import { shellCrop } from "../../graphics/shell-scene";
 import type { Plane } from "../../graphics/plane";
 import { DrawOp, type ListCall, type ListClip } from "../../graphics/display-list";
@@ -6,7 +7,7 @@ import { isRayNeoIoConfigured } from "../../graphics/screen-size";
 import { getDefaultMediumFont, getDefaultSmallFont } from "../../graphics/ui-fonts";
 import { truncateText } from "../../graphics/textwrap";
 import { activeAmbientCards } from "./ambient-cards";
-import { BATTERY_ICON_WIDTH, DENSE_BATTERY_BLOCK_HEIGHT, drawBattery, drawDenseBatteries, type BatteryDevice } from "../../graphics/battery";
+import { BATTERY_ICON_WIDTH, DENSE_BATTERY_BLOCK_HEIGHT, drawBattery, denseBatteriesWidth, drawDenseBatteries, type BatteryDevice } from "../../graphics/battery";
 import { ALL_NOTIFICATIONS, readActiveNotificationIcons } from "../../native/notification-icons";
 import { notificationIconSize } from "../../native/notification-icon-size";
 import { readPhoneBatteryState } from "../../native/phone-battery";
@@ -24,6 +25,7 @@ import {
   type BatteryIndicatorVisibility,
 } from "../dashboard-settings";
 import { formatClockDate, formatClockTime } from "../clock-format";
+import { stereoInterface } from "../interface-style";
 import { getFont } from "../../graphics/bdffont";
 import { Layer, LayerStack } from "../layers";
 import { scrollToKeepSelectionVisible } from "../menu";
@@ -56,6 +58,10 @@ import {
   windowTop,
   type WindowHeightMode,
 } from "./geometry";
+import { glanceParts, MAX_GLANCE_ICONS, type GlanceWeather } from "./stereo/glance-view";
+import { stereoFrame } from "./stereo/stereo-frame";
+import { composeParts } from "./stereo/stereo-parts";
+import { StereoWheel, wheelRegions, type WheelItem } from "./stereo/stereo-wheel";
 
 /** Margin between a switcher icon and each side of its slot, which a selection fills (see SwitcherCell). */
 const CELL_MARGIN = 2;
@@ -575,7 +581,56 @@ export type ShellChromeState = {
   };
   /** App-provided tray images, drawn between notification icons and batteries. */
   trayIcons: ShellChromeTrayIcon[];
+  /** What Stereo shows while the shell has focus, in place of the switcher and status bar; null while a window has it. */
+  home?: StereoHome | null;
 };
+
+/**
+ * Stereo's home: the glance (time and weather), the running apps, or nothing
+ * for the moment before the voice view opens over it.
+ */
+export type StereoHome =
+  | { view: "glance"; weather: GlanceWeather | null; task: TaskLine | null }
+  | { view: "running"; windows: ShellChromeWindow[]; index: number }
+  | { view: "clear" };
+
+/** On the running apps' wheel, under the name of an app that asked for attention. */
+const NEW_ACTIVITY_LABEL = "New activity";
+/** The weather widget's tray icon (apps/weather/weather-indicators.ts TRAY_ICON_ID). */
+const WEATHER_TRAY_ID = "weather";
+/** The tray icon of Hermes's tasks. */
+export const ACTIVITY_TRAY_ID = "assistant-activity";
+/** What Stereo's glance shows itself, so not as a tray icon too. */
+const GLANCE_OWN_TRAY_IDS: readonly string[] = [WEATHER_TRAY_ID, ACTIVITY_TRAY_ID];
+/** Rows between the top of the glance's last row and the batteries in it. */
+const GLANCE_BATTERY_INSET = 3;
+
+/** A view's block as a surface of its own, cut from the lens-sized image it was painted on. */
+function cropPart(image: GrayImage, region: Rect): Plane {
+  const crop = shellCrop(image, region.x, region.y, region.width, region.height, 0);
+  return { image: crop.image, x: crop.x, y: crop.y };
+}
+
+/**
+ * Windows' icons as images of their own. A window draws its icon afresh each
+ * paint; the same picture comes back here as the same image, which is what the
+ * wheel's shading and the glasses' image cache go by.
+ */
+class WindowIconCache {
+  private readonly icons = new Map<string, { fingerprint: string; image: GrayImage }>();
+
+  icon(window: ShellChromeWindow, size: number): GrayImage {
+    const drawn = new GrayImage(size, size, 0);
+    window.drawIcon(drawn, 0, 0, size);
+    const fingerprint = drawn.fingerprint();
+    const key = `${window.windowId}:${size}`;
+    const cached = this.icons.get(key);
+    if (cached?.fingerprint === fingerprint) return cached.image;
+    const image = drawn.withDrawsBaked();
+    this.icons.set(key, { fingerprint, image });
+    return image;
+  }
+}
 
 /** Placeholder window icon: rounded outline with a single letter. */
 export function makeLetterWindowIcon(letter: string): ShellChromeWindow["drawIcon"] {
@@ -698,6 +753,9 @@ export class ShellChromeLayer implements Layer {
   // The status bar icons (notifications' and app widgets') the last paint
   // drew: what the switcher's selection can move onto, and mirror touches hit.
   private statusEntries: StatusEntry[] = [];
+  // Stereo's running apps.
+  private readonly wheel = new StereoWheel();
+  private readonly wheelIcons = new WindowIconCache();
 
   /**
    * `onBottomBarHeightChanged` is called, during a paint, when the bottom
@@ -709,9 +767,29 @@ export class ShellChromeLayer implements Layer {
     private readonly onBottomBarHeightChanged: () => void = () => {},
   ) {}
 
+  /** While Stereo's home shows, nothing of a window does. */
+  get clearsView(): boolean {
+    return stereoInterface() && !!this.getState().home;
+  }
+
+  /** The selection among Stereo's running apps moved: the next paint turns the wheel. */
+  turnWheel(steps: number): void {
+    this.wheel.turn(steps);
+  }
+
+  /** The running app a touch on the phone's mirror is on, as an index into the wheel's. */
+  wheelIndexAt(x: number, y: number): number | null {
+    const home = this.getState().home;
+    return home?.view === "running" ? this.wheel.hitTest(stereoFrame(), x, y, home.windows.length, home.index) : null;
+  }
+
   paint(): GrayImage {
     const image = new GrayImage(screenWidth(), screenHeight(), 0);
     const state = this.getState();
+    if (stereoInterface()) {
+      composeParts(image, this.paintStereoParts(state));
+      return image;
+    }
     this.statusEntries = [];
     this.bottomBar = this.layoutBottomBar(state);
     const statusInRow = statusInSwitcherRow(state.foregroundAppId);
@@ -735,6 +813,7 @@ export class ShellChromeLayer implements Layer {
   paintParts(): Plane[] {
     const state = this.getState(), parts: Plane[] = [];
     this.statusEntries = [];
+    if (stereoInterface()) return this.paintStereoParts(state);
     this.bottomBar = this.layoutBottomBar(state);
     const statusInRow = statusInSwitcherRow(state.foregroundAppId);
     const canvas = new GrayImage(screenWidth(), screenHeight(), 0);
@@ -776,6 +855,53 @@ export class ShellChromeLayer implements Layer {
     }
     drawAmbientCards(canvas, span.right, parts);
     return parts;
+  }
+
+  /** Stereo has no chrome round a window: only its home view, while the shell has focus, and ambient cards. */
+  private paintStereoParts(state: ShellChromeState): Plane[] {
+    const home = state.home;
+    if (home?.view === "clear") return [];
+    const parts: Plane[] = [];
+    if (home?.view === "glance") {
+      parts.push(...glanceParts({
+        now: new Date(),
+        weather: home.weather,
+        task: home.task,
+        icons: this.glanceIcons(state),
+        drawBatteries: (image, centerX, top) => {
+          const items = batteryItems(state);
+          const right = Math.round(centerX + denseBatteriesWidth(items) / 2);
+          drawDenseBatteries(image, items, right, top + GLANCE_BATTERY_INSET);
+        },
+      }));
+    } else if (home?.view === "running") {
+      const frame = stereoFrame(), { wheel, text } = wheelRegions(frame);
+      const items = home.windows.map((window): WheelItem => ({
+        title: window.title,
+        subtitle: window.attention ? NEW_ACTIVITY_LABEL : undefined,
+        icon: (size) => this.wheelIcons.icon(window, size),
+      }));
+      const image = new GrayImage(screenWidth(), screenHeight(), 0);
+      this.wheel.paint(image, frame, items, home.index);
+      for (const region of [wheel, text]) parts.push(cropPart(image, region));
+    }
+    const canvas = new GrayImage(screenWidth(), screenHeight(), 0);
+    drawAmbientCards(canvas, topBarSpan(state).right, parts);
+    return parts;
+  }
+
+  /** What is waiting for the wearer: apps with something new, then notifications, then app widgets. */
+  private glanceIcons(state: ShellChromeState): GrayImage[] {
+    const size = notificationIconSize();
+    const icons = state.windows.filter((window) => window.attention).map((window) => this.wheelIcons.icon(window, size));
+    const room = MAX_GLANCE_ICONS - icons.length;
+    if (room > 0) {
+      const { icons: notifications, stale } = readActiveNotificationIcons(room, renderPassAllowsStaleData());
+      if (stale) noteStaleDataUsed();
+      icons.push(...notifications);
+    }
+    icons.push(...state.trayIcons.filter((tray) => !GLANCE_OWN_TRAY_IDS.includes(tray.ownerId)).map((tray) => tray.icon));
+    return icons;
   }
 
   /**

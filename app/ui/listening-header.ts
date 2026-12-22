@@ -63,7 +63,8 @@ export function withRecordingIcon(icon: GrayImage): GrayImage {
  * A compact segmented mic-level meter for listening views. Levels arrive per
  * 50 ms audio chunk; the meter holds their peak and, at most every 200 ms,
  * asks for a repaint only when the number of lit segments changed and the
- * window is on screen.
+ * window is on screen. A view that moves by itself while there is a voice
+ * (`moving`) is repainted at every tick with a segment lit.
  */
 export class MicLevelMeter {
   readonly width = SEGMENTS * (SEGMENT_WIDTH + SEGMENT_GAP) - SEGMENT_GAP;
@@ -74,7 +75,7 @@ export class MicLevelMeter {
   private unsubscribe: (() => void) | null = null;
 
   /** `source` is the capture whose level to show: the microphone's unless given. */
-  start(requestRender: () => void, isVisible: () => boolean, source: VoiceEventSource = voiceControlBridge): void {
+  start(requestRender: () => void, isVisible: () => boolean, source: VoiceEventSource = voiceControlBridge, moving = false): void {
     this.unsubscribe = source.onMicLevel((level) => {
       this.peak = Math.max(this.peak, level);
     });
@@ -82,7 +83,7 @@ export class MicLevelMeter {
       this.shown = Math.max(this.peak, this.shown * DECAY);
       this.peak = 0;
       const lit = Math.min(SEGMENTS, Math.round(this.shown * SEGMENTS));
-      if (lit === this.lit) return;
+      if (lit === this.lit && !(moving && lit)) return;
       this.lit = lit;
       if (isVisible()) requestRender();
     }, TICK_MS);
@@ -93,6 +94,11 @@ export class MicLevelMeter {
     this.unsubscribe = null;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /** The level shown, 0 to 1. */
+  get level(): number {
+    return this.lit / SEGMENTS;
   }
 
   /** The level as a small mark of rising bars, for the shell's listening view. */

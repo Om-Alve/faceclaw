@@ -1,4 +1,4 @@
-import { isApprovalCardSurface, type AgentSurfaceSpec } from "./agent-surface";
+import { isApprovalCardSurface, requestInWords, type AgentSurfaceSpec } from "./agent-surface";
 
 /**
  * Durable store for assistant background tasks and pre-dispatch Hermes
@@ -51,6 +51,8 @@ export type BackgroundTaskRecord = {
   background: boolean;
   /** Why pre-dispatch confirmation was requested, when gated. */
   confirmationReason?: string;
+  /** What the wearer is asked to confirm, where the instruction itself doesn't show it (a tap on a card). */
+  preview?: string;
   createdAtMs: number;
   updatedAtMs: number;
   startedAtMs?: number;
@@ -76,6 +78,7 @@ export type CreateBackgroundTaskInput = {
   hermesSessionId: string;
   background: boolean;
   confirmationReason?: string;
+  preview?: string;
   /** A foreground stream may already have been running before detaching. */
   startedAtMs?: number;
 };
@@ -101,7 +104,7 @@ const VALID_SOURCES: readonly BackgroundTaskSource[] = [
 ];
 
 export function summarizeTaskLabel(task: string, maxChars = SUMMARY_MAX_CHARS): string {
-  const singleLine = task.replace(/\s+/g, " ").trim();
+  const singleLine = requestInWords(task).replace(/\s+/g, " ").trim();
   if (singleLine.length <= maxChars) return singleLine;
   return singleLine.slice(0, Math.max(1, maxChars - ELLIPSIS.length)).trimEnd() + ELLIPSIS;
 }
@@ -109,6 +112,11 @@ export function summarizeTaskLabel(task: string, maxChars = SUMMARY_MAX_CHARS): 
 export function needsApproval(task: BackgroundTaskRecord): boolean {
   return task.status === "awaiting_confirmation" ||
     (task.status === "completed" && task.unread && isApprovalCardSurface(task.surface));
+}
+
+/** What an approval is for: the card's title, or the task to be confirmed. */
+export function approvalTitle(task: BackgroundTaskRecord): string {
+  return task.surface?.title ?? task.summary;
 }
 
 /** Finished, with no approval still waiting on the wearer. */
@@ -181,6 +189,10 @@ export class BackgroundTaskStore {
               record.finishedAtMs = ts;
               record.error = INTERRUPTED_CONFIRMATION_ERROR;
               record.unread = true;
+              recovered = true;
+            } else if (needsApproval(record) && draftExpired(record, ts)) {
+              record.surface = null;
+              record.unread = false;
               recovered = true;
             }
             this.tasks.push(record);
@@ -257,6 +269,7 @@ export class BackgroundTaskStore {
       hermesSessionId: input.hermesSessionId,
       background: input.background,
       ...(input.confirmationReason ? { confirmationReason: input.confirmationReason } : {}),
+      ...(input.preview ? { preview: input.preview } : {}),
       createdAtMs: ts,
       updatedAtMs: ts,
       ...(input.status === "running" ? { startedAtMs: input.startedAtMs ?? ts } : {}),
@@ -296,12 +309,13 @@ export class BackgroundTaskStore {
   }
 
   /** Replace the instruction on an awaiting_confirmation task (e.g. after a voice edit). */
-  updatePendingTask(id: string, updatedTask: string): boolean {
+  updatePendingTask(id: string, updatedTask: string, preview?: string): boolean {
     const task = this.get(id);
     const trimmed = updatedTask.trim();
     if (!task || task.status !== "awaiting_confirmation" || !trimmed) return false;
     task.task = trimmed;
-    task.summary = summarizeTaskLabel(trimmed);
+    if (preview) task.preview = preview;
+    else task.summary = summarizeTaskLabel(trimmed);
     task.updatedAtMs = this.now();
     this.changed();
     return true;
@@ -388,8 +402,12 @@ export class BackgroundTaskStore {
     return true;
   }
 
-  /** Called when the shell actually mounts a result, including after deferred capture. */
+  /**
+   * Called when the shell actually mounts a result, including after deferred
+   * capture. An approval stays open until it is answered (retireApproval).
+   */
   markSurfaceRead(surface: AgentSurfaceSpec): void {
+    if (isApprovalCardSurface(surface)) return;
     const task = this.tasks.find((item) => item.surface === surface);
     if (task) this.markRead(task.id);
   }
@@ -494,6 +512,14 @@ export class BackgroundTaskStore {
   }
 }
 
+const MS_PER_SECOND = 1000;
+
+/** The time its draft was good for has passed. */
+function draftExpired(task: BackgroundTaskRecord, nowMs: number): boolean {
+  const seconds = task.surface?.kind === "card" ? task.surface.expiresInSec : undefined;
+  return seconds !== undefined && nowMs >= (task.finishedAtMs ?? task.updatedAtMs) + seconds * MS_PER_SECOND;
+}
+
 function statusSortRank(task: BackgroundTaskRecord): number {
   if (needsApproval(task)) return 0;
   return task.status === "running" ? 1 : 2;
@@ -518,6 +544,7 @@ function sanitizeRecord(raw: unknown): BackgroundTaskRecord | null {
     hermesSessionId: typeof item.hermesSessionId === "string" ? item.hermesSessionId : "",
     background: item.background === true,
     ...(typeof item.confirmationReason === "string" && item.confirmationReason ? { confirmationReason: item.confirmationReason } : {}),
+    ...(typeof item.preview === "string" && item.preview ? { preview: item.preview } : {}),
     createdAtMs,
     updatedAtMs,
     ...(typeof item.startedAtMs === "number" && Number.isFinite(item.startedAtMs) ? { startedAtMs: item.startedAtMs } : {}),

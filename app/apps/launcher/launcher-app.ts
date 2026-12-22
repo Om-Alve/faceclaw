@@ -24,6 +24,8 @@ import {
 import { shell, type ShellWindow } from "../../ui/shell/shell";
 import { currentLikelyApps, recordAppLaunch } from "./launch-history-store";
 import { likeliestInMiddle } from "./launch-history";
+import { stereoInterface } from "../../ui/interface-style";
+import { LauncherWheel } from "./launcher-wheel";
 import { folderTransitionList, type FolderTransition } from "./folder-transition";
 
 export type LauncherAppEntry = {
@@ -138,9 +140,21 @@ class LauncherGridLayer implements Layer {
     },
   });
 
+  /** What the drawer is in Stereo, instead of the grid and its folder panels. */
+  private readonly wheel = new LauncherWheel({
+    entries: () => this.sortedEntries(this.options.apps()),
+    apps: () => this.options.apps().map(appCell),
+    folderApps: (name) => this.folderApps(name),
+    likely: (count) => currentLikelyApps(this.options.apps().map((app) => app.appId), count),
+    isRunning: (appId) => shell.getWindows().some((window) => window.appId === appId),
+    launch: (appId) => this.launch(appId),
+    leave: () => shell.yieldFocusToSidebar(),
+  });
+
   constructor(readonly options: LauncherOptions) {}
 
   onFocus(lastInput: InputEvent | null): void {
+    this.wheel.reset();
     if (!this.folder) this.likely = null;
     this.grid.onFocus(lastInput);
     this.folder?.onFocus(lastInput);
@@ -149,6 +163,11 @@ class LauncherGridLayer implements Layer {
   /** The top grid's cells, computed fresh from the folder state. */
   private entries(): LauncherGridEntry[] {
     const apps = this.options.apps();
+    return [...this.likelyCells(apps), ...this.sortedEntries(apps)];
+  }
+
+  /** The folders and the apps in none, by name. */
+  private sortedEntries(apps: readonly LauncherAppEntry[]): LauncherGridEntry[] {
     const byAppId = new Map(apps.map((app) => [app.appId, app]));
     const assignments = getFolderAssignments();
     const entries: LauncherGridEntry[] = [];
@@ -162,7 +181,7 @@ class LauncherGridLayer implements Layer {
     for (const app of apps) {
       if (!assignments[app.appId]) entries.push(appCell(app));
     }
-    return [...this.likelyCells(apps), ...entries.sort((a, b) => a.label.localeCompare(b.label))];
+    return entries.sort((a, b) => a.label.localeCompare(b.label));
   }
 
   /**
@@ -256,7 +275,7 @@ class LauncherGridLayer implements Layer {
    * so anywhere else the menu falls back to just the defaults.
    */
   menuItems(): MenuItem[] {
-    const entry = this.folder ? this.folder.selectedApp : this.grid.selectedItem;
+    const entry = stereoInterface() ? this.wheel.selectedApp : this.folder ? this.folder.selectedApp : this.grid.selectedItem;
     if (!entry || entry.kind !== "app") return [];
     const app = this.options.apps().find((candidate) => candidate.appId === entry.appId);
     const cardAppId = app?.cardAppId;
@@ -350,6 +369,10 @@ class LauncherGridLayer implements Layer {
   paint(ctx: LayerContext): GrayImage {
     const { width, height, padding } = ctx.stack.getBaseSize();
     const image = new GrayImage(width, height, 0);
+    if (stereoInterface()) {
+      this.wheel.paint(image);
+      return image;
+    }
     // The grid scrolls, so it runs to the window's top and bottom edges, the
     // padding suggested for them inside it: its end rows keep clear of a
     // border there, and a row cut off for scrolling meets the border rather
@@ -371,11 +394,13 @@ class LauncherGridLayer implements Layer {
   }
 
   async handleInput(event: InputEvent, ctx: LayerContext): Promise<void> {
-    await this.grid.handleInput(event, ctx);
+    if (stereoInterface()) await this.wheel.handleInput(event);
+    else await this.grid.handleInput(event, ctx);
   }
 
   /** A touch on the phone's mirror opens the cell under it. */
   async hitTest(x: number, y: number, ctx: LayerContext): Promise<boolean> {
+    if (stereoInterface()) return await this.wheel.hitTest(x, y);
     return await this.grid.hitTest(x, y, ctx);
   }
 }

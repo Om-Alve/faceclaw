@@ -29,6 +29,7 @@ import { shell } from "../shell/shell";
 import {
   anthropicApiKeySetting,
   appSwitcherPositionSetting,
+  interfaceStyleSetting,
   statusBarPositionSetting,
   statusBarVisibilitySetting,
   windowBorderSetting,
@@ -102,6 +103,7 @@ import {
   watchSoundEffectsSetting,
   watchVibrateOnInputSetting,
 } from "../dashboard-settings";
+import { stereoInterface } from "../interface-style";
 import { watchAppInstall } from "../../native/watch-app-install";
 import { wearBridge } from "../../native/wear-bridge";
 import { WAKE_GESTURES } from "../../g2/wake-gestures";
@@ -405,12 +407,14 @@ function gestureRows(): () => MenuItem[] {
 
 /**
  * The Customization rows, as a function of the current settings: the same
- * array while the switcher position stays put, so the panel's menu sees a
+ * array while the interface and the switcher position stay put, so the panel's menu sees a
  * stable list between paints.
  */
 function customizationRows(): () => MenuItem[] {
   // Opens the modal font picker (face, weight, size) for UI text.
   const font = uiFontPickerMenuItem();
+  // Stereo or Classic: the rest of the layout rows are Classic's, but depth.
+  const style = enumSettingMenuItem(interfaceStyleSetting);
   // Left / right / bottom edge, or popup; the dashboard controller moves or
   // resizes windows on change.
   const position = enumSettingMenuItem(appSwitcherPositionSetting);
@@ -439,10 +443,12 @@ function customizationRows(): () => MenuItem[] {
     // Miles or kilometers: Weather's wind speed and Navigate's distances.
     enumSettingMenuItem(distanceUnitSetting),
   ];
-  const bottomRows = [font, position, depth, statusBar, windowBorder, ...rest];
-  const popupRows = [font, position, depth, statusBar, statusBarVisibility, windowBorder, ...rest];
-  const sideRows = [font, position, ...rest];
+  const stereoRows = [style, font, depth, ...rest];
+  const bottomRows = [style, font, position, depth, statusBar, windowBorder, ...rest];
+  const popupRows = [style, font, position, depth, statusBar, statusBarVisibility, windowBorder, ...rest];
+  const sideRows = [style, font, position, ...rest];
   return () => {
+    if (stereoInterface()) return stereoRows;
     switch (appSwitcherPositionSetting.get()) {
       case "bottom":
         return bottomRows;
