@@ -20,12 +20,12 @@ function load(file, deps, globals = {}) {
 function dialog({ autoSend = false, deferred = true, synchronousFinal, isIOS = false, handsFree = false,
   heldPress = false, finishOnClick = false, releaseEndsCapture, apiKey = 'key' } = {}) {
   const listeners = new Set(), timers = new Map(), sent = [], refinements = [];
-  let complete, timerId = 0, starts = 0, frame, speechEnd, endpointing;
+  let closed = false, status, complete, timerId = 0, starts = 0, frame, speechEnd, endpointing;
   let completion = new Promise(resolve => { complete = resolve; });
   const { VoiceInputLayer } = load('app/ui/shell/voice-input.ts', {
     '../../native/voice-control': { voiceControlBridge: {
       onTranscript(cb) { listeners.add(cb); return () => listeners.delete(cb); },
-      onStatus() { return () => {}; },
+      onStatus(cb) { status = cb; return () => {}; },
       onSpeechEnd(cb) { speechEnd = cb; return () => { speechEnd = null; }; },
       cancelPushToTalk() {},
     } },
@@ -39,11 +39,11 @@ function dialog({ autoSend = false, deferred = true, synchronousFinal, isIOS = f
     },
   }, {
     global: { isIOS },
-    setTimeout(cb) { const id = ++timerId; timers.set(id, cb); return id; },
+    setTimeout(cb, ms) { const id = ++timerId; timers.set(id, {cb, ms}); return id; },
     clearTimeout(id) { timers.delete(id); },
   });
-  const transcript = (text, isFinal = false) => { for (const cb of [...listeners]) cb({ text, isFinal }); };
-  const layer = new VoiceInputLayer({ autoSend, handsFree, heldPress, finishOnClick, releaseEndsCapture, onClosed() {}, dismiss: () => layer.onRemoved(),
+  const transcript = (text, isFinal = false, extra = {}) => { for (const cb of [...listeners]) cb({ text, isFinal, ...extra }); };
+  const layer = new VoiceInputLayer({ autoSend, handsFree, heldPress, finishOnClick, releaseEndsCapture, onClosed() { closed = true; }, dismiss: () => layer.onRemoved(),
     actions: { requestRender() {}, startVoiceCapture(value) { starts++; endpointing = value; }, stopVoiceCapture() {
       if (synchronousFinal) transcript(synchronousFinal, true);
       return deferred ? completion : undefined;
@@ -51,11 +51,11 @@ function dialog({ autoSend = false, deferred = true, synchronousFinal, isIOS = f
     sendTargets: [{ id: 'send', label: 'Send', onSend: text => sent.push(text) }],
   });
   layer.startCapture();
-  return { layer, sent, refinements, transcript, starts: () => starts,
+  return { layer, closed: () => closed, status: message => status({status: message, failed:true, listening:false, detail:"Check phone"}), sent, refinements, transcript, starts: () => starts,
     endpoint: () => speechEnd?.(), endpointing: () => endpointing,
     input: type => layer.handleInput({ type }, {}),
     frame() { layer.paint({}, () => ({})); return frame; },
-    timeout() { for (const [id, cb] of [...timers]) { timers.delete(id); cb(); } },
+    timeout(limit = Infinity) { for (const [id, {cb, ms}] of [...timers]) { if (ms > limit) continue; timers.delete(id); cb(); } },
     async complete() { complete(); await completion; await Promise.resolve(); },
     nextCapture() { completion = new Promise(resolve => { complete = resolve; }); },
     timers: () => timers.size,
@@ -166,7 +166,7 @@ test('a hold respects the Continue key requirement and cannot interrupt an autom
     env.input('long-press'); env.layer.pressReleased();
     assert.equal(env.starts(), 1);
     env.timeout();
-    assert.deepEqual(env.sent, options.autoSend ? ['original'] : []);
+    assert.deepEqual(env.sent, []);
   }
 });
 
@@ -205,11 +205,11 @@ test('failed or empty native captures return to the menu without sending', async
   assert.equal(env.frame().status, 'Send, continue, or discard?');
 });
 
-test('cloud fallback and a synchronous final still send exactly once', () => {
+test('only a synchronous final can send, timeout leaves the partial for review', () => {
   for (const synchronousFinal of [undefined, 'complete']) {
     const env = dialog({ autoSend: true, deferred: false, synchronousFinal });
     env.transcript('partial'); env.layer.endCapture(); env.timeout();
-    assert.deepEqual(env.sent, [synchronousFinal ?? 'partial']);
+    assert.deepEqual(env.sent, synchronousFinal ? ['complete'] : []);
   }
 });
 
@@ -356,3 +356,90 @@ for (const [name, options, finish] of [
     }
   });
 }
+
+test('cloud recognition waits through Whisper retries and never auto-sends a fallback', () => {
+  for (const partial of ['', 'draft']) {
+    const env = dialog({autoSend: true, deferred: false});
+    env.transcript(partial); env.layer.endCapture(); env.timeout(26000);
+    assert.deepEqual(env.sent, []);
+    assert.match(env.frame().status, /Finishing/);
+    env.transcript('complete', true);
+    assert.deepEqual(env.sent, ['complete']);
+  }
+  for (const result of [null, '', 'draft']) {
+    const env = dialog({autoSend: true, deferred: false});
+    env.transcript('draft'); env.layer.endCapture();
+    if (result !== null) env.transcript(result, true, { provisional: !!result });
+    env.timeout(); env.transcript('too late', true);
+    assert.deepEqual(env.sent, []);
+    if (result !== '') assert.equal(env.frame().text, 'draft');
+  }
+});
+test('unconfirmed edits never reach refinement', async () => {
+  const env = await continuation();
+  env.transcript('unfinished'); await env.complete(); env.timeout();
+  assert.equal(env.refinements.length, 0);
+  assert.match(env.frame().text, /five minutes/);
+});
+
+test('rejected speaker cannot leave words in a message or voice edit', async () => {
+  for (const env of [dialog({autoSend:true}), await continuation()]) {
+    env.transcript('stranger'); env.layer.endCapture();
+    env.transcript('', true, { rejected: true }); await env.complete(); env.timeout();
+    assert.deepEqual(env.sent, []);
+    assert.equal(env.refinements.length, 0);
+    assert.doesNotMatch(env.frame().text, /stranger/);
+    assert.match(env.frame().status, /enrolled voice/);
+  }
+});
+test('Android marks the rejected transcript explicitly', () => {
+  const {bridge, controller} = androidBridge();
+  bridge.startPushToTalk({provider:'onboard'});
+  bridge.verificationActive = true;
+  const events = [];
+  bridge.onTranscript(e => events.push(e));
+  controller.listener.onSpeakerVerified(false, 0);
+  controller.listener.onTranscript('stranger', true);
+  assert.equal(events.at(-1).rejected, true);
+  assert.equal(events.at(-1).text, '');
+});
+
+test('capture failures survive release, late transcripts and timeouts', () => {
+  for (const after of [true, false]) {
+    const env = dialog({autoSend:true, deferred:false});
+    if (after) env.layer.endCapture();
+    env.status('Microphone access denied.');
+    env.layer.endCapture(); env.transcript('late', true); env.timeout();
+    assert.deepEqual(env.sent, []);
+    assert.equal(env.frame().status, 'Microphone access denied.');
+    assert.equal(env.frame().text, 'Check phone');
+  }
+});
+
+test('hands-free silence closes after a notice, review protects only real drafts', () => {
+  for (const handsFree of [true, false]) {
+    for (const text of ['', 'keep']) {
+      const env = dialog({handsFree, deferred:false});
+      assert.equal(env.layer.keepsScreenOn, true);
+      env.layer.endCapture(); env.transcript(text, true);
+      assert.equal(env.closed(), false);
+      assert.equal(env.layer.keepsScreenOn, !!text || handsFree);
+      env.timeout();
+      assert.equal(env.closed(), handsFree && !text);
+    }
+  }
+});
+
+test('review starts at the first page and supports menu and swipes', () => {
+  const env = dialog({deferred:false});
+  env.transcript('long message', true); env.layer.endCapture();
+  const frame = env.frame();
+  assert.equal(frame.pageIndex, 0);
+  frame.onPageInfo({page:0, pages:3});
+  env.input('swipe-left');
+  assert.equal(env.frame().pageIndex, 1);
+  const menu = env.frame().menu;
+  menu.select(menu.items.findIndex(row => row.label.startsWith('Next page')));
+  env.input('click');
+  assert.equal(env.frame().pageIndex, 2);
+});

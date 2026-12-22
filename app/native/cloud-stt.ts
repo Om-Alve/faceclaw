@@ -10,6 +10,8 @@
 export type CloudSttTranscriptEvent = {
   text: string;
   isFinal: boolean;
+  /** A segment closed with unconfirmed words. Keep for review only. */
+  provisional?: boolean;
   /** Optional presentation for Transcribe only; dictation uses plain text. */
   transcribeText?: string;
   paragraphBreakAfter?: boolean;

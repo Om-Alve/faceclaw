@@ -31,6 +31,9 @@ export class RayNeoFlashViewModel extends Observable {
   private phase: Phase = "intro";
   private readonly install: boolean;
   private readonly fromOnboarding: boolean;
+  private readonly autoReconnectWasSuppressed: boolean;
+  private flashTouched = false;
+  private reconnectRestored = false;
   private pkg: BuiltRayNeoPackage | null = null;
   private flasher: RayNeoFlasher | null = null;
   private generation = 0;
@@ -43,12 +46,18 @@ export class RayNeoFlashViewModel extends Observable {
   busy = false;
   progress = 0;
 
-  constructor(options?: { mode?: "install" | "uninstall"; fromOnboarding?: boolean; autoStart?: boolean }) {
+  constructor(options?: {
+    mode?: "install" | "uninstall";
+    fromOnboarding?: boolean;
+    autoStart?: boolean;
+    autoReconnectWasSuppressed?: boolean;
+  }) {
     super();
     this.install = options?.mode !== "uninstall";
     this.fromOnboarding = options?.fromOnboarding ?? true;
     // The flash needs the glasses to itself: the main page must not dial them until it is over.
-    suppressAutoReconnect();
+    const wasSuppressedBeforePage = suppressAutoReconnect();
+    this.autoReconnectWasSuppressed = options?.autoReconnectWasSuppressed ?? wasSuppressedBeforePage;
     this.headline = this.install ? "Install Faceclaw's Firmware" : "Back to RayNeo's Firmware";
     this.status = this.install
       ? "Faceclaw will download RayNeo's firmware, add its own changes, check the result, and install it on your glasses.\n\n" +
@@ -145,6 +154,7 @@ export class RayNeoFlashViewModel extends Observable {
   }
 
   private async flash(address: string, live: () => boolean): Promise<RayNeoFirmwareReport> {
+    this.flashTouched = true;
     const pkg = this.pkg!;
     const flasher = new RayNeoFlasher({
       address,
@@ -203,8 +213,11 @@ export class RayNeoFlashViewModel extends Observable {
     }
     removeRayNeoPackage();
     this.pkg = null;
-    // The glasses are ready for the main page to connect to.
-    resumeAutoReconnect();
+    if (this.install) {
+      // The glasses are ready for the main page to connect to. (After an
+      // uninstall they run RayNeo's firmware, so stay manually disconnected.)
+      resumeAutoReconnect();
+    }
     this.setBusy(false);
     this.setProgress(100);
     this.setPhase("flashed");
@@ -228,6 +241,7 @@ export class RayNeoFlashViewModel extends Observable {
 
   private leave(): void {
     this.teardown();
+    this.restoreAutoReconnectIfUntouched();
     const frame = Frame.topmost();
     if (this.fromOnboarding && frame?.canGoBack()) {
       frame.goBack();
@@ -243,6 +257,15 @@ export class RayNeoFlashViewModel extends Observable {
   dispose(): void {
     this.disposed = true;
     this.teardown();
+    this.restoreAutoReconnectIfUntouched();
+  }
+
+  private restoreAutoReconnectIfUntouched(): void {
+    if (this.reconnectRestored || this.flashTouched) return;
+    this.reconnectRestored = true;
+    if (!this.autoReconnectWasSuppressed) {
+      resumeAutoReconnect();
+    }
   }
 
   private teardown(): void {

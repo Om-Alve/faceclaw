@@ -1,3 +1,4 @@
+import { approvalDeadline } from "../../assistant/background-tasks";
 import { stripHudMarkdown, paginateHudLines } from "../../assistant/hud-text";
 import type { GrayImage, UiFont } from "../../graphics/image";
 import { truncateText, wrapText } from "../../graphics/textwrap";
@@ -92,7 +93,7 @@ type SurfaceStackEntry = {
 
 export type AgentSurfaceLayerCallbacks = {
   /** The user acted on a surface; `source` is who drew it. */
-  onInteract: (event: AgentSurfaceInteraction, source: AgentSurfaceSource) => void;
+  onInteract: (event: AgentSurfaceInteraction, source: AgentSurfaceSource) => boolean | void;
   /** A timed card's auto-cancel countdown reached zero (never auto-confirms). */
   onExpired?: (meta: AgentSurfaceDraftMeta, source: AgentSurfaceSource) => void;
   /** The user long-pressed a voice-editable approval card to revise the draft. */
@@ -282,9 +283,7 @@ export class AgentSurfaceLayer implements Layer {
     const checked = new Map<string, boolean>();
     if (spec.kind === "checklist") for (const item of spec.items) checked.set(item.id, item.checked === true);
     const nowMs = this.now();
-    const expiresAtMs = spec.kind === "card" && typeof spec.expiresInSec === "number"
-      ? nowMs + spec.expiresInSec * MS_PER_SECOND
-      : null;
+    const expiresAtMs = approvalDeadline(spec, nowMs);
     return {
       spec,
       source,
@@ -322,9 +321,7 @@ export class AgentSurfaceLayer implements Layer {
     if (nextDraft !== prevDraft || (!nextDraft && previousExpiry !== nextExpiry)) {
       entry.pageIndex = 0;
       entry.consumedDraft = false;
-      entry.expiresAtMs = spec.kind === "card" && typeof spec.expiresInSec === "number"
-        ? this.now() + spec.expiresInSec * MS_PER_SECOND
-        : null;
+      entry.expiresAtMs = approvalDeadline(spec, this.now());
     }
     // A tap on its way was meant for what the card said before.
     entry.shownAtMs = this.now();
@@ -707,16 +704,17 @@ export class AgentSurfaceLayer implements Layer {
         if (!cancelling && this.isArming(entry)) return;
         if (isApprovalCardSurface(spec) && this.callbacks.canAnswer?.() === false) return;
         if (spec.draftId) entry.consumedDraft = true;
-        if (spec.draftId || spec.armDelayMs) this.callbacks.onRetire?.(spec);
         approvedDraft = !cancelling && Boolean(spec.draftId || spec.armDelayMs);
       }
-      this.emit(entry, {
+      const accepted = this.emit(entry, {
         kind: "action",
         ...common,
         actionId: row.id,
         label: row.label,
         ...(approvedDraft ? { approvedDraft: true } : {}),
       });
+      if (!accepted) entry.consumedDraft = false;
+      else if (isApprovalCardSurface(spec)) this.callbacks.onRetire?.(spec);
     } else if (spec.kind === "list") {
       this.emit(entry, { kind: "select", ...common, itemId: row.id, label: row.label, index: entry.menu.selectedIndex ?? 0 });
     } else if (spec.kind === "checklist") {
@@ -733,8 +731,8 @@ export class AgentSurfaceLayer implements Layer {
     }
   }
 
-  private emit(entry: SurfaceStackEntry, event: AgentSurfaceInteraction): void {
-    this.callbacks.onInteract(event, entry.source);
+  private emit(entry: SurfaceStackEntry, event: AgentSurfaceInteraction): boolean {
+    return this.callbacks.onInteract(event, entry.source) !== false;
   }
 
   /** Step back to the surface underneath, closing the layer after the last. */

@@ -67,6 +67,7 @@ export class PairingViewModel extends Observable {
   private startedAtMs = 0;
   private advertisementCount = 0;
   private scanFailure = "";
+  private rowNotice: { rowId: string; message: string } | null = null;
 
   private _scanning = false;
   private _status = "";
@@ -158,6 +159,7 @@ export class PairingViewModel extends Observable {
       return;
     }
     this.scanFailure = "";
+    this.rowNotice = null;
     this.startedAtMs = Date.now();
     const started = this.discovery.startScan({
       onAdvertisement: (raw) => {
@@ -187,6 +189,7 @@ export class PairingViewModel extends Observable {
       this.refreshTimer = null;
     }
     this.discovery?.stopScan();
+    this.rowNotice = null;
     this.scanning = false;
     this.refresh();
   }
@@ -332,7 +335,9 @@ export class PairingViewModel extends Observable {
       const pair = this.aggregator.pairs().find((candidate) => candidate.id === row.id) ?? null;
       if (!pair) return;
       if (!row.canSelect) {
-        this.status = row.warning || `${row.modelTitle}: ${row.armsSummary}. Both arms must be heard before pairing.`;
+        const message = row.warning || `${row.modelTitle}: ${row.armsSummary}. Both arms must be heard before pairing.`;
+        this.rowNotice = { rowId: row.id, message };
+        this.status = message;
         return;
       }
       this.selectedPair = this.selectedPair?.id === pair.id ? null : pair;
@@ -341,6 +346,7 @@ export class PairingViewModel extends Observable {
       const ring = this.aggregator.rings().find((candidate) => candidate.id === row.id) ?? null;
       this.selectedRing = this.selectedRing?.id === ring?.id ? null : ring;
     }
+    this.rowNotice = null;
     this.refresh();
   };
 
@@ -460,7 +466,11 @@ export class PairingViewModel extends Observable {
   // --- rendering -------------------------------------------------------------
 
   private refresh(): void {
-    this.aggregator.prune(Date.now(), DEFAULT_STALE_AFTER_MS);
+    // Only expire unheard advertisements while actively listening; pausing
+    // freezes the discovered list so the user can inspect and tap rows at leisure.
+    if (this._scanning) {
+      this.aggregator.prune(Date.now(), DEFAULT_STALE_AFTER_MS);
+    }
     const pairs = this.aggregator.pairs();
     const rings = this.showRings ? this.aggregator.rings() : [];
     const rayneos = this.aggregator.rayneos();
@@ -508,8 +518,15 @@ export class PairingViewModel extends Observable {
       ),
     );
 
+    if (this.rowNotice) {
+      const noticeRow = this._glassesRows.find((row) => row.id === this.rowNotice!.rowId);
+      if (noticeRow?.canSelect) this.rowNotice = null;
+    }
+
     if (this.scanFailure) {
       this.status = `Scan failed: ${this.scanFailure}`;
+    } else if (this.rowNotice) {
+      this.status = this.rowNotice.message;
     } else if (!this._scanning) {
       this.status = "Scan paused.";
     } else {

@@ -95,8 +95,83 @@ const WORD_NUMBERS: Record<string, number> = {
   fortyfive: 45,
   fifty: 50,
   sixty: 60,
+  seventy: 70,
+  eighty: 80,
   ninety: 90,
 };
+
+const TENS_WORD_NUMBERS: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+
+const ONES_WORD_NUMBERS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+};
+
+const MINUTES_PER_HOUR = 60;
+const SECONDS_PER_MINUTE = 60;
+const HALF_HOUR_MINUTES = MINUTES_PER_HOUR / 2;
+const HALF_MINUTE_SECONDS = SECONDS_PER_MINUTE / 2;
+const MAX_TIMER_LABEL_WORDS = 4;
+const MIN_TIMER_LABEL_LENGTH = 2;
+const FRACTION_EPSILON = 1e-6;
+
+/** Words that signal a time expression, numeric modifier, or connector rather than a timer label. */
+const NON_LABEL_WORDS = new Set([
+  // Time units
+  "second", "seconds", "sec", "secs", "s",
+  "minute", "minutes", "min", "mins", "m",
+  "hour", "hours", "hr", "hrs", "h",
+  "day", "days", "week", "weeks", "month", "months", "year", "years",
+  "ms", "millisecond", "milliseconds", "moment", "moments",
+  // Relative times, schedules, and clock words
+  "now", "today", "tomorrow", "tonight", "yesterday",
+  "morning", "afternoon", "evening", "night", "midnight", "noon", "midday", "dawn", "dusk",
+  "am", "pm", "oclock", "clock", "time",
+  "early", "late", "later", "earlier", "soon", "sooner", "ago",
+  "daily", "weekly", "hourly", "monthly", "yearly",
+  "weekday", "weekdays", "weekend", "weekends", "everyday", "forever", "always",
+  // Days of the week
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
+  // Months
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+  "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+  // Quantities, fractions, and ordinals
+  "zero", "oh", "half", "halves", "quarter", "quarters", "third", "thirds", "fourth", "fourths",
+  "hundred", "thousand", "dozen", "couple", "few", "several", "both",
+  "once", "twice", "first", "fifth", "next", "last", "previous", "following", "other", "another",
+  // Connectors, modifiers, and timer/alarm keywords
+  "and", "or", "but", "plus", "minus", "with", "without", "except", "than", "then",
+  "until", "till", "before", "after", "from", "since", "by", "at", "on", "in",
+  "around", "about", "roughly", "approx", "approximately", "almost", "nearly",
+  "over", "under", "more", "less", "extra", "every", "each", "per",
+  "starting", "ending", "beginning", "repeating", "repeat", "recurring",
+  "when", "while", "if", "as", "to", "of", "into", "onto", "up", "down", "off", "out",
+  "hence", "left", "remaining", "ish", "maybe", "please",
+  "for", "called", "named", "labeled",
+  "alarm", "timer", "timers", "stopwatch", "reminder", "remind", "snooze", "wake",
+]);
+
+const TRAILING_LABEL_STOPWORDS = new Set([
+  "a", "an", "the", "my", "your", "his", "her", "its", "this", "that", "it", "me", "us", "them",
+]);
 
 /** Brightness step used for relative voice commands ("brighter" / "dimmer"). */
 const BRIGHTNESS_RELATIVE_STEP = 20;
@@ -529,63 +604,270 @@ function matchTimerFastPath(text: string): FastPathMatch | null {
   return null;
 }
 
+type DurationUnit = "h" | "m" | "s";
+
+function parseUnitToken(raw: string): DurationUnit {
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("h")) return "h";
+  if (lower.startsWith("m")) return "m";
+  return "s";
+}
+
+function matchNumberAt(
+  input: string,
+  allowArticle: boolean,
+): { value: number; length: number; isWord: boolean; isArticle: boolean } | null {
+  const digitMatch = /^(\d+(?:\.\d+)?)/.exec(input);
+  if (digitMatch) {
+    const value = Number(digitMatch[1]);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return { value, length: digitMatch[0].length, isWord: false, isArticle: false };
+  }
+
+  const compoundMatch =
+    /^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(one|two|three|four|five|six|seven|eight|nine))?\b/i.exec(
+      input,
+    );
+  if (compoundMatch) {
+    const tens = TENS_WORD_NUMBERS[compoundMatch[1]!.toLowerCase()]!;
+    const ones = compoundMatch[2] ? ONES_WORD_NUMBERS[compoundMatch[2].toLowerCase()]! : 0;
+    return { value: tens + ones, length: compoundMatch[0].length, isWord: true, isArticle: false };
+  }
+
+  const wordMatch = /^([a-z]+)\b/i.exec(input);
+  if (!wordMatch) return null;
+  const lowered = wordMatch[1]!.toLowerCase();
+  const isArticle = lowered === "a" || lowered === "an";
+  if (isArticle && !allowArticle) return null;
+  if (lowered in WORD_NUMBERS) {
+    return { value: WORD_NUMBERS[lowered]!, length: wordMatch[0].length, isWord: true, isArticle };
+  }
+  return null;
+}
+
+function validateTimerLabel(raw: string, hasIntroducer: boolean): string | null {
+  const candidate = raw.trim();
+  if (candidate.length < MIN_TIMER_LABEL_LENGTH) return null;
+  if (!/^[a-z][a-z '-]{0,23}$/i.test(candidate)) return null;
+  const words = candidate.split(/\s+/);
+  if (words.length > MAX_TIMER_LABEL_WORDS) return null;
+
+  const normalizedWords = words.map((w) => w.toLowerCase().replace(/['-]/g, ""));
+  if (!hasIntroducer && TRAILING_LABEL_STOPWORDS.has(normalizedWords[0]!)) return null;
+  if (TRAILING_LABEL_STOPWORDS.has(normalizedWords[normalizedWords.length - 1]!)) return null;
+
+  for (const word of normalizedWords) {
+    if (!word || NON_LABEL_WORDS.has(word)) return null;
+    if (word !== "a" && word !== "an" && word in WORD_NUMBERS) return null;
+  }
+  return candidate;
+}
+
+function normalizeDurationParts(
+  rawHours: number,
+  rawMinutes: number,
+  rawSeconds: number,
+): { hours: number; minutes: number; seconds: number } | null {
+  const hours = Math.floor(rawHours);
+  let minutes = rawMinutes + (rawHours - hours) * MINUTES_PER_HOUR;
+  const wholeMinutes = Math.floor(minutes + FRACTION_EPSILON);
+  const fracMinutes = minutes - wholeMinutes;
+  let seconds = rawSeconds;
+  if (Math.abs(fracMinutes) > FRACTION_EPSILON) {
+    minutes = Math.floor(minutes);
+    seconds += (rawMinutes + (rawHours - hours) * MINUTES_PER_HOUR - minutes) * SECONDS_PER_MINUTE;
+  } else {
+    minutes = wholeMinutes;
+  }
+
+  const roundedSeconds = Math.round(seconds);
+  if (Math.abs(seconds - roundedSeconds) > FRACTION_EPSILON) return null;
+  seconds = roundedSeconds;
+  if (hours === 0 && minutes === 0 && seconds === 0) return null;
+  return { hours, minutes, seconds };
+}
+
 function parseSetTimerUtterance(
   text: string,
 ): { hours: number; minutes: number; seconds: number; label?: string } | null {
   // Pattern A: "(set|start|create) (a|my)? timer (for)? <duration> (called/named/for <label>)?"
   let rest: string | null = null;
-  let inlineLabel = "";
+  let postLabel: string | null = null;
 
   const formA = /^(?:(?:set|start|create)\s+(?:a\s+|my\s+)?)?timer\s+(?:for\s+)?(.+)$/i.exec(text);
   if (formA) {
     rest = formA[1]!.trim();
   } else {
-    // Pattern B: "(set|start)? (a|an)? <duration> (<label>)? timer"
-    const formB = /^(?:(?:set|start|create)\s+)?(?:an?\s+)?(.+?)\s+timer(?:\s+(?:for|called|named)\s+(.+))?$/i.exec(text);
+    // Pattern B: "(set|start)? (a|an)? <duration> (<label>)? timer (for/called/named <label>)?"
+    // Keep "a"/"an" when it directly quantifies a unit ("an hour timer", "a minute and a half timer").
+    const formB =
+      /^(?:(?:set|start|create)\s+)?(?:an?\s+(?!hours?\b|hrs?\b|minutes?\b|mins?\b|seconds?\b|secs?\b))?(.+?)\s+timer(?:\s+(?:for|called|named|labeled)\s+(.+))?$/i.exec(
+        text,
+      );
     if (formB) {
       rest = formB[1]!.trim();
-      if (formB[2]) inlineLabel = formB[2].trim();
+      if (formB[2]) postLabel = formB[2].trim();
     }
   }
   if (!rest) return null;
 
-  // Handle "half an hour"
-  const normalizedRest = rest.replace(/\bhalf\s+an?\s+hour\b/i, "30 minutes");
-
-  const durationRe =
-    /^((?:(?:[a-z]+|\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b(?:\s*(?:and|,)?\s*)?)+)(.*)$/i;
-  const matched = durationRe.exec(normalizedRest);
-  if (!matched) return null;
-
-  const durationChunk = matched[1]!.trim();
-  const tail = matched[2]!.trim();
-
   let hours = 0;
   let minutes = 0;
   let seconds = 0;
-  const partRe = /([a-z]+|\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/gi;
-  let part: RegExpExecArray | null;
+  const seenUnits = new Set<DurationUnit>();
+  let lastUnit: DurationUnit | null = null;
+  let sawHalf = false;
   let count = 0;
-  while ((part = partRe.exec(durationChunk)) !== null) {
-    const value = parseSmallNumber(part[1]!);
-    if (value === null || value <= 0) return null;
-    const unit = part[2]!.toLowerCase();
-    if (unit.startsWith("h")) hours += value;
-    else if (unit.startsWith("m")) minutes += value;
-    else seconds += value;
-    count++;
+  let pos = 0;
+
+  // Standalone "half an hour", "a half hour", "half a minute"
+  const standaloneHalf = /^(?:a\s+)?half\s+(?:an?\s+)?(hours?|hrs?|minutes?|mins?)\b/i.exec(rest);
+  if (standaloneHalf) {
+    const unit = parseUnitToken(standaloneHalf[1]!);
+    if (unit === "h") {
+      minutes += HALF_HOUR_MINUTES;
+      seenUnits.add("h");
+      seenUnits.add("m");
+      lastUnit = "m";
+    } else {
+      seconds += HALF_MINUTE_SECONDS;
+      seenUnits.add("m");
+      seenUnits.add("s");
+      lastUnit = "s";
+    }
+    sawHalf = true;
+    count = 1;
+    pos = standaloneHalf[0].length;
+  } else {
+    while (pos < rest.length) {
+      let cur = pos;
+      if (count > 0) {
+        const sep = /^(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s+)/i.exec(rest.slice(pos));
+        if (!sep) break;
+        cur = pos + sep[0].length;
+      }
+
+      const slice = rest.slice(cur);
+
+      // "<N> and a half hours|minutes" (e.g. "2 and a half hours", "one and a half minutes")
+      const mixedNum = matchNumberAt(slice, false);
+      if (mixedNum && Number.isInteger(mixedNum.value)) {
+        const mixedHalf = /^\s+and\s+a\s+half\s+(hours?|hrs?|minutes?|mins?)\b/i.exec(
+          slice.slice(mixedNum.length),
+        );
+        if (mixedHalf) {
+          const unit = parseUnitToken(mixedHalf[1]!);
+          const subUnit: DurationUnit = unit === "h" ? "m" : "s";
+          if (seenUnits.has(unit) || seenUnits.has(subUnit)) return null;
+          if (unit === "h") {
+            hours += mixedNum.value;
+            minutes += HALF_HOUR_MINUTES;
+          } else {
+            minutes += mixedNum.value;
+            seconds += HALF_MINUTE_SECONDS;
+          }
+          seenUnits.add(unit);
+          seenUnits.add(subUnit);
+          lastUnit = subUnit;
+          sawHalf = true;
+          count++;
+          pos = cur + mixedNum.length + mixedHalf[0].length;
+          continue;
+        }
+      }
+
+      // Standard "<num> <unit>" optionally followed by "and a half"
+      const num = matchNumberAt(slice, true);
+      if (num) {
+        const afterNum = slice.slice(num.length);
+        const unitMatch = num.isArticle
+          ? /^\s+(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/i.exec(afterNum)
+          : num.isWord
+            ? /^\s+(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/i.exec(afterNum)
+            : /^\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/i.exec(afterNum);
+        if (unitMatch) {
+          const unit = parseUnitToken(unitMatch[1]!);
+          if (seenUnits.has(unit)) return null;
+          if (unit === "h") hours += num.value;
+          else if (unit === "m") minutes += num.value;
+          else seconds += num.value;
+          seenUnits.add(unit);
+          lastUnit = unit;
+          count++;
+          pos = cur + num.length + unitMatch[0].length;
+
+          // "<N> hour(s)|minute(s) and a half"
+          if (Number.isInteger(num.value) && (unit === "h" || unit === "m")) {
+            const subUnit: DurationUnit = unit === "h" ? "m" : "s";
+            if (!seenUnits.has(subUnit)) {
+              const trailingHalf = /^\s+and\s+a\s+half\b/i.exec(rest.slice(pos));
+              if (trailingHalf) {
+                if (unit === "h") minutes += HALF_HOUR_MINUTES;
+                else seconds += HALF_MINUTE_SECONDS;
+                seenUnits.add(subUnit);
+                lastUnit = subUnit;
+                sawHalf = true;
+                pos += trailingHalf[0].length;
+              }
+            }
+          }
+          continue;
+        }
+      }
+
+      // Implied sub-unit after hours or minutes (e.g. "2 hours 30", "5 minutes 30", "one hour thirty")
+      if (
+        count > 0 &&
+        !sawHalf &&
+        ((lastUnit === "h" && !seenUnits.has("m")) || (lastUnit === "m" && !seenUnits.has("s")))
+      ) {
+        const subNum = matchNumberAt(slice, false);
+        if (subNum && Number.isInteger(subNum.value)) {
+          const afterSub = slice.slice(subNum.length);
+          const endsCleanly = afterSub.length === 0 || /^\s/.test(afterSub);
+          const limit = lastUnit === "h" ? MINUTES_PER_HOUR : SECONDS_PER_MINUTE;
+          if (endsCleanly && subNum.value >= 1 && subNum.value < limit) {
+            if (lastUnit === "h") {
+              minutes += subNum.value;
+              seenUnits.add("m");
+              lastUnit = "m";
+            } else {
+              seconds += subNum.value;
+              seenUnits.add("s");
+              lastUnit = "s";
+            }
+            count++;
+            pos = cur + subNum.length;
+            break;
+          }
+        }
+      }
+
+      break;
+    }
   }
+
   if (count === 0) return null;
 
-  let label = inlineLabel;
-  if (tail) {
-    const tailLabel = /^(?:(?:for|called|named|labeled)\s+)?([a-z0-9][a-z0-9 '-]{0,23})$/i.exec(tail);
-    if (!tailLabel) return null; // Trailing words look too complex/ambiguous -> fall back to LLM.
-    label = tailLabel[1]!.trim();
-  }
-  if (label && label.split(/\s+/).length > 4) return null;
+  const normalized = normalizeDurationParts(hours, minutes, seconds);
+  if (!normalized) return null;
 
-  return { hours, minutes, seconds, ...(label ? { label } : {}) };
+  const tail = rest.slice(pos).trim();
+  if (tail && postLabel) return null;
+
+  let label = "";
+  if (postLabel) {
+    const valid = validateTimerLabel(postLabel, true);
+    if (!valid) return null;
+    label = valid;
+  } else if (tail) {
+    const intro = /^(?:for|called|named|labeled)\s+(.+)$/i.exec(tail);
+    const valid = intro ? validateTimerLabel(intro[1]!, true) : validateTimerLabel(tail, false);
+    if (!valid) return null;
+    label = valid;
+  }
+
+  return { ...normalized, ...(label ? { label } : {}) };
 }
 
 function parseSmallNumber(raw: string): number | null {
@@ -621,7 +903,7 @@ function matchMusicFastPath(text: string): FastPathMatch | null {
         return {
           ...res,
           quickActions: [
-            { kind: "utterance", id: "music-toggle", label: "Play / Pause", utterance: "pause music" },
+            { kind: "utterance", id: "music-toggle", label: "Play / Pause", utterance: "toggle playback" },
             { kind: "utterance", id: "music-next", label: "Next track", utterance: "next track" },
           ],
         };
@@ -636,8 +918,14 @@ function matchMusicFastPath(text: string): FastPathMatch | null {
       domain: "music",
       immediateStatus: verb,
       execute: async (registry) => {
-        const target = /^(?:pause|stop)/i.test(text) ? "paused"
-          : /^(?:resume|unpause|play)\s+(?!pause)/i.test(text) ? "playing" : undefined;
+        const isToggle = /^(?:play\s*\/?\s*pause|toggle\s+(?:music|playback))$/i.test(text);
+        const target = isToggle
+          ? undefined
+          : /^(?:pause|stop)/i.test(text)
+            ? "paused"
+            : /^(?:resume|unpause|play)\b/i.test(text)
+              ? "playing"
+              : undefined;
         const res = await callRegistryTool(registry, "media.play_pause", target ? { target } : {});
         if (res.fallbackToModel) return res;
         return {
@@ -665,7 +953,7 @@ function matchMusicFastPath(text: string): FastPathMatch | null {
           ...res,
           quickActions: res.ok
             ? [
-                { kind: "utterance", id: "music-toggle", label: "Play / Pause", utterance: "pause music" },
+                { kind: "utterance", id: "music-toggle", label: "Play / Pause", utterance: "toggle playback" },
                 { kind: "utterance", id: "music-next", label: "Next track", utterance: "next track" },
               ]
             : undefined,
@@ -687,7 +975,7 @@ function matchMusicFastPath(text: string): FastPathMatch | null {
           reply: result.ok ? result.content ?? "Went to the previous track." : result.error ?? "Can't go to the previous track.",
           quickActions: result.ok
             ? [
-                { kind: "utterance", id: "music-toggle", label: "Play / Pause", utterance: "pause music" },
+                { kind: "utterance", id: "music-toggle", label: "Play / Pause", utterance: "toggle playback" },
                 { kind: "utterance", id: "music-next", label: "Next track", utterance: "next track" },
               ]
             : undefined,

@@ -111,7 +111,7 @@ export class ReconnectingSttClient implements CloudSttClient {
   }
 
   private preservePartial(): void {
-    if (this.latest?.text.trim()) this.options.onTranscript({ ...this.latest, isFinal: true });
+    if (this.latest?.text.trim()) this.options.onTranscript({ ...this.latest, isFinal: true, provisional: true });
     this.latest = null;
   }
 

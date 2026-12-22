@@ -95,7 +95,7 @@ import { sameEdges } from "../ui/viewport";
 import { type ContinuousCaptureOptions, type LayerActions, type MicCount, type TextSettingsEditToggle, type TranscriptionChoice } from "../ui/layers";
 import { type KeyboardInputSession } from "../ui/shell/keyboard-input";
 import { typeIntoKeyboardDialog } from "../ui/shell/keyboard-typing";
-import { appSwitcherPositionSetting, glassesModelName, glassesTypeSetting, statusBarPositionSetting, statusBarVisibilitySetting, windowBorderSetting, getBrightnessPreferences, displayLayoutSetting, navigateDisplayLayoutSetting, terminalDisplayLayoutSetting, elevenLabsApiKeySetting, getStringSettingById, openAiApiKeySetting, nightscoutApiTokenSetting, firmwareDebugFlagsSetting, whisperServerApiKeySetting, whisperServerLanguageSetting, whisperServerModelSetting, whisperServerUrlSetting, lockScreenEnabledSetting, nightscoutSiteUrlSetting, onAnySettingChanged, previewColorSetting, effectiveRingConnectionMode, type RingConnectionMode, saveRecordingSetting, geminiApiKeySetting, sonioxApiKeySetting, screenTimeoutSetting, screenTimeoutSettingToMs, shouldPopUpNewNotification, suspendEvenHubWhenScreenOffSetting, voiceControlEnabledSetting, voiceProviderSetting, wakeWordActionSetting, type ConfigSettingString } from "../ui/dashboard-settings";
+import { appSwitcherPositionSetting, glassesModelName, glassesTypeSetting, statusBarPositionSetting, statusBarVisibilitySetting, windowBorderSetting, getBrightnessPreferences, displayLayoutSetting, navigateDisplayLayoutSetting, terminalDisplayLayoutSetting, elevenLabsApiKeySetting, getStringSettingById, openAiApiKeySetting, nightscoutApiTokenSetting, firmwareDebugFlagsSetting, whisperServerApiKeySetting, whisperServerLanguageSetting, whisperServerModelSetting, whisperServerUrlSetting, lockScreenEnabledSetting, nightscoutSiteUrlSetting, onAnySettingChanged, previewColorSetting, effectiveRingConnectionMode, type RingConnectionMode, saveRecordingSetting, geminiApiKeySetting, sonioxApiKeySetting, screenTimeoutSetting, screenTimeoutSettingToMs, shouldPopUpNewNotification, suspendEvenHubWhenScreenOffSetting, voiceProviderSetting, wakeWordActionSetting, type ConfigSettingString } from "../ui/dashboard-settings";
 import { isIgnoringBatteryOptimizations, requestIgnoreBatteryOptimizations } from "../native/battery-optimization";
 import {
   getInstalledEvenHubAppById,
@@ -465,6 +465,7 @@ class DashboardController {
         // surface, so their repaints go through the shell render path.
         requestRender: () => this.requestShellRender(),
       },
+      canShowNotifications: () => !this.glassesLocked && (this.phase === "connected" || this.isPreviewDisplayActive()),
       getScreenTimeoutMs: () =>
         this.glassesLocked ? LOCK_SCREEN_TIMEOUT_MS : screenTimeoutSettingToMs(screenTimeoutSetting.get()),
       requestShellRender: () => this.requestShellRender(),
@@ -990,7 +991,7 @@ class DashboardController {
   /** Enable the detector separately from the G2 lease that routes its events. */
   private syncVoiceWake(communicator = this.communicator): void {
     if (!communicator) return;
-    const enabled = voiceControlEnabledSetting.get() && wakeWordActionSetting.get() !== "off";
+    const enabled = wakeWordActionSetting.get() !== "off";
     if (this.voiceWakeSent === enabled) return;
     this.voiceWakeSent = enabled;
     void communicator.setVoiceWakeEnabled(enabled).catch((error) => {
@@ -2115,6 +2116,10 @@ class DashboardController {
       await this.injectSyntheticRingInput(MIRROR_TOUCH_GESTURES[kind], "watch");
       return;
     }
+    if (shell.onGlance()) {
+      await this.injectSyntheticRingInput("click", "watch");
+      return;
+    }
     const at = mirrorToPanelFraction(this.displayPreviewCrop, nx, ny);
     const x = Math.round(Math.min(1, Math.max(0, at.nx)) * screenWidth());
     const y = Math.round(Math.min(1, Math.max(0, at.ny)) * screenHeight());
@@ -3156,6 +3161,7 @@ class DashboardController {
 
   /** A posted notification waited out its popup delay: show it, if it is still there. */
   private popUpAndroidNotification(notificationKey: string): void {
+    if (!shell.canShowNotifications()) return;
     try {
       const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === notificationKey);
       if (!notification || !shouldPopUpNewNotification(notification.packageName)) return;

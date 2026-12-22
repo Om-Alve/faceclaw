@@ -983,14 +983,6 @@ export const dataCollectionSetting = new ConfigSettingEnum<DataCollectionLevel>(
     "options, and which kinds of API key are set (never the keys themselves).",
 });
 
-export const voiceControlEnabledSetting = new ConfigSettingBoolean({
-  id: "voice-control-enabled",
-  label: "Enable",
-  storageKey: "voice.enabled",
-  defaultValue: true,
-  description: "Master switch for voice features, including wakeword detection and voice input.",
-});
-
 export const firmwareDebugFlagsSetting = new ConfigSettingBoolean({
   id: "firmware-debug-flags",
   label: "Firmware debug flags",

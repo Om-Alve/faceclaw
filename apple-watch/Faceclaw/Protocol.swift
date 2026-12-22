@@ -117,6 +117,8 @@ struct PhoneState: Equatable {
     var windows: [WindowEntry] = []
     var apps: [AppEntry] = []
     var remoteEnabled = true
+    /** False by default: clockwise moves to the previous item. */
+    var crownClockwiseNext = false
     /** Settings > Watch on the glasses; WatchPrefs and Haptics say what they do. */
     var vibrateOnInput = true
     var soundEffects = false
@@ -127,6 +129,11 @@ struct PhoneState: Equatable {
 
     /** Gestures have a display to act on, whether that's the glasses or the phone's preview. */
     var takesInput: Bool { connected || preview }
+
+    /** Scroll gesture for a crown turn (`clockwise` = positive detent delta). */
+    func crownGesture(clockwise: Bool) -> RingGesture {
+        clockwise == crownClockwiseNext ? .scrollDown : .scrollUp
+    }
 
     static func parse(_ json: String, updatedAt: Int64) -> PhoneState? {
         guard let o = parseObject(json) else { return nil }
@@ -159,6 +166,7 @@ struct PhoneState: Equatable {
         }
         state.apps = (o["apps"] as? [[String: Any]] ?? []).map(appEntry)
         state.remoteEnabled = o["remoteEnabled"] as? Bool ?? true
+        state.crownClockwiseNext = o["crownClockwiseNext"] as? Bool ?? false
         state.vibrateOnInput = o["vibrateOnInput"] as? Bool ?? true
         state.soundEffects = o["soundEffects"] as? Bool ?? false
         state.canUnlock = o["canUnlock"] as? Bool ?? true
@@ -219,6 +227,8 @@ struct AssistantMirror: Equatable {
     var phase = "idle"
     var text = ""
 
+    static let answerOnGlasses = "Answer is on the glasses."
+
     func applying(phase next: String, text nextText: String) -> AssistantMirror {
         switch next {
         case "thinking": return AssistantMirror(phase: "thinking", text: "")
@@ -228,6 +238,23 @@ struct AssistantMirror: Equatable {
         case "closed": return AssistantMirror(phase: "idle", text: text)
         default: return self
         }
+    }
+
+    /**
+     Reconcile the optimistic "thinking" state with the phone's ack for that query:
+     a refusal restores what was on screen before, and an accepted query with reply
+     mirroring off leaves "thinking" with the phone's notice (or a default).
+     */
+    func resolvingQueryAck(_ ack: Ack, previous: AssistantMirror, mirrorAssistant: Bool) -> AssistantMirror {
+        if !ack.ok {
+            return phase == "thinking" ? previous : self
+        }
+        if !mirrorAssistant || !ack.message.isEmpty {
+            if phase == "thinking" || (phase == "idle" && text.isEmpty) {
+                return AssistantMirror(phase: "idle", text: ack.message.isEmpty ? Self.answerOnGlasses : ack.message)
+            }
+        }
+        return self
     }
 }
 

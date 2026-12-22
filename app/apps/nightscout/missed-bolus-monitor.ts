@@ -43,6 +43,8 @@ function checkForMissedBolus(state: NightscoutState, ctx: AppContext): void {
   const cooldownMs = Number(nightscoutMissedBolusCooldownSetting.get()) * 60_000;
   // A last-alert time in the future means the clock moved back; don't let it block alerts.
   if (lastAlertMs <= nowMs && nowMs - lastAlertMs < cooldownMs) return;
+  // Locked or without a display nobody would see it: leave the cooldown for the next reading's alert.
+  if (!shell.canShowNotifications()) return;
   setStringSetting(LAST_ALERT_STORAGE_KEY, String(nowMs));
   ctx.appendLog(`missed-bolus alert: ${result.reason}`);
   const rise = result.rise;

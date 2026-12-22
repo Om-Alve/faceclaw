@@ -635,7 +635,9 @@ export class TimersLayer implements Layer {
   /** Aim the shell's text-entry dialog at a label, then open it. */
   private askForLabel(target: LabelTarget): void {
     this.labelTarget = target;
-    shell.startVoiceInput();
+    shell.startVoiceInput(() => {
+      if (this.labelTarget === target) this.labelTarget = null;
+    });
   }
 
   // -------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { isApprovalCardSurface, requestInWords, type AgentSurfaceSpec } from "./agent-surface";
+import { APPROVAL_EXPIRY_SEC, isApprovalCardSurface, requestInWords, type AgentSurfaceSpec } from "./agent-surface";
 
 /**
  * Durable store for assistant background tasks and pre-dispatch Hermes
@@ -53,6 +53,7 @@ export type BackgroundTaskRecord = {
   confirmationReason?: string;
   /** What the wearer is asked to confirm, where the instruction itself doesn't show it (a tap on a card). */
   preview?: string;
+  approvalExpiresAtMs?: number;
   createdAtMs: number;
   updatedAtMs: number;
   startedAtMs?: number;
@@ -161,6 +162,37 @@ export class BackgroundTaskStore {
   private readonly liveCancels = new Map<string, () => void>();
   private readonly listeners = new Set<() => void>();
   private sequence = 0;
+  private expiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private expireApprovals(): void {
+    const now = this.now();
+    let dirty = false;
+    for (const task of this.tasks) {
+      if (task.approvalExpiresAtMs === undefined || now < task.approvalExpiresAtMs) continue;
+      if (task.status === "awaiting_confirmation") {
+        task.status = "cancelled";
+        task.error = "Confirmation expired.";
+        task.updatedAtMs = task.finishedAtMs = now;
+      }
+      task.surface = null;
+      task.unread = false;
+      delete task.approvalExpiresAtMs;
+      dirty = true;
+    }
+    if (dirty) this.changed();
+  }
+
+  private scheduleExpiry(): void {
+    if (this.expiryTimer !== null) clearTimeout(this.expiryTimer);
+    const next = Math.min(...this.tasks.map(task => task.approvalExpiresAtMs ?? Infinity));
+    if (!Number.isFinite(next) || !this.listeners.size || typeof setTimeout !== "function") return;
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = null;
+      this.expireApprovals();
+      this.scheduleExpiry();
+    }, Math.max(0, next - this.now()));
+    (this.expiryTimer as unknown as { unref?: () => void }).unref?.();
+  }
 
   constructor(
     private readonly persist: (value: string) => void = () => {},
@@ -190,7 +222,11 @@ export class BackgroundTaskStore {
               record.error = INTERRUPTED_CONFIRMATION_ERROR;
               record.unread = true;
               recovered = true;
-            } else if (needsApproval(record) && draftExpired(record, ts)) {
+            } else if (record.status === "completed") {
+              bindDeadline(record);
+            }
+            if (record.approvalExpiresAtMs !== undefined && ts >= record.approvalExpiresAtMs) {
+              delete record.approvalExpiresAtMs;
               record.surface = null;
               record.unread = false;
               recovered = true;
@@ -210,11 +246,13 @@ export class BackgroundTaskStore {
 
   onChanged(listener: () => void): () => void {
     this.listeners.add(listener);
+    this.scheduleExpiry();
     return () => this.listeners.delete(listener);
   }
 
   /** Approvals first, then running tasks and recent results, newest first within each group. */
   list(): readonly BackgroundTaskRecord[] {
+    this.expireApprovals();
     return [...this.tasks].sort((a, b) => {
       const rankDiff = statusSortRank(a) - statusSortRank(b);
       if (rankDiff !== 0) return rankDiff;
@@ -223,6 +261,7 @@ export class BackgroundTaskStore {
   }
 
   get(id: string): BackgroundTaskRecord | null {
+    this.expireApprovals();
     return this.tasks.find((task) => task.id === id) ?? null;
   }
 
@@ -231,23 +270,28 @@ export class BackgroundTaskStore {
   }
 
   pendingConfirmationCount(): number {
+    this.expireApprovals();
     return this.tasks.filter((task) => task.status === "awaiting_confirmation").length;
   }
 
   /** Pending local confirmations plus unread completed tasks carrying a guarded approval card. */
   pendingApprovalCount(): number {
+    this.expireApprovals();
     return this.tasks.filter(needsApproval).length;
   }
 
   attentionCount(): number {
+    this.expireApprovals();
     return this.tasks.filter((task) => task.unread || !isTerminalTaskStatus(task.status)).length;
   }
 
   unreadCount(): number {
+    this.expireApprovals();
     return this.tasks.filter((task) => task.unread).length;
   }
 
   activeCount(): number {
+    this.expireApprovals();
     return this.tasks.filter((task) => task.status === "running" || task.status === "awaiting_confirmation").length;
   }
 
@@ -275,6 +319,7 @@ export class BackgroundTaskStore {
       ...(input.status === "running" ? { startedAtMs: input.startedAtMs ?? ts } : {}),
       unread: input.status === "awaiting_confirmation",
     };
+    bindDeadline(record);
     this.tasks.unshift(record);
     this.trim();
     this.changed();
@@ -294,10 +339,18 @@ export class BackgroundTaskStore {
     this.liveCancels.set(id, cancel);
   }
 
+  reportDispatchError(id: string, message: string): void {
+    const task = this.get(id);
+    if (!task) return;
+    task.error = message;
+    this.changed();
+  }
+
   requestRetryConfirmation(id: string, reason: string): boolean {
     const task = this.get(id);
     if (!task || !isTerminalTaskStatus(task.status) || task.status === "completed") return false;
     task.status = "awaiting_confirmation";
+    bindDeadline(task, this.now());
     task.confirmationReason = reason;
     task.error = undefined;
     task.startedAtMs = undefined;
@@ -327,6 +380,7 @@ export class BackgroundTaskStore {
     if (!task) return null;
     const ts = this.now();
     if (task.status !== "running") task.startedAtMs = ts;
+    delete task.approvalExpiresAtMs;
     task.status = "running";
     if (options.hermesSessionId) task.hermesSessionId = options.hermesSessionId;
     if (options.background !== undefined) task.background = options.background;
@@ -350,6 +404,7 @@ export class BackgroundTaskStore {
     this.liveCancels.delete(id);
     delete task.liveStep;
     const ts = this.now();
+    delete task.approvalExpiresAtMs;
     task.status = "completed";
     if (hermesSessionId) task.hermesSessionId = hermesSessionId;
     task.resultText = resultText;
@@ -358,6 +413,7 @@ export class BackgroundTaskStore {
     task.updatedAtMs = ts;
     task.finishedAtMs = ts;
     task.unread = true;
+    bindDeadline(task);
     this.changed();
     return task;
   }
@@ -368,6 +424,7 @@ export class BackgroundTaskStore {
     this.liveCancels.delete(id);
     delete task.liveStep;
     const ts = this.now();
+    delete task.approvalExpiresAtMs;
     task.status = "failed";
     if (hermesSessionId) task.hermesSessionId = hermesSessionId;
     task.error = error;
@@ -388,6 +445,7 @@ export class BackgroundTaskStore {
     this.liveCancels.delete(id);
     delete task.liveStep;
     const ts = this.now();
+    delete task.approvalExpiresAtMs;
     task.status = "cancelled";
     task.error = pending ? CANCELLED_BEFORE_DISPATCH_ERROR : CANCELLED_BY_USER_ERROR;
     task.updatedAtMs = ts;
@@ -417,6 +475,7 @@ export class BackgroundTaskStore {
     if (!isApprovalCardSurface(surface)) return;
     const task = this.tasks.find((item) => item.surface === surface);
     if (!task) return;
+    delete task.approvalExpiresAtMs;
     task.surface = null;
     task.unread = false;
     this.changed();
@@ -455,10 +514,12 @@ export class BackgroundTaskStore {
 
   /** Whether "Clear finished" has anything to clear. */
   hasClearable(): boolean {
+    this.expireApprovals();
     return this.tasks.some(isClearable);
   }
 
   clearFinished(): number {
+    this.expireApprovals();
     const before = this.tasks.length;
     for (let i = this.tasks.length - 1; i >= 0; i--) {
       if (isClearable(this.tasks[i]!)) {
@@ -497,6 +558,7 @@ export class BackgroundTaskStore {
   }
 
   private changed(): void {
+    this.scheduleExpiry();
     this.save();
     this.notify();
   }
@@ -514,10 +576,22 @@ export class BackgroundTaskStore {
 
 const MS_PER_SECOND = 1000;
 
-/** The time its draft was good for has passed. */
-function draftExpired(task: BackgroundTaskRecord, nowMs: number): boolean {
-  const seconds = task.surface?.kind === "card" ? task.surface.expiresInSec : undefined;
-  return seconds !== undefined && nowMs >= (task.finishedAtMs ?? task.updatedAtMs) + seconds * MS_PER_SECOND;
+// The persisted completion timestamp also anchors cards saved by older versions.
+const deadlines = new WeakMap<AgentSurfaceSpec, number>();
+
+export function approvalDeadline(surface: AgentSurfaceSpec, now: number, saved?: number): number | null {
+  if (surface.kind !== "card" || surface.expiresInSec === undefined) return null;
+  const deadline = Math.min(deadlines.get(surface) ?? Infinity, saved ?? Infinity, now + surface.expiresInSec * MS_PER_SECOND);
+  deadlines.set(surface, deadline);
+  return deadline;
+}
+
+function bindDeadline(task: BackgroundTaskRecord, start = task.createdAtMs): void {
+  if (task.status === "awaiting_confirmation") {
+    task.approvalExpiresAtMs = start + APPROVAL_EXPIRY_SEC * MS_PER_SECOND;
+  } else if (task.surface) {
+    task.approvalExpiresAtMs = approvalDeadline(task.surface, task.finishedAtMs ?? task.updatedAtMs, task.approvalExpiresAtMs) ?? undefined;
+  }
 }
 
 function statusSortRank(task: BackgroundTaskRecord): number {
@@ -547,6 +621,8 @@ function sanitizeRecord(raw: unknown): BackgroundTaskRecord | null {
     ...(typeof item.preview === "string" && item.preview ? { preview: item.preview } : {}),
     createdAtMs,
     updatedAtMs,
+    ...(item.status === "completed" && typeof item.approvalExpiresAtMs === "number" && Number.isFinite(item.approvalExpiresAtMs)
+      ? { approvalExpiresAtMs: item.approvalExpiresAtMs } : {}),
     ...(typeof item.startedAtMs === "number" && Number.isFinite(item.startedAtMs) ? { startedAtMs: item.startedAtMs } : {}),
     ...(typeof item.finishedAtMs === "number" && Number.isFinite(item.finishedAtMs) ? { finishedAtMs: item.finishedAtMs } : {}),
     ...(typeof item.resultText === "string" ? { resultText: item.resultText } : {}),

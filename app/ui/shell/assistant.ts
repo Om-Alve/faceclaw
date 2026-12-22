@@ -55,11 +55,12 @@ export type AssistantLayerCallbacks = {
  */
 export class AssistantLayer implements Layer {
   get acceptsDirectional(): boolean {
-    return this.phase === "done" && this.totalPages > 1;
+    return this.phase !== "thinking" && this.totalPages > 1;
   }
 
   private phase: AssistantPhase = "thinking";
   private replyText = "";
+  private errorText = "";
   /** What the wearer asked, shown while there is no reply yet. */
   private request = "";
   private status = "Thinking...";
@@ -86,6 +87,7 @@ export class AssistantLayer implements Layer {
     this.request = request;
     this.canBackground = false;
     this.replyText = "";
+    this.errorText = "";
     this.status = "Thinking...";
     this.turnStartedAtMs = Date.now();
     this.turnMeta = null;
@@ -137,6 +139,7 @@ export class AssistantLayer implements Layer {
     this.stopHandOff();
     this.phase = "done";
     this.canBackground = false;
+    this.errorText = "";
     this.pageIndex = 0;
     this.totalPages = 1;
     this.stopElapsedTicker();
@@ -152,8 +155,11 @@ export class AssistantLayer implements Layer {
     this.stopHandOff();
     this.phase = "error";
     this.canBackground = false;
+    this.pageIndex = 0;
+    this.totalPages = 1;
     this.stopElapsedTicker();
-    this.status = message;
+    this.status = "Error";
+    this.errorText = message.trim();
     this.syncMenuRows();
     this.menu.select(0);
     this.actions.requestRender();
@@ -181,11 +187,18 @@ export class AssistantLayer implements Layer {
   private content(): { listening: ListeningContent; dialog?: undefined } | { listening?: undefined; dialog: InputDialogContent<AssistantMenuRow> } {
     const inMenu = this.phase !== "thinking";
 
-    const cleanText = stripHudMarkdown(this.replyText);
+    const cleanReply = stripHudMarkdown(this.replyText);
+    const cleanError = stripHudMarkdown(this.errorText).trim();
+    const bodyText =
+      this.phase === "error"
+        ? cleanReply.trim() && cleanError
+          ? `${cleanReply.trim()}\n\nError: ${cleanError}`
+          : cleanReply.trim() || cleanError
+        : cleanReply;
     const hint = this.backgroundable()
       ? gestureHints([[GESTURE_CLICK, "background"], [GESTURE_DOUBLE_CLICK, "cancel"]])
       : `${GESTURE_DOUBLE_CLICK} cancel`;
-    if (!inMenu && !cleanText.trim()) {
+    if (!inMenu && !cleanReply.trim()) {
       // Carries on from the listening view, with the wearer's words in place.
       return { listening: {
         status: stripHudMarkdown(this.status),
@@ -202,12 +215,12 @@ export class AssistantLayer implements Layer {
       statusValue: this.phase === "error" ? ERROR_VALUE : STATUS_VALUE,
       get headerRight() { return headerRight(); },
       headerRightValue: this.turnMeta?.fastPath ? FAST_PATH_VALUE : STATUS_VALUE,
-      text: cleanText,
+      text: bodyText,
       menu: inMenu ? this.menu : null,
-      pageIndex: this.phase === "done" ? this.pageIndex : undefined,
-      baseMenuRows: this.phase === "done" ? STANDARD_ACTIONS + this.quickActions.length : undefined,
+      pageIndex: inMenu ? this.pageIndex : undefined,
+      baseMenuRows: inMenu ? STANDARD_ACTIONS + this.quickActions.length : undefined,
       onPageInfo: ({ page, pages }) => {
-        if (this.phase !== "done") return;
+        if (this.phase === "thinking") return;
         const changed = pages !== this.totalPages || page !== this.pageIndex;
         this.pageIndex = page;
         this.totalPages = pages;
@@ -224,6 +237,7 @@ export class AssistantLayer implements Layer {
     this.stopElapsedTicker();
     this.callbacks.onCancel();
     this.phase = "done";
+    this.errorText = "";
     this.status = "Cancelled";
     this.syncMenuRows();
     this.menu.select(0);
@@ -287,7 +301,7 @@ export class AssistantLayer implements Layer {
       { label: "Done", dim: false, onSelect: () => this.callbacks.onClose() },
       { label: "Follow-up", dim: false, onSelect: () => this.callbacks.onFollowUp() },
     ];
-    if (this.phase === "done" && this.totalPages > 1) {
+    if (this.phase !== "thinking" && this.totalPages > 1) {
       rows.push({
         label: `Next page (${this.pageIndex + 1}/${this.totalPages})`,
         dim: false,
@@ -308,7 +322,7 @@ export class AssistantLayer implements Layer {
     if (this.phase === "thinking") {
       return formatElapsedBadge(Date.now() - this.turnStartedAtMs, false);
     }
-    if (this.phase === "done" && this.totalPages > 1) {
+    if (this.totalPages > 1) {
       return `${this.pageIndex + 1}/${this.totalPages}`;
     }
     if (this.turnMeta?.fastPath && typeof this.turnMeta.elapsedMs === "number") {

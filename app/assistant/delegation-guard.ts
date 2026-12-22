@@ -21,9 +21,6 @@ export const DELEGATION_CONFIRM_SURFACE_PREFIX = "confirm-delegation-";
 export const DELEGATION_CONFIRM_ACTION_PREFIX = "delegation-confirm:";
 
 const HONEST_REMOTE_LIMIT_LINE = "Once sent, Hermes runs its own tools directly.";
-const TASK_PREVIEW_LINE_CHARS = 44;
-const TASK_PREVIEW_MAX_LINES = 4;
-const ELLIPSIS = "…";
 const APPROVAL_LABEL = /^(?:confirm|approve)$/i;
 
 export type ConsequentialClassification = {
@@ -148,7 +145,7 @@ export function buildDelegationConfirmSurface(options: {
   reason?: string;
   defaultBackground?: boolean;
 }): CardSurface {
-  const previewLines = wrapPreviewLines(stripHudMarkdown(options.preview ?? options.task), TASK_PREVIEW_LINE_CHARS, TASK_PREVIEW_MAX_LINES);
+  const previewLines = stripHudMarkdown(options.preview ?? options.task).split("\n");
   const lines = [
     ...previewLines,
     ...(options.reason ? [`Reason: ${options.reason}`] : []),
@@ -186,37 +183,4 @@ export function parseDelegationConfirmActionId(
   const decision = rest.slice(lastColon + 1);
   if (decision !== "confirm" && decision !== "background" && decision !== "cancel") return null;
   return { taskId, decision };
-}
-
-function wrapPreviewLines(text: string, maxChars: number, maxLines: number): string[] {
-  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  if (!words.length) return [];
-  const lines: string[] = [];
-  let current = "";
-  let truncated = false;
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i]!;
-    if (current && current.length + 1 + word.length > maxChars) {
-      lines.push(current);
-      current = "";
-      if (lines.length === maxLines) {
-        truncated = true;
-        break;
-      }
-    }
-    current = current ? `${current} ${word}` : word;
-  }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  } else if (current) {
-    truncated = true;
-  }
-  if (truncated && lines.length > 0) {
-    const last = lines[lines.length - 1]!;
-    lines[lines.length - 1] =
-      last.length + ELLIPSIS.length > maxChars
-        ? last.slice(0, maxChars - ELLIPSIS.length).trimEnd() + ELLIPSIS
-        : last + ELLIPSIS;
-  }
-  return lines;
 }

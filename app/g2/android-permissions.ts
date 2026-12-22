@@ -58,10 +58,45 @@ function isPermissionGranted(permission: string): boolean {
     android.content.pm.PackageManager.PERMISSION_GRANTED;
 }
 
+/**
+ * A request Android refuses without prompting is answered almost at once. A
+ * denial slower than this came from someone dismissing the prompt (or choosing
+ * approximate location), which leaves the same rationale flags behind.
+ */
+const PROMPTLESS_DENIAL_MAX_MS = 1000;
+
+export type RequestPermissionOptions = {
+  /** Open the app's Android settings page when a request is denied without a prompt. */
+  openSettingsIfBlocked?: boolean;
+};
+
+function shouldShowRationale(
+  activity: androidx.appcompat.app.AppCompatActivity,
+  permission: string,
+): boolean {
+  return Boolean(
+    androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, permission),
+  );
+}
+
+/** Open this app's Android App Info / Permissions settings screen. */
+export function openAppSettings(): void {
+  if (!global.isAndroid) return;
+  const context = Utils.android.getApplicationContext();
+  if (!context) return;
+  const intent = new android.content.Intent(
+    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+    android.net.Uri.parse(`package:${context.getPackageName()}`),
+  );
+  intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+  context.startActivity(intent);
+}
+
 async function ensurePermissions(
   permissions: string[],
   requestCode: number,
   denialLabel: string,
+  options?: RequestPermissionOptions,
 ): Promise<void> {
   if (!global.isAndroid) return;
 
@@ -74,8 +109,15 @@ async function ensurePermissions(
   // rebind) with none, and the glasses session and voice input run from
   // there until the app is opened.
   const activity = getActivity();
+  const openSettingsIfBlocked = options?.openSettingsIfBlocked ?? false;
+  // Snapshot rationale before prompting so a second prompted denial (which flips
+  // rationale true -> false on Android 11+) isn't mistaken for no prompt shown.
+  const rationaleBefore = openSettingsIfBlocked
+    ? new Map(missing.map((permission) => [permission, shouldShowRationale(activity, permission)]))
+    : null;
 
   await new Promise<void>((resolve, reject) => {
+    const requestedAtMs = Date.now();
     const callback = (args: {
       requestCode: number;
       permissions: string[];
@@ -90,6 +132,17 @@ async function ensurePermissions(
       );
 
       if (denied.length > 0) {
+        const deniedWithoutPrompt =
+          rationaleBefore !== null &&
+          Date.now() - requestedAtMs <= PROMPTLESS_DENIAL_MAX_MS &&
+          (args.grantResults?.length ?? 0) > 0 &&
+          denied.every(
+            (permission) =>
+              !rationaleBefore.get(permission) && !shouldShowRationale(activity, permission),
+          );
+        if (deniedWithoutPrompt) {
+          openAppSettings();
+        }
         reject(new Error(`${denialLabel} permissions denied: ${denied.join(", ")}`));
         return;
       }
@@ -123,10 +176,17 @@ export function hasBlePermissions(): boolean {
  * Prompt for just the BLE permissions (without POST_NOTIFICATIONS, which the
  * Permissions screen presents as its own card). Resolves true when granted.
  */
-export async function requestBlePermissions(): Promise<boolean> {
+export async function requestBlePermissions(
+  options?: RequestPermissionOptions,
+): Promise<boolean> {
   if (!global.isAndroid) return false;
   try {
-    await ensurePermissions(getBlePermissions(), BLE_ONLY_PERMISSION_REQUEST_CODE, "Bluetooth");
+    await ensurePermissions(
+      getBlePermissions(),
+      BLE_ONLY_PERMISSION_REQUEST_CODE,
+      "Bluetooth",
+      options,
+    );
     return true;
   } catch {
     return false;
@@ -144,7 +204,9 @@ export function hasPostNotificationsPermission(): boolean {
 }
 
 /** Prompt for POST_NOTIFICATIONS. Resolves true when the permission is held afterward. */
-export async function requestPostNotificationsPermission(): Promise<boolean> {
+export async function requestPostNotificationsPermission(
+  options?: RequestPermissionOptions,
+): Promise<boolean> {
   if (!global.isAndroid) return false;
   if (android.os.Build.VERSION.SDK_INT < 33) return true;
   try {
@@ -152,6 +214,7 @@ export async function requestPostNotificationsPermission(): Promise<boolean> {
       [POST_NOTIFICATIONS_PERMISSION],
       POST_NOTIFICATIONS_PERMISSION_REQUEST_CODE,
       "Notification",
+      options,
     );
     return true;
   } catch {
@@ -166,10 +229,17 @@ export function hasMicrophonePermission(): boolean {
 }
 
 /** Prompt for RECORD_AUDIO. Resolves true when granted, false on denial. */
-export async function requestMicrophonePermission(): Promise<boolean> {
+export async function requestMicrophonePermission(
+  options?: RequestPermissionOptions,
+): Promise<boolean> {
   if (!global.isAndroid) return false;
   try {
-    await ensureVoicePermissions();
+    await ensurePermissions(
+      [RECORD_AUDIO_PERMISSION],
+      VOICE_PERMISSION_REQUEST_CODE,
+      "Voice control",
+      options,
+    );
     return true;
   } catch {
     return false;
@@ -187,10 +257,17 @@ export function hasCalendarPermission(): boolean {
  * permission is held afterward, false if the user denied it (or no activity
  * was available to show the prompt).
  */
-export async function ensureCalendarPermission(): Promise<boolean> {
+export async function ensureCalendarPermission(
+  options?: RequestPermissionOptions,
+): Promise<boolean> {
   if (!global.isAndroid) return false;
   try {
-    await ensurePermissions([READ_CALENDAR_PERMISSION], CALENDAR_PERMISSION_REQUEST_CODE, "Calendar");
+    await ensurePermissions(
+      [READ_CALENDAR_PERMISSION],
+      CALENDAR_PERMISSION_REQUEST_CODE,
+      "Calendar",
+      options,
+    );
     return true;
   } catch {
     return false;
@@ -209,13 +286,16 @@ export function hasFineLocationPermission(): boolean {
  * only" choice degrades gracefully rather than denying outright; resolves
  * true only when precise access is actually held.
  */
-export async function ensureFineLocationPermission(): Promise<boolean> {
+export async function ensureFineLocationPermission(
+  options?: RequestPermissionOptions,
+): Promise<boolean> {
   if (!global.isAndroid) return false;
   try {
     await ensurePermissions(
       [ACCESS_FINE_LOCATION_PERMISSION, ACCESS_COARSE_LOCATION_PERMISSION],
       FINE_LOCATION_PERMISSION_REQUEST_CODE,
       "Location",
+      options,
     );
   } catch {
     // Fall through: the user may have granted approximate-only, which still

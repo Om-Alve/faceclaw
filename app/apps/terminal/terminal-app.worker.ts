@@ -468,8 +468,11 @@ global.onmessage = (event: { data: WorkerAppMessage }) => {
       handleInput(window, message.event as InputEvent, message.frameId);
       break;
     }
+    case "voice-input-cancelled":
+      break;
     case "text-input": {
       const window = windows.get(message.windowId);
+      if (window && message.context && message.context !== textInputContext(window)) break;
       // Attached view windows type into their terminal. The hub accepts text
       // only on the Add-connection screen, where it fills the draft (voice
       // input as an alternative to the phone keyboard). submitInput appends
@@ -609,11 +612,22 @@ function cancelPendingReconnects(): void {
   }
 }
 
+function textInputContext(window: TerminalWindow): string | null {
+  if (window.kind === "view") return JSON.stringify([window.connectionId, window.socket]);
+  return window.mode === "add" ? "add" : null;
+}
+
+function publishTextInput(window: TerminalWindow): void {
+  post({ type: "set-text-input", windowId: window.windowId, context: textInputContext(window) });
+}
+
 function openWindow(windowId: string, surfaceId: string, title: string, viewport: Viewport): void {
   const pendingView = pendingViews.get(windowId);
   if (pendingView) {
     pendingViews.delete(windowId);
-    windows.set(windowId, createViewWindow(windowId, surfaceId, title, viewport, pendingView));
+    const view = createViewWindow(windowId, surfaceId, title, viewport, pendingView);
+    windows.set(windowId, view);
+    publishTextInput(view);
     updateHubAnimation();
     renderHubWindows();
     return;
@@ -1578,6 +1592,7 @@ function drawHubRow({ image, item, x, y, width, height, selected }: MenuDrawArgs
 /** Switch the hub between its sections, resetting selection state. */
 function setHubMode(window: HubWindow, mode: HubMode): void {
   window.mode = mode;
+  publishTextInput(window);
   window.list?.select(0);
   window.addError = "";
 }
@@ -1587,6 +1602,7 @@ function openHubPage(window: HubWindow, page: HubPage): void {
   if (window.mode === "page") window.page?.onLeave?.();
   window.page = page;
   window.mode = "page";
+  publishTextInput(window);
   scheduleRender(window);
 }
 
@@ -2124,6 +2140,7 @@ function replaceWindowContent(outgoing: TerminalWindow, incoming: TerminalWindow
   // Its pending timers and emulator callbacks must not paint over the surface.
   outgoing.foreground = false;
   windows.set(incoming.windowId, incoming);
+  publishTextInput(incoming);
   updateHubAnimation();
   renderAndSubmit(incoming, 0);
 }

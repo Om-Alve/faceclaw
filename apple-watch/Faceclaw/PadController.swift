@@ -173,8 +173,7 @@ final class PadController {
         let steps = Int(crownRemainder.rounded(.towardZero))
         guard steps != 0 else { return }
         crownRemainder -= Double(steps)
-        // Clockwise moves to the previous item.
-        let gesture: RingGesture = steps > 0 ? .scrollUp : .scrollDown
+        let gesture = (link.state ?? PhoneState()).crownGesture(clockwise: steps > 0)
         guard gestureAllowed(gesture) else { return }
         // Capped low: a fast twirl otherwise outruns the display. The crown's
         // own detent haptics are the feedback, so there's no buzz here.

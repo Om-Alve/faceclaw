@@ -111,6 +111,7 @@ export class AssistantSession {
   // message history when it ends, so they are appended after it (and any
   // surface they drew is deferred until then too).
   private readonly pendingBackgroundReplies: Array<{
+    started?: boolean;
     task: string;
     reply: string;
     surface: AgentSurfaceSpec | null;
@@ -386,6 +387,12 @@ export class AssistantSession {
    * session (foreground or background), updating any existing durable task
    * record in BackgroundTaskStore.
    */
+  hermesDispatchError(ctx: AssistantContext, sessionId?: string): string | null {
+    const delegation = this.hermesDelegation(ctx, sessionId);
+    if (!delegation) return "Hermes delegation is not configured.";
+    return isHermesSessionBusy(delegation.sessionId) ? HERMES_SESSION_BUSY_MESSAGE : null;
+  }
+
   dispatchHermesTask(
     options: {
       task: string;
@@ -418,6 +425,7 @@ export class AssistantSession {
       if (this.turnHandle) {
         this.pendingBackgroundReplies.push({
           task: text,
+          started: true,
           reply: HERMES_BACKGROUND_REPLY,
           surface: null,
           sessionId: delegation.sessionId,
@@ -605,14 +613,14 @@ export class AssistantSession {
   private flushBackgroundReplies(): void {
     if (!this.pendingBackgroundReplies.length) return;
     const surfaces: Array<{ surface: AgentSurfaceSpec; sessionId?: string }> = [];
-    for (const { task, reply, surface, sessionId } of this.pendingBackgroundReplies.splice(0)) {
+    for (const { task, reply, surface, sessionId, started } of this.pendingBackgroundReplies.splice(0)) {
       this.transcript.push({ role: "assistant", text: reply });
       // Avoid two adjacent user messages after a cancelled/errored turn with no partial text.
       if (this.messages.length && this.messages[this.messages.length - 1]!.role === "user") {
         this.messages.push({ role: "assistant", content: CANCELLED_TURN_PLACEHOLDER });
       }
       this.messages.push(
-        { role: "user", content: buildHermesBackgroundNote(task) },
+        { role: "user", content: started ? `(Background task for Hermes started: ${task})` : buildHermesBackgroundNote(task) },
         { role: "assistant", content: reply },
       );
       if (surface) surfaces.push({ surface, sessionId });

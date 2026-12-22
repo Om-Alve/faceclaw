@@ -718,8 +718,10 @@ export class FaceclawCommunicatorBridge {
     return this.enqueueNativeCall(() => Boolean(this.communicator.setFaceclawWakeLeaseEnabledEnabled(Boolean(enabled))));
   }
 
-  /** The RayNeo iO's wake word; iOS doesn't drive an iO, so nothing to do. */
-  async setVoiceWakeEnabled(_enabled: boolean): Promise<void> {}
+  /** Configure the glasses' own wake word detector. */
+  async setVoiceWakeEnabled(enabled: boolean): Promise<void> {
+    await this.enqueueNativeCall(() => this.communicator.setVoiceWakeEnabledEnabled(Boolean(enabled)));
+  }
 
   async awaitEvenHubSessionReady(timeoutMs: number): Promise<boolean> {
     return this.enqueueNativeCall(() => Boolean(this.communicator.awaitEvenHubSessionReadyTimeoutMs(Math.round(nonNegativeNumber(timeoutMs)))));

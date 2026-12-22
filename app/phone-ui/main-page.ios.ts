@@ -82,9 +82,14 @@ export function createMainPage(): Page {
   })
   model.showEvenHubPhoneUi = windowId => controller.showEvenHubPhoneUi(windowId)
   async function navigateDevicePage(moduleName: string, context?: object): Promise<void> {
-    suppressAutoReconnect()
+    const autoReconnectWasSuppressed = suppressAutoReconnect()
     await controller.disconnect()
-    Frame.topmost()?.navigate({ moduleName, context })
+    const frame = Frame.topmost()
+    if (!frame) {
+      if (!autoReconnectWasSuppressed) resumeAutoReconnect()
+      return
+    }
+    frame.navigate({ moduleName, context: { ...context, autoReconnectWasSuppressed } })
   }
   function openMenu(): void {
     const connected = ['connected', 'connecting', 'retrying'].includes(controller.connectionState?.phase ?? '')
@@ -139,7 +144,7 @@ export function createMainPage(): Page {
     const choice = await Dialogs.action({ title: 'Connection status', message: controller.connectionState?.status ?? 'Preview only', cancelButtonText: 'Cancel',
       actions: ['Pair glasses', 'Configure devices', connected ? 'Disconnect' : 'Connect', 'Check firmware', 'Install custom firmware', 'Uninstall custom firmware', 'Connection details'] })
     if (['Pair glasses', 'Configure devices', 'Check firmware', 'Install custom firmware', 'Uninstall custom firmware'].includes(choice)) {
-      suppressAutoReconnect()
+      const autoReconnectWasSuppressed = suppressAutoReconnect()
       await controller.disconnect()
       if (choice === 'Pair glasses') {
         Frame.topmost()?.navigate({ moduleName: 'phone-ui/onboarding-unpair-page' })
@@ -148,7 +153,12 @@ export function createMainPage(): Page {
       } else if (choice === 'Check firmware') {
         Frame.topmost()?.navigate({ moduleName: 'phone-ui/onboarding-firmware-check-page' })
       } else {
-        Frame.topmost()?.navigate({ moduleName: 'phone-ui/onboarding-flash-page', context: { mode: choice === 'Uninstall custom firmware' ? 'uninstall' : 'install', fromOnboarding: false } })
+        const frame = Frame.topmost()
+        if (!frame) {
+          if (!autoReconnectWasSuppressed) resumeAutoReconnect()
+          return
+        }
+        frame.navigate({ moduleName: 'phone-ui/onboarding-flash-page', context: { mode: choice === 'Uninstall custom firmware' ? 'uninstall' : 'install', fromOnboarding: false, autoReconnectWasSuppressed } })
       }
     } else if (choice === 'Connect') { resumeAutoReconnect(); await controller.connect() }
     else if (choice === 'Disconnect') { suppressAutoReconnect(); await controller.disconnect() }

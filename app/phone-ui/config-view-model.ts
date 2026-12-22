@@ -13,6 +13,7 @@ import {
 import { glassesImagePath } from "../g2/glasses-artwork";
 import { GlassesHardwareIdentity } from "../g2/glasses-hardware-identity";
 import { buildAddressSet, DeviceDiscoveryBridge } from "../native/device-discovery";
+import { glassesTypeSetting } from "../ui/dashboard-settings";
 import { formatErrorMessage } from "../util/format-error";
 
 type TextChangeArgs = { value?: string; object?: { text?: string } };
@@ -257,7 +258,9 @@ export class ConfigViewModel extends Observable {
       this.status = "Ring MAC address is invalid.";
       return false;
     }
-    if (right === left || ring === right || ring === left) {
+    // RayNeo iO uses one BLE link, so pairing stores the same MAC for both arms.
+    const singleLinkGlasses = glassesTypeSetting.get() === "rayneo-io";
+    if ((!singleLinkGlasses && right === left) || ring === right || ring === left) {
       this.status = "Each device must have a different MAC address.";
       return false;
     }

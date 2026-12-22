@@ -13,8 +13,11 @@
 
 let suppressed = false;
 
-export function suppressAutoReconnect(): void {
+/** Suppress auto-reconnect and return whether it was already suppressed beforehand. */
+export function suppressAutoReconnect(): boolean {
+  const wasSuppressed = suppressed;
   suppressed = true;
+  return wasSuppressed;
 }
 
 export function resumeAutoReconnect(): void {

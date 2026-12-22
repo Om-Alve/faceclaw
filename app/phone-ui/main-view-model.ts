@@ -24,7 +24,7 @@ import {
 } from "../ui/dashboard-settings";
 import { sampleBleTraffic } from "../native/ble-traffic";
 import { isValidMacAddress, loadDeviceAddresses } from "../g2/device-addresses";
-import { isAutoReconnectSuppressed, resumeAutoReconnect } from "../g2/reconnect-policy";
+import { isAutoReconnectSuppressed, resumeAutoReconnect, suppressAutoReconnect } from "../g2/reconnect-policy";
 import { isPreviewOnlyMode } from "./onboarding-state";
 import { formatErrorMessage } from "../util/format-error";
 import { FACECLAW_VERSION } from "../version";
@@ -1139,6 +1139,7 @@ export class MainViewModel extends RemoteControlsViewModel {
   }
 
   private async openFlashPage(mode: "install" | "uninstall"): Promise<void> {
+    const autoReconnectWasSuppressed = suppressAutoReconnect();
     // The flasher needs the glasses to itself, so drop the main connection first. That includes a session
     // still retrying: an install brings arms back at the addresses it is dialling.
     if (this.phase === "connected" || this.phase === "charging" || this.phase === "connecting") {
@@ -1148,9 +1149,14 @@ export class MainViewModel extends RemoteControlsViewModel {
         // proceed anyway; the flash page surfaces any connection trouble
       }
     }
-    Frame.topmost()?.navigate({
+    const frame = Frame.topmost();
+    if (!frame) {
+      if (!autoReconnectWasSuppressed) resumeAutoReconnect();
+      return;
+    }
+    frame.navigate({
       moduleName: "phone-ui/onboarding-flash-page",
-      context: { mode, fromOnboarding: false },
+      context: { mode, fromOnboarding: false, autoReconnectWasSuppressed },
     });
   }
 

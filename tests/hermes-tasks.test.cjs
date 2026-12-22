@@ -226,3 +226,124 @@ test("Retry on a confirmed task that failed asks again for that task, not for a 
   assert.equal(store.list().length, count);
   assert.equal(store.get(pending.taskId).status, "awaiting_confirmation");
 });
+
+test("reopening a card never extends its deadline, even across restart", async () => {
+  const { shell, store, wait, input, hermes } = await fresh();
+  const task = store.createTask({ task: "Send", status: "running", source: "hermes-interaction",
+    conversationId: "", hermesSessionId: "deadline", background: true });
+  store.markCompleted(task.id, "", approval("deadline", { expiresInSec: 60 }));
+  const saved = JSON.stringify({ tasks: [task] });
+  await wait(59000);
+  assert.ok(shell.openBackgroundTaskSurface(task.id));
+  const count = hermes.length;
+  await wait(1100);
+  await input("click");
+  assert.equal(hermes.length, count);
+  assert.equal(store.pendingApprovalCount(), 0);
+  assert.equal(shell.openBackgroundTaskSurface(task.id), false);
+  const { BackgroundTaskStore } = loader({})("app/assistant/background-tasks.ts");
+  assert.equal(new BackgroundTaskStore(undefined, saved, () => task.finishedAtMs + 60000).pendingApprovalCount(), 0);
+});
+
+test("busy Hermes keeps the armed confirmation usable until one successful send", async () => {
+  const { shell, store, wait, ask, finish, input, hermes } = await fresh();
+  const request = await ask("Find a flight");
+  const conv = shell.getAssistantConversations().current();
+  const pending = shell.registerPendingConfirmation({ task: "Send the booking", background: false, reason: "Message",
+    sessionId: conv.session.history().hermesSessionId, conversationId: conv.id, source: "hermes-delegate" });
+  shell.showAgentSurface(pending.surface, "confirmation");
+  await wait(2000);
+  const count = hermes.length;
+  await input("click");
+  assert.equal(store.get(pending.taskId).status, "awaiting_confirmation");
+  assert.equal(shell.agentSurfaceState().top?.id, pending.surface.id);
+  assert.equal(shell.resolvePendingDelegation(pending.taskId, "background", false), false);
+  assert.match(store.get(pending.taskId).error, /busy|working|running|still/i);
+  await finish(request, "Found");
+  await wait(5000);
+  shell.stack.bringToFront(shell.agentSurfaceLayer);
+  await input("click");
+  assert.equal(hermes.length, count + 1);
+  assert.equal(shell.resolvePendingDelegation(pending.taskId, "confirm"), false);
+  assert.equal(shell.agentSurfaceState().count, 0);
+});
+
+test("queued speech cannot leak into a new conversation", async () => {
+  const { shell, ask, wait, hermes } = await fresh();
+  const request = await ask("Research a flight");
+  shell.say("And book it");
+  request.text("Found");
+  request.done();
+  request.ended = true;
+  await wait(100);
+  const count = hermes.length;
+  assert.ok(shell.getAssistantConversations().create());
+  await wait(6000);
+  assert.equal(hermes.length, count);
+});
+
+test("Stereo home over AI Chat shows the reply overlay", async () => {
+  const { shell, wait, ask, top } = await fresh();
+  await sim.controller.launchApp("ai-chat");
+  await wait(500);
+  shell.yieldFocusToSidebar();
+  assert.equal(shell.foregroundWindow().appId, "ai-chat");
+  assert.ok(shell.stereoHome());
+  await ask("What is the forecast?");
+  assert.equal(top(), "AssistantLayer");
+});
+
+test("a background dispatch during a turn is recorded as started until it finishes", async () => {
+  const { shell, ask, finish, hermes } = await fresh();
+  const foreground = await ask("Look up the weather");
+  const conv = shell.getAssistantConversations().current();
+  const pending = shell.registerPendingConfirmation({ task: "Research tickets", background: true, reason: "Review",
+    sessionId: "tickets", conversationId: conv.id, source: "hermes-delegate" });
+  assert.ok(shell.resolvePendingDelegation(pending.taskId, "background", false));
+  await finish(foreground, "Sunny");
+  const history = () => JSON.stringify(conv.session.history().messages);
+  assert.doesNotMatch(history(), /finished: Research tickets/);
+  assert.match(history(), /started: Research tickets/);
+  await finish(hermes.at(-1), "Found tickets");
+  assert.match(history(), /finished: Research tickets/);
+});
+
+test("an armed Hermes draft and phone follow-up both survive a busy bound session", async () => {
+  const { shell, store, ask, wait, input, finish, hermes } = await fresh();
+  const running = await ask("Find my tickets");
+  const conv = shell.getAssistantConversations().current();
+  const task = store.createTask({ task: "Message", status: "running", source: "hermes-interaction",
+    conversationId: conv.id, hermesSessionId: conv.session.history().hermesSessionId, background: true });
+  store.markCompleted(task.id, "", approval("busy-draft"));
+  conv.session.detachToBackground();
+  assert.ok(shell.openBackgroundTaskSurface(task.id));
+  await wait(1000);
+  const count = hermes.length;
+  await input("click");
+  assert.equal(hermes.length, count);
+  assert.ok(task.surface);
+  let error;
+  assert.equal(shell.followUpBackgroundTask(task.id, "What time?", false, reason => { error = reason; }), false);
+  assert.match(error, /still working/);
+  await finish(running, "Found");
+  await wait(5000);
+  shell.stack.bringToFront(shell.agentSurfaceLayer);
+  await input("click");
+  assert.equal(hermes.length, count + 1);
+  assert.equal(task.surface, null);
+});
+
+test("rebuilding an edited local confirmation respects its original expiry", async () => {
+  const { shell, store, wait, hermes } = await fresh();
+  const pending = shell.registerPendingConfirmation({ task: "Send it", background: false, reason: "Message",
+    sessionId: "edit", conversationId: "", source: "hermes-delegate" });
+  await wait(60000);
+  store.updatePendingTask(pending.taskId, "Send it tomorrow");
+  shell.showAgentSurface(shell.confirmSurface(store.get(pending.taskId)), "confirmation");
+  assert.equal(shell.agentSurfaceLayer.top().expiresAtMs, store.get(pending.taskId).approvalExpiresAtMs);
+  const count = hermes.length;
+  await wait(31000);
+  assert.equal(shell.agentSurfaceState().count, 0);
+  assert.equal(shell.resolvePendingDelegation(pending.taskId, "background", false), false);
+  assert.equal(hermes.length, count);
+});

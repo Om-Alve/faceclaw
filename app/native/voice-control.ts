@@ -13,6 +13,7 @@ declare const com: any;
 export type VoiceControlState = {
   /** One-line state of the capture: progress, "Listening...", or an error. */
   status: string;
+  failed?: boolean;
   /**
    * Whether audio is actually being captured and transcribed right now. False
    * while the mic is starting, while the phone is showing the permission
@@ -42,6 +43,7 @@ export type VoiceTranscriptEvent = CloudSttTranscriptEvent & {
    */
   text: string;
   isFinal: boolean;
+  rejected?: boolean;
 };
 
 export type PushToTalkOptions = {
@@ -265,7 +267,7 @@ export class FaceclawVoiceControlBridge {
   reportPermissionDenied(): void {
     this.setStatus(
       "Microphone access denied.",
-      "Enable the microphone for Faceclaw in the phone's app settings, then try again.",
+      "Enable the microphone for Faceclaw in the phone's app settings, then try again.", true,
     );
   }
 
@@ -274,7 +276,7 @@ export class FaceclawVoiceControlBridge {
    * Without this the dialog keeps showing the idle "Voice control stopped."
    */
   reportStartFailed(reason: string): void {
-    this.setStatus("Voice input couldn't start.", reason);
+    this.setStatus("Voice input couldn't start.", reason, true);
   }
 
   /**
@@ -704,7 +706,7 @@ export class FaceclawVoiceControlBridge {
         this.emitTranscript(event.text, event.isFinal, event),
       onStatus: (status: string) => this.setStatus(status),
       onError: (message: string) => {
-        this.setStatus(message);
+        this.setStatus(message, "", true);
         // The client has stopped itself. While it is the running capture's,
         // nothing transcribes the audio any more.
         if (client !== null && this.cloudClient === client) this.handleCaptureDied();
@@ -849,7 +851,7 @@ export class FaceclawVoiceControlBridge {
         // The raw tap runs silently; its "Listening (cloud)..." chatter must
         // not surface on the glasses voice status.
         if (this.rawActive) return;
-        this.setStatus(String(status));
+        this.setStatus(String(status), "", /^(Could not|Voice control (failed|needs)|Voice model not downloaded|The phone microphone stopped)/.test(String(status)));
       },
       onTranscript: (text: string, isFinal: boolean) => {
         this.emitTranscript(String(text), Boolean(isFinal));
@@ -890,6 +892,7 @@ export class FaceclawVoiceControlBridge {
         if (!this.verificationActive) return;
         this.verificationRejected = !isWearer;
         if (!isWearer) {
+          this.emitTranscript("", true);
           this.setStatus(
             `Ignored — not your enrolled voice (match ${Math.round(Number(similarity) * 100)}%).`,
           );
@@ -908,23 +911,26 @@ export class FaceclawVoiceControlBridge {
     // nothing downstream (assistant, dictation) acts on another speaker's
     // words. The verification verdict is posted before the final, and cloud
     // finals arrive over the network later still, so the flag is settled.
-    if (isFinal && this.verificationActive && this.verificationRejected) {
+    const rejected = this.verificationActive && this.verificationRejected;
+    if (rejected) {
+      if (!isFinal) return;
       text = "";
       metadata = undefined;
     }
-    const event = { ...metadata, text, isFinal };
+    const event: VoiceTranscriptEvent = rejected ? { text: "", isFinal, rejected } : { ...metadata, text, isFinal };
     for (const listener of this.transcriptListeners) {
       listener(event);
     }
   }
 
-  private setStatus(status: string, detail = ""): void {
+  private setStatus(status: string, detail = "", failed = false): void {
     this.status = status;
     this.detail = detail;
     // Every "audio is flowing" report — from the Java controller and from the
     // cloud providers — is phrased "Listening..." / "Listening (X)...".
     this.listening = status.startsWith("Listening");
     const state = this.state();
+    if (failed) state.failed = true;
     for (const listener of this.statusListeners) {
       listener(state);
     }

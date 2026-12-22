@@ -62,6 +62,9 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
   private phase: Phase = "intro";
   private readonly fromOnboarding: boolean;
   private readonly uninstalling: boolean;
+  private readonly autoReconnectWasSuppressed: boolean;
+  private flashTouched = false;
+  private reconnectRestored = false;
   private readonly scanner = new G1ArmScanner();
   private image: BuiltG1Firmware | null = null;
   private evenImage: BuiltEvenG1Firmware | null = null;
@@ -79,11 +82,17 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
   busy = false;
   progress = 0;
 
-  constructor(options?: { mode?: "install" | "uninstall"; fromOnboarding?: boolean; autoStart?: boolean }) {
+  constructor(options?: {
+    mode?: "install" | "uninstall";
+    fromOnboarding?: boolean;
+    autoStart?: boolean;
+    autoReconnectWasSuppressed?: boolean;
+  }) {
     super();
     this.fromOnboarding = options?.fromOnboarding ?? true;
     this.uninstalling = options?.mode === "uninstall";
-    suppressAutoReconnect();
+    const wasSuppressedBeforePage = suppressAutoReconnect();
+    this.autoReconnectWasSuppressed = options?.autoReconnectWasSuppressed ?? wasSuppressedBeforePage;
     if (this.uninstalling) {
       this.headline = "Back to Even's Firmware";
       this.status = `${G1_CASE_INSTRUCTIONS}\n\n${G1_UNINSTALL_NOTICE}`;
@@ -328,6 +337,7 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
     onState?: (state: string) => void,
     onProgress?: (sent: number, total: number) => void,
   ) {
+    this.flashTouched = true;
     const flasher = new G1Flasher(options);
     this.flasher = flasher;
     flasher.onLog((line) => this.appendLog(line));
@@ -353,6 +363,7 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
   }
 
   private finished(): void {
+    this.flashTouched = true;
     // The glasses are ready for the main page to connect to.
     resumeAutoReconnect();
     this.setBusy(false);
@@ -364,6 +375,7 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
   }
 
   private restored(): void {
+    this.flashTouched = true;
     // Stays manually disconnected: Faceclaw would only find firmware it can't run.
     this.setBusy(false);
     this.setProgress(100);
@@ -402,6 +414,7 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
 
   private leave(): void {
     this.teardown();
+    this.restoreAutoReconnectIfUntouched();
     const frame = Frame.topmost();
     if (this.fromOnboarding && frame?.canGoBack()) {
       frame.goBack();
@@ -417,6 +430,15 @@ export class G1FlashViewModel extends FlashDetailsViewModel {
   dispose(): void {
     this.disposed = true;
     this.teardown();
+    this.restoreAutoReconnectIfUntouched();
+  }
+
+  private restoreAutoReconnectIfUntouched(): void {
+    if (this.reconnectRestored || this.flashTouched) return;
+    this.reconnectRestored = true;
+    if (!this.autoReconnectWasSuppressed) {
+      resumeAutoReconnect();
+    }
   }
 
   private teardown(): void {

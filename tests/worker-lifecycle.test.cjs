@@ -144,3 +144,16 @@ test('both controllers remove only the retiring host and create a fresh worker o
     first.options.onStopping(); assert.equal(host.appHosts.get('flappy'), next);
   }
 });
+
+test('worker text destination must opt in and can be withdrawn', () => {
+  const f = fixture(); f.ready();
+  const win = f.open('main');
+  assert.equal(win.receiveTextInput, undefined);
+  f.reply({type:'set-text-input', windowId:'main', context:'thread1'});
+  win.receiveTextInput('hello');
+  assert.equal(f.sent.at(-1).context, 'thread1');
+  f.reply({type:'set-text-input', windowId:'main', context:null});
+  assert.equal(win.receiveTextInput, undefined);
+  win.onVoiceInputCancelled();
+  assert.equal(f.sent.at(-1).type, 'voice-input-cancelled');
+});

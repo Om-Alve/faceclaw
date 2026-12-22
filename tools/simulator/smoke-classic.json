@@ -11,7 +11,7 @@
   {"input":"tap","wait":300,"capture":"open"},
   {"input":"double-tap","wait":300,"assert":{"focus":"sidebar"}},
   {"input":"wakeword","wait":350,"capture":"voice","assert":{"voice":{"phase":"capturing"}}},
-  {"transcript":"Hello there","wait":250,"capture":"transcript","assert":{"voice":{"text":"Hello there"}}},
+  {"transcript":"Hello there","wait":250,"capture":"transcript","assert":{"voice":null,"overlays":["AssistantLayer"]}},
   {"wait":1600,"capture":"reply","assert":{"overlays":["AssistantLayer"]}},
   {"input":"double-tap","wait":500},
   {"post":{"key":"demo","title":"Alex","text":"Coffee at noon?"},"wait":800,"capture":"popup","assert":{"overlays":["NotificationPopupLayer"]}},

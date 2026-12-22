@@ -152,7 +152,9 @@ export class TimerEngine {
     for (const timer of this.state.timers) {
       if (timer.endsAtMs !== null && timer.rungAtMs === null) this.schedulePhoneNotification(timer);
     }
-    for (const alarm of this.state.alarms) this.schedulePhoneAlarm(alarm);
+    for (const alarm of this.state.alarms) {
+      if (alarm.ringingSinceMs === null) this.schedulePhoneAlarm(alarm);
+    }
     this.save();
     this.refreshReliability(true);
     setInterval(() => this.refreshReliability(false), RELIABILITY_CHECK_MS);
@@ -426,6 +428,7 @@ export class TimerEngine {
     alarm.snoozedUntilMs = null;
     alarm.ringingSinceMs = null;
     alarm.lastFiredAtMs = null;
+    alarm.armedAtMs = this.now();
     this.schedulePhoneAlarm(alarm);
     this.commit();
   }
@@ -434,7 +437,8 @@ export class TimerEngine {
     const alarm = this.findAlarm(id);
     if (!alarm) return;
     alarm.days = days;
-    this.schedulePhoneAlarm(alarm);
+    alarm.armedAtMs = this.now();
+    if (alarm.ringingSinceMs === null) this.schedulePhoneAlarm(alarm);
     this.commit();
   }
 
@@ -444,7 +448,10 @@ export class TimerEngine {
     alarm.enabled = enabled;
     alarm.snoozedUntilMs = null;
     alarm.ringingSinceMs = null;
-    if (enabled) alarm.lastFiredAtMs = null;
+    if (enabled) {
+      alarm.lastFiredAtMs = null;
+      alarm.armedAtMs = this.now();
+    }
     this.schedulePhoneAlarm(alarm);
     this.commit();
   }
@@ -453,7 +460,7 @@ export class TimerEngine {
     const alarm = this.findAlarm(id);
     if (!alarm) return;
     alarm.label = label.trim();
-    this.schedulePhoneAlarm(alarm);
+    if (alarm.ringingSinceMs === null) this.schedulePhoneAlarm(alarm);
     this.commit();
   }
 
