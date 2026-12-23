@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 
 import androidx.core.content.ContextCompat
 
@@ -30,6 +31,7 @@ class FaceclawForegroundService : Service() {
         private const val LEGACY_CHANNEL_ID = "faceclaw-dashboard"
         private const val CHANNEL_ID = "faceclaw-connection"
         private const val NOTIFICATION_ID = 4201
+        private const val TAG = "FaceclawService"
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -52,7 +54,15 @@ class FaceclawForegroundService : Service() {
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, foregroundServiceType())
+            try {
+                startForeground(NOTIFICATION_ID, notification, foregroundServiceType())
+            } catch (error: SecurityException) {
+                // The microphone and location types can only be claimed while the app is in view. Started
+                // behind a locked phone, or again by the system, the glasses still get their connection;
+                // the next update with the app open claims the rest.
+                Log.w(TAG, "starting without microphone and location: ${error.message}")
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
