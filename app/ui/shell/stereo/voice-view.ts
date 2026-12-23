@@ -15,7 +15,7 @@ import { VOICE_WAVE_REACH, voiceWave } from "./voice-wave";
 const WAVE_RISE = 46;
 /** Between the wave and the status line's baseline. */
 const STATUS_GAP = 34;
-const STATUS_SIZE = 21;
+const STATUS_SIZE = 24;
 /** Between the wave and the first line of words, with and without a status line between them. */
 const WORDS_GAP = 22;
 const WORDS_GAP_UNDER_STATUS = 48;

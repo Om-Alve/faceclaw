@@ -18,6 +18,10 @@ function load(file, deps, globals = {}) {
   } });
   return exports;
 }
+function agentSurface() {
+  const fields = load('app/assistant/surface-fields.ts', {});
+  return load('app/assistant/agent-surface.ts', { './surface-fields': fields, './answer-surface': load('app/assistant/answer-surface.ts', { './surface-fields': fields }) });
+}
 const callbacks = () => ({ onTextDelta() {}, onToolActivity() {}, onTurnDone() {}, onError() {} });
 const config = (model = 'terra', effort = 'low') => ({ kind: 'direct', llm: {
   provider: model === 'sonnet' ? 'anthropic' : 'openai', selection: model, model, effort, apiKey: 'secret-key',
@@ -29,7 +33,7 @@ function sessions() {
     '../prompts': { ASSISTANT_SYSTEM_PROMPT_BASE: '', buildAssistantSystemPrompt: () => '', describeAssistantContext: () => '' },
     './bridge-client': { assistantBridge: {} },
     './progress-labels': load('app/assistant/progress-labels.ts', {}),
-    './agent-surface': load('app/assistant/agent-surface.ts', {}), './hermes-delegation': {},
+    './agent-surface': agentSurface(), './hermes-delegation': {},
     './local-fast-path': { matchLocalFastPath: () => null, runLocalFastPath: async () => ({ handled: false }) },
     './direct-backend': { DirectAssistantBackend: class { runTurn(options) {
       const turn = { ...options, cancelled: false };
@@ -330,7 +334,8 @@ function shellEnv({ wakeAction = 'voice-input', skipConfirmation = true, wake = 
     '../../assistant/background-tasks': { needsApproval: () => false, BACKGROUND_TASKS_STORAGE_KEY: 'assistant.backgroundTasks', BackgroundTaskStore: class { onChanged() { return () => {}; } hasAttention() { return false; } } },
     '../../assistant/delegation-guard': { DELEGATION_CONFIRM_SURFACE_PREFIX: 'confirm-delegation-', parseDelegationConfirmActionId: () => null },
     '../../assistant/conversations': {}, '../../assistant/models': {}, '../../native/settings-store': {},
-    '../../assistant/agent-surface': {}, './agent-surface-layer': {},
+    '../../assistant/agent-surface': {}, './agent-surface-layer': {}, '../../assistant/hermes-delegation': {},
+    './answer-thread': load('app/ui/shell/answer-thread.ts', { '../../assistant/agent-surface': agentSurface() }),
     '../notifications': { SingleNotificationLayer: class { outlivesNotification() { return false; } } }, '../dashboard-settings': settings, './ambient-cards': {},
     './notification-popup-layer': { NotificationPopupLayer: class {
       constructor(options) { this.options = options; popups.push(this); }

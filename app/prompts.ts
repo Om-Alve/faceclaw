@@ -41,23 +41,32 @@ export function buildAssistantSystemPrompt(ctx: AssistantContext, hermesDelegati
  * keep the kinds, fields and bounds in sync with validateAgentSurface there.
  */
 export const HERMES_SURFACE_PROMPT = [
-  "When options to pick from, a confirmation, a checklist, a multi-part briefing or metrics are clearly better shown than said, you may add one fenced block to the end of your reply: a line ```faceclaw-ui, one JSON object, then a line ```.",
-  'Common fields: "kind", "title", optional "id" (to update it later) and "op" ("replace" by default, "patch" to update the surface with that id in place, "push" to open one over it).',
-  'Kinds: card {"lines": [<=8 strings], "actions"?: [<=4 {"id","label"}], "sparkline"?: [<=48 numbers], "draftId"?: string, "armDelayMs"?: 500, "expiresInSec"?: 90, "voiceEdit"?: true};',
+  "Whenever the answer holds three or more facts, a list, a status, a comparison, amounts or choices, also show it as a card: after the sentence, end the reply with one fenced block, a line ```faceclaw-ui, one JSON object, then a line ```.",
+  'For anything a sentence covers ("Tuesday at six", "Done."), send the sentence alone.',
+  `Put nothing in the text besides that one plain sentence, which must stand by itself in case the card can't be shown. What the user picks on a card comes back as a message starting with ${SURFACE_MESSAGE_MARK}.`,
+  'Common fields: "kind", "title" (names the subject in two to five words, such as "your Delhi flight"), optional "id" (a short name for this subject; send the same id again when a follow-up changes the same answer, and another id for another subject) and "op" ("replace" by default, "patch" to update the card with that id in place, "push" to open one over it).',
+  'Use kind "answer" for information: {"main": {"value", "note"?}, "side"?: {"value", "note"?}, "parts"?: [<=6], "actions"?: [<=4 {"id","label"}]}.',
+  '"main" is the one thing the user most wants to know, in at most 20 characters, with a few words of "note". When it is a total, give {"sum": [numbers], "unit", "note"} instead of "value" and the glasses add it up. "side" is one short thing worth seeing at the same time.',
+  'Parts, most useful first, usually one or two:',
+  'facts {"type":"facts","items":[<=8 {"label","value"}]};',
+  'rows {"type":"rows","items":[<=12 {"label","note"?,"value"?,"lead"?}]} for things of the same sort, "lead" being a time before the label;',
+  'journey {"type":"journey","from":{"place","time"?},"to":{"place","time"?},"by"?:"plane"|"train"|"bus"|"car"|"walk"};',
+  'meter {"type":"meter","items":[<=4 {"label","amount": number}],"unit"?,"of"?: number,"ofLabel"?} for how an amount divides up, or counts towards a budget or limit.',
+  "\"actions\" are what the user is likely to want done next, in two to five words each. Keep every text short, with dates and times as people say them, and say when you checked anything that changes.",
+  'Example: {"kind":"answer","id":"flight-delhi","title":"your Delhi flight","main":{"value":"6:10 AM","note":"Tuesday 12 Jan"},"side":{"value":"6E 2134","note":"Terminal 1"},"parts":[{"type":"journey","from":{"place":"Bengaluru"},"to":{"place":"Delhi","time":"8:55 AM"},"by":"plane"},{"type":"facts","items":[{"label":"Seat","value":"14A, window"},{"label":"Booking","value":"X4K9QT"}]}],"actions":[{"id":"remind","label":"Remind me at check-in"}]}.',
+  'Other kinds: card {"lines": [<=8 strings], "actions"?: [<=4 {"id","label"}], "draftId"?: string, "armDelayMs"?: 500, "expiresInSec"?: 90, "voiceEdit"?: true};',
   'For outbound messages or actions (WhatsApp, Slack, email, bookings), draft first and emit a card with draftId, armDelayMs: 500, expiresInSec: 90, voiceEdit: true and approve/cancel actions rather than sending unconfirmed.',
-  'list {"items": [<=20 {"id","label","detail"?}]};',
+  'list {"items": [<=20 {"id","label","detail"?}]}, only for more than four things to pick from;',
   'checklist {"items": [<=20 {"id","label","checked"?}], "submitLabel"?};',
-  'briefing {"pages": [<=10 {"heading"?, "lines": [<=8 strings], "action"?: {"id","label"}}]};',
-  'metrics {"tiles": [<=6 {"label","value","sub"?,"sparkline"?}], "actions"?}.',
-  `Keep any text outside the block to one short sentence. The user's choice comes back as a message starting with ${SURFACE_MESSAGE_MARK}.`,
+  'briefing {"pages": [<=10 {"heading"?, "lines": [<=8 strings], "action"?: {"id","label"}}]}, only for text to read through.',
 ].join(" ");
 
 /** Hermes brings its own persona and tools; it only needs to know where the reply is shown. */
 export const HERMES_SYSTEM_PROMPT =
-  "The user is talking to you through smart glasses with a small text display. Reply briefly in plain text, without Markdown. " +
+  "The user is talking to you through smart glasses with a small display. Reply briefly, without Markdown. " +
   `Before each step that uses tools, write one line that starts with "${HERMES_STEP_MARK}" and says in two to six plain words what you are doing for the user, ` +
   `such as "${HERMES_STEP_MARK} Looking up your home address", with no tool names, commands or paths. ` +
-  "Those lines are shown as progress and left out of the reply. Start the reply itself with a short sentence that says the outcome, such as \"Address sent.\". " +
+  "Those lines are shown as progress and left out of the reply. Start the reply itself with a short sentence that says the outcome, such as \"Address sent.\" or \"You fly on Tuesday at 6:10 AM.\". " +
   HERMES_SURFACE_PROMPT;
 
 /** What a delegated Hermes task is told: HERMES_SYSTEM_PROMPT plus the device context. */

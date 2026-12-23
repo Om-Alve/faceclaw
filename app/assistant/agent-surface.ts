@@ -1,6 +1,9 @@
+import { MAX_SURFACE_ACTIONS, parseAnswerBody, salvageAnswer, summarizeAnswer, type AnswerBody } from "./answer-surface";
+import { fail, isRecord, MAX_LABEL_CHARS, optionalText, requireArray, requireText, SurfaceError } from "./surface-fields";
+
 /**
- * Agent surfaces: small structured interfaces (a card, a list, a checklist, a
- * paged briefing, a metrics board) that an agent draws on the glasses instead
+ * Agent surfaces: small structured interfaces (an answer, a card, a list, a
+ * checklist, a paged briefing, a metrics board) that an agent draws on the glasses instead
  * of a paragraph of text. Hermes sends one as a ```faceclaw-ui fenced JSON
  * block in its reply; the front-desk model and MCP agents send one through the
  * ui.show_surface tool. Either way it passes validateAgentSurface, the fit
@@ -12,8 +15,7 @@
 
 /** Most body lines a card (or one briefing page) shows. */
 export const MAX_CARD_LINES = 8;
-/** Most action buttons on a card or metrics board. */
-export const MAX_SURFACE_ACTIONS = 4;
+export { MAX_SURFACE_ACTIONS };
 /** Most points in a sparkline. */
 export const MAX_SPARKLINE_POINTS = 48;
 /** A sparkline needs at least two points to draw a line. */
@@ -33,8 +35,7 @@ export const APPROVAL_EXPIRY_SEC = 90;
 /** Bounds on card auto-cancel expiry accepted by the validator (seconds). */
 export const MIN_APPROVAL_EXPIRY_SEC = 5;
 export const MAX_APPROVAL_EXPIRY_SEC = 600;
-/** Longest title, button label, list label or tile value. */
-export const MAX_LABEL_CHARS = 80;
+export { MAX_LABEL_CHARS };
 /** Longest body line. */
 export const MAX_LINE_CHARS = 240;
 /** Longest list-item detail. */
@@ -52,7 +53,7 @@ export const SURFACE_FENCE_LANG = "faceclaw-ui";
 const FENCE = "```";
 const SURFACE_FENCE_OPEN = `${FENCE}${SURFACE_FENCE_LANG}`;
 
-export const AGENT_SURFACE_KINDS = ["card", "list", "checklist", "briefing", "metrics"] as const;
+export const AGENT_SURFACE_KINDS = ["answer", "card", "list", "checklist", "briefing", "metrics"] as const;
 export type AgentSurfaceKind = (typeof AGENT_SURFACE_KINDS)[number];
 /** replace: swap out the surface on top; patch: update one in place, keeping the user's place; push: open over it. */
 export const AGENT_SURFACE_OPS = ["replace", "patch", "push"] as const;
@@ -71,6 +72,9 @@ type SurfaceCommon = {
   op?: AgentSurfaceOp;
   title: string;
 };
+
+/** One main answer with parts that support it (answer-surface.ts). */
+export type AnswerSurface = SurfaceCommon & AnswerBody & { kind: "answer"; actions?: SurfaceAction[] };
 
 export type CardSurface = SurfaceCommon & {
   kind: "card";
@@ -106,7 +110,7 @@ export type MetricsSurface = SurfaceCommon & {
   actions?: SurfaceAction[];
 };
 
-export type AgentSurfaceSpec = CardSurface | ListSurface | ChecklistSurface | BriefingSurface | MetricsSurface;
+export type AgentSurfaceSpec = AnswerSurface | CardSurface | ListSurface | ChecklistSurface | BriefingSurface | MetricsSurface;
 
 /** True when `spec` is an approval card carrying explicit arming or single-use draft guards. */
 export function isApprovalCardSurface(spec: AgentSurfaceSpec | null | undefined): boolean {
@@ -141,40 +145,6 @@ export type AgentSurfaceInteraction =
     };
 
 export type AgentSurfaceValidation = { ok: true; surface: AgentSurfaceSpec } | { ok: false; error: string };
-
-/** A validation failure, carrying the message for the agent. */
-class SurfaceError extends Error {}
-
-type Raw = Record<string, unknown>;
-
-function fail(message: string): never {
-  throw new SurfaceError(message);
-}
-
-function isRecord(value: unknown): value is Raw {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function requireText(value: unknown, path: string, maxChars: number): string {
-  if (typeof value === "number" && Number.isFinite(value)) value = String(value);
-  if (typeof value !== "string" || !value.trim()) fail(`${path} must be a non-empty string`);
-  const text = (value as string).trim();
-  if (text.length > maxChars) fail(`${path} is ${text.length} characters; at most ${maxChars} fit. Shorten it`);
-  return text;
-}
-
-function optionalText(value: unknown, path: string, maxChars: number): string | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  return requireText(value, path, maxChars);
-}
-
-function requireArray(value: unknown, path: string, min: number, max: number, hint: string): unknown[] {
-  if (!Array.isArray(value)) fail(`${path} must be an array`);
-  const array = value as unknown[];
-  if (array.length < min) fail(`${path} needs at least ${min} ${min === 1 ? "entry" : "entries"}`);
-  if (array.length > max) fail(`${path} has ${array.length} entries; the glasses fit at most ${max}. ${hint}`);
-  return array;
-}
 
 function lines(value: unknown, path: string): string[] {
   return requireArray(value, path, 0, MAX_CARD_LINES, "Shorten it, or use a briefing to page through more")
@@ -232,6 +202,12 @@ function parseSurface(raw: unknown): AgentSurfaceSpec {
     title: requireText(raw.title, "title", MAX_LABEL_CHARS),
   };
   switch (kind as AgentSurfaceKind) {
+    case "answer": {
+      const answer: AnswerSurface = { ...common, kind: "answer", ...parseAnswerBody(raw) };
+      const answerActions = actions(raw.actions, "actions");
+      if (answerActions) answer.actions = answerActions;
+      return answer;
+    }
     case "card": {
       const card: CardSurface = { ...common, kind: "card", lines: lines(raw.lines ?? [], "lines") };
       const cardActions = actions(raw.actions, "actions");
@@ -383,7 +359,13 @@ export function extractAgentSurfaceFromText(text: string, options: ExtractSurfac
       error = "Invalid surface: the faceclaw-ui block is not valid JSON.";
       return;
     }
-    const result = validateAgentSurface(parsed);
+    let result = validateAgentSurface(parsed);
+    if ("error" in result) {
+      // The reply is over: what can be drawn of it is better than nothing.
+      const saved = salvageAnswer(parsed);
+      const second = saved && validateAgentSurface(saved);
+      if (second?.ok) result = second;
+    }
     if ("error" in result) error = result.error;
     else surface = result.surface;
   };
@@ -449,6 +431,9 @@ function partialFenceStart(text: string): number {
 export function summarizeAgentSurface(surface: AgentSurfaceSpec): string {
   let body: string;
   switch (surface.kind) {
+    case "answer":
+      body = summarizeAnswer(surface) + optionsSuffix(surface.actions);
+      break;
     case "card":
       body = surface.lines.join("; ") + optionsSuffix(surface.actions);
       break;

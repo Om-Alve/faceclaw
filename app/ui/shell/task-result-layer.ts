@@ -12,9 +12,22 @@ const READ_MS_PER_WORD = 300;
 const MIN_SHOWN_MS = 5000;
 const MAX_SHOWN_MS = 12_000;
 
-export function answerShownMs(text: string): number {
+/** A card says more than its words, and may be asked about. */
+const MIN_CARD_SHOWN_MS = 12_000;
+const MAX_CARD_SHOWN_MS = 30_000;
+
+function shownMs(text: string, least: number, most: number): number {
   const words = text.split(/\s+/).filter(Boolean).length;
-  return Math.min(MAX_SHOWN_MS, Math.max(MIN_SHOWN_MS, LOOK_MS + words * READ_MS_PER_WORD));
+  return Math.min(most, Math.max(least, LOOK_MS + words * READ_MS_PER_WORD));
+}
+
+export function answerShownMs(text: string): number {
+  return shownMs(text, MIN_SHOWN_MS, MAX_SHOWN_MS);
+}
+
+/** How long a card that came up by itself stays, given it in words. */
+export function cardShownMs(summary: string): number {
+  return shownMs(summary, MIN_CARD_SHOWN_MS, MAX_CARD_SHOWN_MS);
 }
 
 const MORE_LABEL = "Tap for more";

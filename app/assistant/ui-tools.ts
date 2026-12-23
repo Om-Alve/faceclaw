@@ -14,6 +14,7 @@ import {
   type AgentSurfaceSpec,
   type AgentSurfaceState,
 } from "./agent-surface";
+import { ANSWER_PART_TYPES, JOURNEY_MODES, MAX_ANSWER_PARTS, MAX_ANSWER_ROWS } from "./answer-surface";
 import type { ToolRegistry, ToolResult } from "./tool-registry";
 import { isInQuietHours } from "./twilight-client";
 
@@ -35,6 +36,16 @@ const ACTION_SCHEMA = {
   required: ["id", "label"],
 };
 const SPARKLINE_SCHEMA = { type: "array", items: { type: "number" }, maxItems: MAX_SPARKLINE_POINTS };
+const READABLE_SCHEMA = {
+  type: "object",
+  properties: {
+    value: { type: "string" },
+    note: { type: "string" },
+    sum: { type: "array", items: { type: "number" }, description: "In place of value: numbers the glasses add up." },
+    unit: { type: "string", description: "Of the sum, e.g. \"$\" or \"km\"." },
+  },
+};
+const JOURNEY_END_SCHEMA = { type: "object", properties: { place: { type: "string" }, time: { type: "string" } }, required: ["place"] };
 const LINES_SCHEMA = { type: "array", items: { type: "string" }, maxItems: MAX_CARD_LINES };
 
 const SHOW_SURFACE_SCHEMA = {
@@ -48,8 +59,42 @@ const SHOW_SURFACE_SCHEMA = {
       description: "replace (default) the surface showing; patch one by id in place, keeping the user's selection; push one over it (double-click goes back).",
     },
     title: { type: "string" },
+    main: { ...READABLE_SCHEMA, description: "answer: the one thing to read, in at most 20 characters, and a few words about it." },
+    side: { ...READABLE_SCHEMA, description: "answer: one short thing worth seeing at the same time." },
+    parts: {
+      type: "array",
+      maxItems: MAX_ANSWER_PARTS,
+      description:
+        "answer: what supports it, usually one or two. facts: items {label, value}; rows: items {label, note?, value?, lead?} for things of the same sort; " +
+        "journey: from, to, by?; meter: items {label, amount}, unit?, of?, ofLabel? for how an amount divides up or counts towards a limit.",
+      items: {
+        type: "object",
+        properties: {
+          type: { type: "string", enum: [...ANSWER_PART_TYPES] },
+          items: {
+            type: "array",
+            maxItems: MAX_ANSWER_ROWS,
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string" }, value: { type: "string" }, note: { type: "string" },
+                lead: { type: "string", description: "Before the label, such as a time." }, amount: { type: "number" },
+              },
+              required: ["label"],
+            },
+          },
+          from: JOURNEY_END_SCHEMA,
+          to: JOURNEY_END_SCHEMA,
+          by: { type: "string", enum: [...JOURNEY_MODES] },
+          unit: { type: "string" },
+          of: { type: "number" },
+          ofLabel: { type: "string" },
+        },
+        required: ["type"],
+      },
+    },
     lines: { ...LINES_SCHEMA, description: "card: body lines." },
-    actions: { type: "array", items: ACTION_SCHEMA, maxItems: MAX_SURFACE_ACTIONS, description: "card, metrics: buttons." },
+    actions: { type: "array", items: ACTION_SCHEMA, maxItems: MAX_SURFACE_ACTIONS, description: "answer, card, metrics: what the user can choose to do." },
     sparkline: { ...SPARKLINE_SCHEMA, description: "card: a small trend chart." },
     draftId: { type: "string", description: "card: single-use approval token to prevent duplicate taps." },
     armDelayMs: { type: "number", minimum: 0, maximum: MAX_APPROVAL_ARM_MS, description: "card: ignore non-cancel taps for this many ms (e.g. 500)." },
@@ -101,7 +146,7 @@ export function registerUiTools(registry: ToolRegistry, host: AgentSurfaceHost):
     {
       name: "ui.show_surface",
       description:
-        "Draw a structured interface on the glasses when it beats a sentence: a card (with buttons or a trend), " +
+        "Draw a structured interface on the glasses when it beats a sentence: an answer (one main thing with facts, rows, a journey or a meter under it), a card (with buttons or a trend), " +
         "a list of options, a checklist, a paged briefing, or a metrics board. What the user picks comes back as their next message.",
       inputSchema: SHOW_SURFACE_SCHEMA,
       proactive: true,

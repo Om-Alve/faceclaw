@@ -104,6 +104,9 @@ export class DirectAssistantBackend {
       options.messages.push({ role: "assistant", content: [{ type: "text", text: reply }] });
       options.callbacks.onTextDelta("", priorText + display);
       if (surface) options.callbacks.onSurface?.(surface, sessionId);
+      if (options.provider === "hermes" && sessionId && sessionId !== options.hermesDelegation?.sessionId) {
+        options.callbacks.onTurnMeta?.({ hermesSessionId: sessionId });
+      }
       options.callbacks.onTurnDone({ stopReason });
     };
 

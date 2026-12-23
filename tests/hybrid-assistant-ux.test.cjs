@@ -476,6 +476,7 @@ test('consequential delegation pauses before Hermes dispatch, handles tap cancel
       const top = this.stack.at(-1);
       return { count: this.stack.length, top: top ? { id: top.spec.id, kind: top.spec.kind, title: top.spec.title } : null };
     }
+    showing() { return this.stack.at(-1) ?? null; }
     paint(_ctx, below) { return below(); }
     handleInput() {}
     onRemoved() { this.cbs.onRemoved?.(); }
