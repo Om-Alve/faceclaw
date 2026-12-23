@@ -8,9 +8,6 @@ const { loader } = require('./helpers/load-typescript.cjs');
 
 const G2 = { width: 640, height: 480, top: 96, band: 288 };
 const RAYNEO = { width: 540, height: 220, top: 0, band: 220 };
-/** Largest resource the glasses hold, and all of a display list's together. Keep in sync with ResourceCacheState.kt (ARENA_BYTES). */
-const MAX_RESOURCE_BYTES = 64 * 1024;
-const RESOURCE_ARENA_BYTES = 320 * 1024;
 
 function stereo(screen = G2) {
   const clock = { now: 1000 };
@@ -86,20 +83,16 @@ for (const [name, screen] of [['G2', G2], ['RayNeo iO', RAYNEO]]) {
     }
   });
 
-  test(`${name}: the voice wave's loop fits the glasses' memory and stays put while the voice rises over it`, () => {
+  test(`${name}: the voice wave lies still in silence, and rises and ripples over that with the voice`, () => {
     const { load, clock } = stereo(screen);
     const { voiceWave } = load('app/ui/shell/stereo/voice-wave.ts');
     const { scale } = load('app/ui/shell/stereo/stereo-frame.ts').stereoFrame();
     const at = (level) => voiceWave(200, 100, scale, level);
     const quiet = at(0), soft = at(0.25), loud = at(1);
-    const list = (part) => part.image.draws.map((draw) => draw.presentation?.displayList).find(Boolean);
-    const bytes = list(quiet.resting).resources.map((image) => 5 + Math.ceil(image.width / 2) * image.height);
-    assert.ok(bytes.every((size) => size <= MAX_RESOURCE_BYTES), String(bytes));
-    assert.ok(bytes.reduce((sum, size) => sum + size, 0) <= RESOURCE_ARENA_BYTES / 2, 'with room left for another view\'s');
-    // A list of an expression a bar, sent again for each level, stopped the G2 from answering.
-    assert.equal(list(quiet.resting).calls.length, bytes.length, 'the glasses only step through pictures');
-    assert.equal(list(loud.resting), undefined, 'the glasses don\'t ripple what the voice covers');
-    assert.equal(list(at(0).resting), list(quiet.resting), 'the loop is the same list each time, so it is not sent again');
+    // A wave the glasses moved by themselves stopped the right lens from answering, which froze this view.
+    assert.equal(quiet.resting.image.draws.length, 0, 'the glasses have nothing to animate');
+    assert.equal(at(0).resting.image, quiet.resting.image, 'the wave at rest is the same picture each time, so it is not sent again');
+    assert.equal(loud.resting.image, quiet.resting.image);
     assert.deepEqual([...quiet.speaking], [], 'nothing covers it in silence');
     const light = (wave) => wave.speaking[0].image.pixels.reduce((sum, value) => sum + value, 0);
     assert.ok(light(loud) > light(soft), 'the wave grows with the voice');

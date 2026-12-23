@@ -16,11 +16,13 @@ export const MAX_ANSWER_FACTS = 8;
 export const MAX_ANSWER_ROWS = 12;
 /** Most amounts a meter is divided into. */
 export const MAX_METER_ITEMS = 4;
+/** Most steps something goes through. */
+export const MAX_ANSWER_STEPS = 8;
 /** Most amounts a main answer adds up. */
 const MAX_SUM_TERMS = 40;
 const MAX_UNIT_CHARS = 8;
 
-export const ANSWER_PART_TYPES = ["facts", "rows", "journey", "meter"] as const;
+export const ANSWER_PART_TYPES = ["facts", "rows", "journey", "meter", "steps"] as const;
 export type AnswerPartType = (typeof ANSWER_PART_TYPES)[number];
 export const JOURNEY_MODES = ["plane", "train", "bus", "car", "walk"] as const;
 export type JourneyMode = (typeof JOURNEY_MODES)[number];
@@ -41,7 +43,15 @@ export type MeterPart = {
   ofLabel?: string;
   unit?: string;
 };
-export type AnswerPart = FactsPart | RowsPart | JourneyPart | MeterPart;
+export type StepsPart = {
+  type: "steps";
+  items: string[];
+  /** How many of them are behind it. The one after them is where it is now. */
+  done: number;
+  /** It stopped at the step it is at. */
+  failed?: true;
+};
+export type AnswerPart = FactsPart | RowsPart | JourneyPart | MeterPart | StepsPart;
 
 /** Something to read large, and what goes with it. */
 export type AnswerMain = { value: string; note?: string };
@@ -150,6 +160,15 @@ function parsePart(value: unknown, path: string): AnswerPart {
       if (unit) meter.unit = unit;
       return meter;
     }
+    case "steps": {
+      const items = requireArray(value.items, `${path}.items`, 1, MAX_ANSWER_STEPS, "Leave out the small ones")
+        .map((entry, index) => requireText(isRecord(entry) ? entry.label : entry, `${path}.items[${index}]`, MAX_LABEL_CHARS));
+      const done = finiteNumber(value.done ?? 0, `${path}.done`);
+      if (!Number.isInteger(done) || done < 0) fail(`${path}.done must be how many steps are finished`);
+      const steps: StepsPart = { type: "steps", items, done: Math.min(done, items.length) };
+      if (value.failed === true && steps.done < items.length) steps.failed = true;
+      return steps;
+    }
     default:
       return fail(`${path}.type must be one of ${ANSWER_PART_TYPES.join(", ")}`);
   }
@@ -166,7 +185,7 @@ export function parseAnswerBody(raw: Raw): AnswerBody {
   return body;
 }
 
-const MOST_ITEMS: Partial<Record<string, number>> = { facts: MAX_ANSWER_FACTS, rows: MAX_ANSWER_ROWS, meter: MAX_METER_ITEMS };
+const MOST_ITEMS: Partial<Record<string, number>> = { facts: MAX_ANSWER_FACTS, rows: MAX_ANSWER_ROWS, meter: MAX_METER_ITEMS, steps: MAX_ANSWER_STEPS };
 
 /** `value` with every text in it short enough to be taken. */
 function clipTexts(value: unknown): unknown {
@@ -220,6 +239,8 @@ function summarizePart(part: AnswerPart): string {
       const amounts = part.items.map((item) => `${item.label} ${formatAmount(item.amount, part.unit)}`).join(", ");
       return part.of ? `${amounts} of ${formatAmount(part.of, part.unit)}` : amounts;
     }
+    case "steps":
+      return part.items.map((step, index) => `${step} (${index < part.done ? "done" : index > part.done ? "to come" : part.failed ? "failed" : "now"})`).join(", ");
   }
 }
 

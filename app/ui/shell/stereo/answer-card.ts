@@ -2,14 +2,15 @@
  * An answer (assistant/answer-surface.ts) as Stereo shows it: the main thing
  * to read as large as it fits, and under it a page at a time of the parts that
  * support it. What can be done about it takes the parts' place when asked for.
+ * A draft has the same form: who it is for, its words, and what to do with it,
+ * which is under the words where they leave room.
  * The design is Composed cards in design/hermes-cards.
  */
-import type { AnswerSurface } from "../../../assistant/agent-surface";
-import { formatAmount, type AnswerMain, type AnswerPart, type AnswerRow, type FactsPart, type JourneyEnd, type JourneyMode, type JourneyPart, type MeterPart } from "../../../assistant/answer-surface";
+import { formatAmount, type AnswerMain, type AnswerPart, type AnswerRow, type FactsPart, type JourneyEnd, type JourneyMode, type JourneyPart, type MeterPart, type StepsPart } from "../../../assistant/answer-surface";
 import { stripHudMarkdown } from "../../../assistant/hud-text";
 import { renderIcon, type IconName } from "../../../graphics/icons";
 import type { GrayImage } from "../../../graphics/image";
-import { truncateText } from "../../../graphics/textwrap";
+import { truncateText, wrapText } from "../../../graphics/textwrap";
 import type { Plane } from "../../../graphics/plane";
 import { frameX, stereoFrame, type StereoFrame } from "./stereo-frame";
 import { paintPart } from "./stereo-parts";
@@ -108,11 +109,42 @@ const METER_TRACK_HEIGHT = 2;
 /** The meter's bar over amounts that are listed, as they don't fit under it. */
 const METER_LISTED_GAP = 20;
 
+const STEPS_MARK_Y = 12;
+/** The step it is at has a larger mark than the others. */
+const STEP_RADIUS = 7;
+const STEP_HERE_RADIUS = 11;
+const STEP_LINE_GAP = 6;
+const STEP_LINE_WIDTH = 2;
+const STEP_NAME_BASELINE = 56;
+const STEPS_HEIGHT = 64;
+/** Between two names under the marks; with less they are listed instead. */
+const STEP_NAME_GAP = 18;
+const STEP_LISTED_HEIGHT = 34;
+const STEP_LISTED_GAP = 16;
+const STEP_LISTED_BASELINE = 26;
+const STEP_LISTED_X = 38;
+/** From a listed name's baseline up to the middle of its mark. */
+const STEP_LISTED_RISE = 10;
+
+/** The words of a draft, and as they are when there are more of them. */
+const TEXT_SIZES = [{ size: 32, step: 42 }, { size: 28, step: 37 }] as const;
+/** From the top of a line to its baseline, as a share of its step. */
+const TEXT_BASELINE = 0.68;
+/** The rows of a draft's words with the choices under them. */
+const TOGETHER_TOP = 190;
+const TOGETHER_GAP = 12;
+const TOGETHER_CHOICE_STEP = 38;
+const TOGETHER_LAST_CHOICE = 432;
+/** From a choice's baseline up to its top. */
+const CHOICE_ASCENT = 26;
+
 const CHOICE_SIZE = 26;
 const CHOICE_STEP = 44;
 /** The baselines of the choices are spread about this row. */
 const CHOICES_MIDDLE = 340;
 const CHOICES_TOP = 200;
+/** The lowest a last choice's baseline is. More choices than fit above it are closer together. */
+const CHOICES_LOWEST = 436;
 const CHOICE_DOT_RADIUS = 5;
 const CHOICE_DOT_X = 5;
 const CHOICE_TEXT_X = 26;
@@ -136,12 +168,27 @@ const JOURNEY_ICONS: Record<JourneyMode, IconName> = {
   plane: "plane", train: "train-front", bus: "bus", car: "car-front", walk: "footprints",
 };
 
+/** The words of a draft, a paragraph each. */
+export type TextPart = { type: "text"; lines: readonly string[] };
+
+export type CardContent = {
+  main: AnswerMain;
+  side?: AnswerMain;
+  parts: readonly (AnswerPart | TextPart)[];
+  /** What can be done, as the wearer reads it. */
+  choices: readonly string[];
+};
+
 export type AnswerCardView = {
   page: number;
   /** The choice picked, or null while the answer's pages show. */
   choice: number | null;
   /** More is on its way in the same thread. */
   working: boolean;
+  /** The choices that take no tap yet. */
+  locked?: readonly number[];
+  /** Takes the place of the content's own side, for what changes while it shows. */
+  side?: AnswerMain;
 };
 
 /** Where a card is drawn: Stereo's frame, scaled so that the whole card fits the lens. */
@@ -345,8 +392,97 @@ function meterSection(part: MeterPart, card: CardFrame): Section {
   return { gap: 0, blocks: [{ height: METER_PART_HEIGHT, paint }] };
 }
 
-function sectionOf(part: AnswerPart, card: CardFrame): Section {
+function stepsSection(part: StepsPart, card: CardFrame): Section {
+  const names = part.items.map(stripHudMarkdown);
+  const here = card.px(STEP_HERE_RADIUS), lineWidth = Math.max(1, card.px(STEP_LINE_WIDTH)), lineGap = card.px(STEP_LINE_GAP);
+  const radiusOf = (index: number) => index === part.done ? here : card.px(STEP_RADIUS);
+  const drawMark = (image: GrayImage, index: number, x: number, y: number) => {
+    if (index === part.done && part.failed) image.drawImage(taskMark("failed", here), x - here, y - here);
+    else if (index <= part.done) fillDisc(image, x, y, radiusOf(index), STEREO_TEXT);
+    else drawRing(image, x, y, radiusOf(index), lineWidth, STEREO_QUIET);
+  };
+  const nameValue = (index: number) => index === part.done ? STEREO_TEXT : STEREO_SECONDARY;
+  const lineValue = (index: number) => index < part.done ? STEREO_TEXT : FAINT;
+
+  const last = names.length - 1;
+  const markX = (index: number) => Math.round(card.left + here + (index * (card.right - card.left - 2 * here)) / Math.max(1, last));
+  const nameWidths = names.map((name) => measure(card, name, LABEL_SIZE));
+  const nameLeft = (index: number) => index === 0 ? card.left : index === last ? card.right - nameWidths[index]! : markX(index) - nameWidths[index]! / 2;
+  const inRow = last > 0 && names.every((_, index) => index === last || nameLeft(index) + nameWidths[index]! + card.px(STEP_NAME_GAP) <= nameLeft(index + 1));
+  if (inRow) {
+    return { gap: 0, blocks: [{
+      height: STEPS_HEIGHT,
+      paint: (image, top) => {
+        const y = card.y(top + STEPS_MARK_Y);
+        names.forEach((name, index) => {
+          drawMark(image, index, markX(index), y);
+          if (index < last) {
+            const start = markX(index) + radiusOf(index) + lineGap;
+            image.fillRect(start, y - Math.floor(lineWidth / 2), markX(index + 1) - radiusOf(index + 1) - lineGap - start, lineWidth, lineValue(index));
+          }
+          drawText(card, image, name, nameLeft(index), card.y(top + STEP_NAME_BASELINE), LABEL_SIZE, card.right - card.left, nameValue(index));
+        });
+      },
+    }] };
+  }
+  const nameX = card.left + card.px(STEP_LISTED_X);
+  return {
+    gap: STEP_LISTED_GAP,
+    blocks: names.map((name, index) => ({
+      height: STEP_LISTED_HEIGHT,
+      paint: (image, top) => {
+        const x = card.left + here;
+        const middle = (step: number) => card.y(top + (step - index) * (STEP_LISTED_HEIGHT + STEP_LISTED_GAP) + STEP_LISTED_BASELINE - STEP_LISTED_RISE);
+        drawMark(image, index, x, middle(index));
+        if (index < last) {
+          const start = middle(index) + radiusOf(index) + lineGap;
+          image.fillRect(x - Math.floor(lineWidth / 2), start, lineWidth, middle(index + 1) - radiusOf(index + 1) - lineGap - start, lineValue(index));
+        }
+        drawText(card, image, name, nameX, card.y(top + STEP_LISTED_BASELINE), ROW_SIZE, card.right - nameX, nameValue(index));
+      },
+    })),
+  };
+}
+
+type TextType = (typeof TEXT_SIZES)[number];
+
+function wrapParagraphs(part: TextPart, size: number, card: CardFrame): string[] {
+  const font = stereoFont(card.px(size));
+  return part.lines.flatMap((line) => wrapText(font, stripHudMarkdown(line), card.right - card.left));
+}
+
+function textSection(part: TextPart, card: CardFrame, type: TextType = TEXT_SIZES[TEXT_SIZES.length - 1]!): Section {
+  return {
+    gap: 0,
+    blocks: wrapParagraphs(part, type.size, card).map((line) => ({
+      height: type.step,
+      paint: (image, top) => drawText(card, image, line, card.left, card.y(top + type.step * TEXT_BASELINE), type.size, card.right - card.left, STEREO_TEXT),
+    })),
+  };
+}
+
+/** A draft's words with the choices under them, or null when they don't leave room for that. */
+function togetherPage({ parts, choices }: CardContent, card: CardFrame): Page | null {
+  const [part, ...others] = parts;
+  if (!choices.length || part?.type !== "text" || others.length) return null;
+  const room = togetherFirstChoice(choices.length) - CHOICE_ASCENT - TOGETHER_GAP - TOGETHER_TOP;
+  for (const type of TEXT_SIZES) {
+    const { blocks } = textSection(part, card, type);
+    const height = blocks.length * type.step;
+    if (height > room) continue;
+    return [{ top: TOGETHER_TOP, height, placed: blocks.map((block, index) => ({ block, top: TOGETHER_TOP + index * type.step })) }];
+  }
+  return null;
+}
+
+function togetherFirstChoice(count: number): number {
+  return TOGETHER_LAST_CHOICE - (count - 1) * TOGETHER_CHOICE_STEP;
+}
+
+function sectionOf(part: AnswerPart | TextPart, card: CardFrame): Section {
   switch (part.type) {
+    case "steps": return stepsSection(part, card);
+    case "text": return textSection(part, card);
     case "facts": return factsSection(part, card);
     case "rows": return rowsSection(part.items, card);
     case "journey": return journeySection(part, card);
@@ -359,7 +495,7 @@ function sectionHeight({ gap, blocks }: Section): number {
 }
 
 /** The parts on as many pages as they take, each page's in the middle of its room. */
-function layoutPages(parts: readonly AnswerPart[], card: CardFrame): Page[] {
+function layoutPages(parts: readonly (AnswerPart | TextPart)[], card: CardFrame): Page[] {
   const pages: PlacedSection[][] = [[]];
   let y = FIRST_BODY_TOP;
   const turn = () => { pages.push([]); y = REPEAT_BODY_TOP; };
@@ -402,9 +538,9 @@ function sideWidth(side: AnswerMain | undefined, card: CardFrame): number {
 }
 
 /** The main answer at the top of the first page and over the choices. */
-function mainParts(spec: AnswerSurface, card: CardFrame): Plane[] {
-  const value = stripHudMarkdown(spec.main.value), note = stripHudMarkdown(spec.main.note ?? "");
-  const beside = sideWidth(spec.side, card);
+function mainParts(main: AnswerMain, side: AnswerMain | undefined, card: CardFrame): Plane[] {
+  const value = stripHudMarkdown(main.value), note = stripHudMarkdown(main.note ?? "");
+  const beside = sideWidth(side, card);
   const width = card.right - card.left - (beside ? beside + card.px(SIDE_GAP) : 0);
   const area = (x: number, areaWidth: number) => ({ x, y: card.y(MAIN_WRAPPED_TOP), width: areaWidth, height: card.y(FIRST_BODY_TOP) - card.y(MAIN_WRAPPED_TOP) });
   const parts = paintPart(area(card.left + card.px(MAIN_INDENT), width - card.px(MAIN_INDENT)), (image) => {
@@ -416,8 +552,7 @@ function mainParts(spec: AnswerSurface, card: CardFrame): Plane[] {
     }
     drawText(card, image, note, card.left, card.y(NOTE_BASELINE), NOTE_SIZE, width, STEREO_SECONDARY);
   });
-  if (!spec.side || !beside) return parts;
-  const { side } = spec;
+  if (!side || !beside) return parts;
   return [...parts, ...paintPart(area(card.right - beside, beside), (image) => {
     drawText(card, image, stripHudMarkdown(side.value), card.right, card.y(SIDE_BASELINE), SIDE_SIZE, beside, STEREO_TEXT, "right");
     drawText(card, image, stripHudMarkdown(side.note ?? ""), card.right, card.y(SIDE_NOTE_BASELINE), SIDE_NOTE_SIZE, beside, STEREO_SECONDARY, "right");
@@ -425,8 +560,8 @@ function mainParts(spec: AnswerSurface, card: CardFrame): Plane[] {
 }
 
 /** The main answer on a page after the first: there to say what the page is about. */
-function repeatParts(spec: AnswerSurface, card: CardFrame): Plane[] {
-  const value = stripHudMarkdown(spec.main.value), note = stripHudMarkdown(spec.main.note ?? "");
+function repeatParts(main: AnswerMain, card: CardFrame): Plane[] {
+  const value = stripHudMarkdown(main.value), note = stripHudMarkdown(main.note ?? "");
   const width = card.right - card.left;
   return paintPart({ x: card.left, y: card.y(TOP), width, height: card.y(REPEAT_BODY_TOP) - card.y(TOP) }, (image) => {
     const baseline = card.y(REPEAT_BASELINE);
@@ -438,13 +573,16 @@ function repeatParts(spec: AnswerSurface, card: CardFrame): Plane[] {
   });
 }
 
-function choiceParts(labels: readonly string[], selected: number, card: CardFrame): Plane[] {
-  const first = CHOICES_MIDDLE - ((labels.length - 1) * CHOICE_STEP) / 2;
-  return paintPart({ x: card.left, y: card.y(CHOICES_TOP), width: card.right - card.left, height: card.y(BOTTOM) - card.y(CHOICES_TOP) }, (image) => {
+function choiceParts(labels: readonly string[], selected: number, locked: readonly number[], together: boolean, card: CardFrame): Plane[] {
+  const step = together ? TOGETHER_CHOICE_STEP : CHOICE_STEP;
+  const first = together ? togetherFirstChoice(labels.length)
+    : Math.min(CHOICES_MIDDLE - ((labels.length - 1) * step) / 2, CHOICES_LOWEST - (labels.length - 1) * step);
+  const areaTop = card.y(together ? first - CHOICE_ASCENT : CHOICES_TOP);
+  return paintPart({ x: card.left, y: areaTop, width: card.right - card.left, height: card.y(BOTTOM) - areaTop }, (image) => {
     labels.forEach((label, index) => {
-      const baseline = card.y(first + index * CHOICE_STEP), textX = card.left + card.px(CHOICE_TEXT_X);
+      const baseline = card.y(first + index * step), textX = card.left + card.px(CHOICE_TEXT_X);
       if (index === selected) fillDisc(image, card.left + card.px(CHOICE_DOT_X), baseline - card.px(CHOICE_DOT_RISE), card.px(CHOICE_DOT_RADIUS), STEREO_TEXT);
-      drawText(card, image, stripHudMarkdown(label), textX, baseline, CHOICE_SIZE, card.right - textX, index === selected ? STEREO_TEXT : STEREO_QUIET);
+      drawText(card, image, stripHudMarkdown(label), textX, baseline, CHOICE_SIZE, card.right - textX, index === selected && !locked.includes(index) ? STEREO_TEXT : STEREO_QUIET);
     });
   });
 }
@@ -474,35 +612,43 @@ function edgeParts(pages: number, hasChoices: boolean, view: AnswerCardView, car
 }
 
 /** The last card laid out and drawn: the shell asks again for every change of anything over or under it. */
-let last: { spec: AnswerSurface; frame: string; pages: Page[]; view: string; parts: Plane[] } | null = null;
+let last: { content: CardContent; frame: string; together: boolean; pages: Page[]; view: string; parts: Plane[] } | null = null;
 
-function laidOut(spec: AnswerSurface, card: CardFrame): Page[] {
+function laidOut(content: CardContent, card: CardFrame): NonNullable<typeof last> {
   const frame = [card.width, card.height, card.y(TOP), card.y(BOTTOM)].join();
-  if (last?.spec !== spec || last.frame !== frame) last = { spec, frame, pages: layoutPages(spec.parts, card), view: "", parts: [] };
-  return last.pages;
+  if (last?.content !== content || last.frame !== frame) {
+    const together = togetherPage(content, card);
+    last = { content, frame, together: !!together, pages: together ? [together] : layoutPages(content.parts, card), view: "", parts: [] };
+  }
+  return last;
 }
 
-export function answerCardPages(spec: AnswerSurface): number {
-  return laidOut(spec, cardFrame()).length;
+export function answerCardPages(content: CardContent): number {
+  return laidOut(content, cardFrame()).pages.length;
 }
 
-export function answerCardParts(spec: AnswerSurface, view: AnswerCardView): Plane[] {
+/** Whether the choices show along with everything else, rather than after it. */
+export function answerCardIsWhole(content: CardContent): boolean {
+  return laidOut(content, cardFrame()).together;
+}
+
+export function answerCardParts(content: CardContent, view: AnswerCardView): Plane[] {
   const card = cardFrame();
-  const pages = laidOut(spec, card);
+  const layout = laidOut(content, card);
+  const { pages, together } = layout;
   const key = JSON.stringify(view);
-  if (last!.view === key) return last!.parts;
-  const labels = (spec.actions ?? []).map((action) => action.label);
+  if (layout.view === key) return layout.parts;
   const page = Math.min(view.page, pages.length - 1);
-  const body = view.choice !== null ? choiceParts(labels, view.choice, card)
-    : (pages[page] ?? []).flatMap((section) => paintPart(
-        { x: card.left, y: card.y(section.top), width: card.right - card.left, height: card.y(section.top + section.height) - card.y(section.top) },
-        (image) => section.placed.forEach(({ block, top }) => block.paint(image, top))));
+  const pageParts = () => (pages[page] ?? []).flatMap((section) => paintPart(
+    { x: card.left, y: card.y(section.top), width: card.right - card.left, height: card.y(section.top + section.height) - card.y(section.top) },
+    (image) => section.placed.forEach(({ block, top }) => block.paint(image, top))));
   const parts = [
-    ...(page > 0 && view.choice === null ? repeatParts(spec, card) : mainParts(spec, card)),
-    ...body,
-    ...edgeParts(pages.length, labels.length > 0, view, card),
+    ...(page > 0 && view.choice === null ? repeatParts(content.main, card) : mainParts(content.main, view.side ?? content.side, card)),
+    ...(together || view.choice === null ? pageParts() : []),
+    ...(view.choice !== null ? choiceParts(content.choices, view.choice, view.locked ?? [], together, card) : []),
+    ...edgeParts(pages.length, content.choices.length > 0 && !together, view, card),
   ];
-  last!.view = key;
-  last!.parts = parts;
+  layout.view = key;
+  layout.parts = parts;
   return parts;
 }

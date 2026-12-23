@@ -23,6 +23,8 @@ function surfaceEnv(initialNow = 10_000) {
     '../menu-core': require('../.test-build/app/ui/menu-core.js'),
     '../metrics': require('../.test-build/app/ui/metrics.js'),
     './geometry': geometry,
+    // A draft drawn on one page, with its choices.
+    './stereo/answer-card': { answerCardPages: () => 1, answerCardIsWhole: () => true, answerCardParts: () => [] },
   })('app/ui/shell/agent-surface-layer.ts');
   const interactions = [], expired = [], voiceEdits = [];
   let closed = 0;
@@ -302,6 +304,7 @@ test('AgentSurfaceLayer emits approvedDraft on armed approval cards, and Backgro
   };
   env.layer.apply(approvalCard, { kind: 'hermes', sessionId: 'sid-1' });
   env.advance(600);
+  env.input('scroll-down'); // From Not yet to Send
   env.input('click');
   assert.equal(env.interactions.length, 1);
   assert.equal(env.interactions[0].event.actionId, 'send');
@@ -309,6 +312,7 @@ test('AgentSurfaceLayer emits approvedDraft on armed approval cards, and Backgro
 
   // Cancel on an approval card is NOT marked approvedDraft
   env.layer.apply({ ...approvalCard, draftId: 'draft-43' }, { kind: 'hermes', sessionId: 'sid-1' });
+  env.input('scroll-down');
   env.input('scroll-down');
   env.input('click');
   assert.equal(env.interactions.length, 2);
@@ -348,6 +352,7 @@ test('pure Hermes runs without pre-blocking, armed approval cards skip double-co
       const top = this.stack.at(-1);
       return { count: this.stack.length, top: top ? { id: top.spec.id ?? 'default', kind: top.spec.kind, title: top.spec.title } : null };
     }
+    showing() { return this.stack.at(-1) ?? null; }
     onRemoved() { this.cbs.onRemoved?.(); }
   }
   const { shell, renderActivityTrayBadge } = loader({ setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {} }, {
@@ -623,7 +628,7 @@ test('approval hints, dimmed actions, text pages and exact expiry work on both d
       now: () => now, onInteract: () => assert.fail('expired draft dispatched'),
       onExpired: () => { expired = true; }, onClose() {}, onVoiceEdit() {},
     });
-    layer.apply(card);
+    layer.apply(card, 'confirmation');
     const locked = paint(layer);
     assert.ok(locked.some(row => /edit.*close/.test(row.text)));
     assert.ok(locked.some(row => row.text === 'Send hello'));
@@ -637,7 +642,7 @@ test('approval hints, dimmed actions, text pages and exact expiry work on both d
     layer.handleInput({ type: 'click' }, {});
     assert.ok(expired);
 
-    layer.apply({ ...card, lines: Array.from({ length: 8 }, (_, i) => '**Line** ' + i) });
+    layer.apply({ ...card, lines: Array.from({ length: 8 }, (_, i) => '**Line** ' + i) }, 'confirmation');
     const first = paint(layer);
     if (screen === rayNeo) {
       assert.ok(first.some(row => /1\/\d/.test(row.text)));

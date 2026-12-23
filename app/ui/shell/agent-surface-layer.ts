@@ -10,7 +10,7 @@ import {
   DEFAULT_SURFACE_ID,
   isApprovalCardSurface,
   type AgentSurfaceDraftMeta,
-  type AnswerSurface,
+  type CardSurface,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
   type AgentSurfaceSpec,
@@ -24,7 +24,7 @@ import type { Layer, LayerActions, LayerContext } from "../layers";
 import { Menu, type MenuDrawArgs } from "../menu-core";
 import { LIST_ROW_TEXT_INSET, lineStep, listRowHeight } from "../metrics";
 import { minWindowHeight, minWindowTop, screenWidth, SHELL_OPAQUE_BLACK } from "./geometry";
-import { answerCardPages, answerCardParts } from "./stereo/answer-card";
+import { answerCardIsWhole, answerCardPages, answerCardParts, type CardContent } from "./stereo/answer-card";
 import { composeParts } from "./stereo/stereo-parts";
 
 /**
@@ -32,8 +32,9 @@ import { composeParts } from "./stereo/stereo-parts";
  * (agent-surface.ts) in a solid box inside the shell's window band, and
  * reports what the user does on them. Surfaces stack: "push" opens one over
  * another and double-click steps back to it; "patch" updates one in place,
- * keeping the user's selection, ticks and page. An answer has the view to
- * itself in either interface, drawn by stereo/answer-card.ts.
+ * keeping the user's selection, ticks and page. An answer, and a draft an
+ * agent asks to approve, has the view to itself in either interface, drawn by
+ * stereo/answer-card.ts.
  */
 
 const BOX_MARGIN_X = 24;
@@ -78,7 +79,27 @@ const ARM_TIMER_SLACK_MS = 5;
 const ARMING_LABEL = "Arming…";
 const CANCEL_ACTION_RE = /(?:^|:)cancel$/i;
 
-type SurfaceRow = { kind: "item" | "action" | "submit"; id: string; label: string };
+/** What a draft offers besides the agent's actions: leaving it for later, which is where the ring starts, and changing it. */
+const LATER_LABEL = "Not yet";
+const CHANGE_WORDS_LABEL = "Change the words";
+const CHANGE_LABEL = "Change it";
+/** What a draft's Cancel reads as beside "Not yet". The agent is still sent its own label. */
+const DISCARD_LABEL = "Discard";
+const NOT_SENT = "not sent yet";
+/** Of a draft that isn't words for someone, such as a booking. */
+const NOT_DONE = "Not done yet";
+const TIME_LEFT_NOTE = "left";
+/** From here on the time left is given in minutes. */
+const MINUTES_FROM_SECONDS = 120;
+const SECONDS_PER_MINUTE = 60;
+
+type SurfaceRow = {
+  kind: "item" | "action" | "submit" | "later" | "change";
+  id: string;
+  label: string;
+  /** What the wearer reads, where that isn't the label. */
+  says?: string;
+};
 
 type SurfaceStackEntry = {
   spec: AgentSurfaceSpec;
@@ -88,6 +109,8 @@ type SurfaceStackEntry = {
   /** Checklist ticks by item id, as the user has left them. */
   checked: Map<string, boolean>;
   pageIndex: number;
+  /** What an answer or a draft says, for stereo/answer-card.ts; null for what is drawn here. */
+  content: CardContent | null;
   /** An answer's choices show, in place of its pages. */
   choosing: boolean;
   /** When what it now says came into view, from which armDelayMs counts. */
@@ -137,7 +160,41 @@ function isCancel(row: SurfaceRow): boolean {
   return CANCEL_ACTION_RE.test(row.id) || /^cancel$/i.test(stripHudMarkdown(row.label).trim());
 }
 
-function rowsFor(spec: AgentSurfaceSpec): SurfaceRow[] {
+/** A draft an agent asks to approve. Faceclaw's own question whether to ask the agent at all is none. */
+function draftOf(spec: AgentSurfaceSpec, source: AgentSurfaceSource): CardSurface | null {
+  return spec.kind === "card" && isApprovalCardSurface(spec) && source !== "confirmation" && spec.actions?.length ? spec : null;
+}
+
+/** A draft's rows: not yet, what the agent offers, changing it, and throwing it away last. */
+function draftRows(spec: CardSurface, editable: boolean): SurfaceRow[] {
+  const rows = (spec.actions ?? []).map((action): SurfaceRow => ({ kind: "action", id: action.id, label: action.label }));
+  return [
+    { kind: "later", id: "", label: LATER_LABEL },
+    ...rows.filter((row) => !isCancel(row)),
+    ...(editable && spec.voiceEdit ? [{ kind: "change", id: "", label: spec.via ? CHANGE_WORDS_LABEL : CHANGE_LABEL } as const] : []),
+    ...rows.filter(isCancel).map((row) => ({ ...row, says: DISCARD_LABEL })),
+  ];
+}
+
+function contentFor(spec: AgentSurfaceSpec, source: AgentSurfaceSource, rows: readonly SurfaceRow[]): CardContent | null {
+  const choices = rows.map((row) => row.says ?? row.label);
+  if (spec.kind === "answer") return { main: spec.main, side: spec.side, parts: spec.parts, choices };
+  const draft = draftOf(spec, source);
+  if (!draft) return null;
+  return {
+    main: { value: draft.to ?? draft.title, note: draft.via ? `${draft.via}, ${NOT_SENT}` : NOT_DONE },
+    parts: draft.lines.length ? [{ type: "text", lines: draft.lines }] : [],
+    choices,
+  };
+}
+
+function timeLeft(seconds: number): string {
+  return seconds < MINUTES_FROM_SECONDS ? `${seconds}s` : `${Math.floor(seconds / SECONDS_PER_MINUTE)} min`;
+}
+
+function rowsFor(spec: AgentSurfaceSpec, source: AgentSurfaceSource, editable: boolean): SurfaceRow[] {
+  const draft = draftOf(spec, source);
+  if (draft) return draftRows(draft, editable);
   const actionRows = (actions: readonly SurfaceAction[] | undefined): SurfaceRow[] =>
     (actions ?? []).map((action) => ({ kind: "action", id: action.id, label: action.label }));
   switch (spec.kind) {
@@ -306,7 +363,7 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   private makeEntry(spec: AgentSurfaceSpec, source: AgentSurfaceSource): SurfaceStackEntry {
-    const rows = rowsFor(spec);
+    const rows = rowsFor(spec, source, !!this.callbacks.onVoiceEdit);
     const checked = new Map<string, boolean>();
     if (spec.kind === "checklist") for (const item of spec.items) checked.set(item.id, item.checked === true);
     const nowMs = this.now();
@@ -317,6 +374,7 @@ export class AgentSurfaceLayer implements Layer {
       menu: rows.length ? this.createMenu(rows) : null,
       checked,
       pageIndex: 0,
+      content: contentFor(spec, source, rows),
       choosing: false,
       shownAtMs: nowMs,
       expiresAtMs,
@@ -325,7 +383,7 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   private patchEntry(entry: SurfaceStackEntry, spec: AgentSurfaceSpec, source: AgentSurfaceSource): void {
-    const rows = rowsFor(spec);
+    const rows = rowsFor(spec, source, !!this.callbacks.onVoiceEdit);
     const selected = entry.menu?.selectedItem ?? null;
     if (!rows.length) {
       entry.menu = null;
@@ -350,10 +408,13 @@ export class AgentSurfaceLayer implements Layer {
       entry.pageIndex = 0;
       entry.consumedDraft = false;
       entry.expiresAtMs = approvalDeadline(spec, this.now());
+      // Other words are not approved by a tap that was on its way to Send.
+      if (draftOf(spec, source)) entry.menu?.select(0);
     }
     // A tap on its way was meant for what the card said before.
     entry.shownAtMs = this.now();
     entry.spec = spec;
+    entry.content = contentFor(spec, source, rows);
     if (!entry.menu) entry.choosing = false;
     entry.pageIndex = Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
     entry.source = source;
@@ -384,28 +445,40 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   get clearsView(): boolean {
-    return stereoInterface() || this.top()?.spec.kind === "answer";
+    return stereoInterface() || !!this.top()?.content;
   }
 
   paintParts(): Plane[] | null {
     const entry = this.top();
-    return entry?.spec.kind === "answer" ? this.answerParts(entry, entry.spec) : null;
+    return entry?.content ? this.contentParts(entry, entry.content) : null;
   }
 
-  private answerParts(entry: SurfaceStackEntry, spec: AnswerSurface): Plane[] {
-    return answerCardParts(spec, {
+  private contentParts(entry: SurfaceStackEntry, content: CardContent): Plane[] {
+    const secondsLeft = this.secondsLeft(entry);
+    return answerCardParts(content, {
       page: entry.pageIndex,
-      choice: entry.choosing ? entry.menu?.selectedIndex ?? 0 : null,
+      choice: this.isChoosing(entry) ? entry.menu?.selectedIndex ?? 0 : null,
       working: this.callbacks.isWorking?.(entry.source) === true,
+      ...(this.isArming(entry) ? { locked: entry.menu?.items.flatMap((row, index) => isCancel(row) ? [] : [index]) } : {}),
+      ...(secondsLeft !== null ? { side: { value: timeLeft(secondsLeft), note: TIME_LEFT_NOTE } } : {}),
     });
+  }
+
+  /** Whether the ring is on the choices: they were gone to, or there is nothing else to go through. */
+  private isChoosing(entry: SurfaceStackEntry): boolean {
+    return entry.choosing || (!!entry.menu && !!entry.content && answerCardIsWhole(entry.content));
+  }
+
+  private secondsLeft(entry: SurfaceStackEntry): number | null {
+    return entry.expiresAtMs === null ? null : Math.max(0, Math.ceil((entry.expiresAtMs - this.now()) / MS_PER_SECOND));
   }
 
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
     const entry = this.top();
     if (!entry) return image;
-    if (entry.spec.kind === "answer") {
-      composeParts(image, this.answerParts(entry, entry.spec));
+    if (entry.content) {
+      composeParts(image, this.contentParts(entry, entry.content));
       return image;
     }
     const font = getDefaultSmallFont();
@@ -439,6 +512,9 @@ export class AgentSurfaceLayer implements Layer {
     const body: Rect = { x: inner.x, y: bodyTop, width: inner.width, height: Math.max(0, inner.y + inner.height - hintHeight - bodyTop) };
 
     switch (spec.kind) {
+      case "answer":
+        // Drawn above, by its content.
+        break;
       case "card":
         this.paintCard(image, font, entry, body, layout.card!);
         break;
@@ -492,7 +568,7 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   private currentPageCount(entry: SurfaceStackEntry): number {
-    if (entry.spec.kind === "answer") return answerCardPages(entry.spec);
+    if (entry.content) return answerCardPages(entry.content);
     return this.pageLayout(entry, getDefaultSmallFont()).totalPages;
   }
 
@@ -648,19 +724,16 @@ export class AgentSurfaceLayer implements Layer {
       this.checkExpiry();
       return;
     }
-    if (entry.spec.kind === "answer") {
-      this.handleAnswerInput(entry, event);
+    if (event.type === "long-press" && entry.spec.kind === "card" && entry.spec.voiceEdit && !entry.consumedDraft) {
+      this.editDraft(entry, entry.spec);
+      return;
+    }
+    if (entry.content) {
+      this.handleContentInput(entry, event);
       return;
     }
     if (event.type === "double-click") {
       this.back();
-      return;
-    }
-    if (event.type === "long-press" && entry.spec.kind === "card" && entry.spec.voiceEdit && !entry.consumedDraft) {
-      this.callbacks.onVoiceEdit?.(
-        { surfaceId: surfaceId(entry.spec), title: entry.spec.title, draftId: entry.spec.draftId },
-        entry.source,
-      );
       return;
     }
     if (entry.spec.kind === "briefing") {
@@ -708,40 +781,44 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   /**
-   * An answer: the ring goes through its pages and then its choices, which a
-   * tap goes to directly. On a choice a tap makes it and a double tap goes
-   * back to the pages.
+   * An answer or a draft: the ring goes through its pages and then its
+   * choices, which a tap goes to directly. On a choice a tap makes it and a
+   * double tap goes back to the pages, or leaves when the choices show with
+   * everything else.
    */
-  private handleAnswerInput(entry: SurfaceStackEntry, event: InputEvent): void {
+  private handleContentInput(entry: SurfaceStackEntry, event: InputEvent): void {
     const { menu } = entry;
+    const choosing = this.isChoosing(entry);
+    const whole = choosing && !entry.choosing;
     const lastPage = this.currentPageCount(entry) - 1;
-    const choose = (choosing: boolean) => {
-      entry.choosing = choosing;
-      if (choosing) menu?.select(0);
+    const choose = (on: boolean) => {
+      if (whole) return;
+      entry.choosing = on;
+      if (on) menu?.select(0);
     };
     switch (event.type) {
       case "scroll-down":
       case "swipe-down":
-        if (entry.choosing) menu?.select(Math.min(menu.items.length - 1, (menu.selectedIndex ?? 0) + 1));
+        if (choosing) menu?.select(Math.min(menu.items.length - 1, (menu.selectedIndex ?? 0) + 1));
         else if (entry.pageIndex < lastPage) entry.pageIndex++;
         else if (menu) choose(true);
         break;
       case "scroll-up":
       case "swipe-up":
-        if (!entry.choosing) entry.pageIndex = Math.max(0, entry.pageIndex - 1);
+        if (!choosing) entry.pageIndex = Math.max(0, entry.pageIndex - 1);
         else if (menu?.selectedIndex) menu.select(menu.selectedIndex - 1);
         else choose(false);
         break;
       case "swipe-left":
-        if (!entry.choosing) entry.pageIndex = Math.min(lastPage, entry.pageIndex + 1);
+        if (!choosing) entry.pageIndex = Math.min(lastPage, entry.pageIndex + 1);
         break;
       case "swipe-right":
-        if (entry.choosing) choose(false);
+        if (choosing) choose(false);
         else entry.pageIndex = Math.max(0, entry.pageIndex - 1);
         break;
       case "click":
-        if (entry.choosing) {
-          this.activate(entry);
+        if (choosing) {
+          if (!this.activate(entry)) return;
           choose(false);
         } else if (menu) {
           choose(true);
@@ -750,7 +827,7 @@ export class AgentSurfaceLayer implements Layer {
         }
         break;
       case "double-click":
-        if (!entry.choosing) {
+        if (whole || !choosing) {
           this.back();
           return;
         }
@@ -795,20 +872,31 @@ export class AgentSurfaceLayer implements Layer {
     this.actions.requestRender();
   }
 
-  private activate(entry: SurfaceStackEntry): void {
+  private editDraft({ spec, source }: SurfaceStackEntry, { draftId }: CardSurface): void {
+    this.callbacks.onVoiceEdit?.({ surfaceId: surfaceId(spec), title: spec.title, draftId }, source);
+  }
+
+  /** Do what the selected row says. False when a tap on it does nothing now, or left the surface. */
+  private activate(entry: SurfaceStackEntry): boolean {
     const row = entry.menu?.selectedItem;
-    if (!row) return;
+    if (!row) return false;
     const spec = entry.spec;
+    if (row.kind === "later" || row.kind === "change") {
+      if (this.isArming(entry) || entry.consumedDraft) return false;
+      if (row.kind === "later") this.back();
+      else if (spec.kind === "card") this.editDraft(entry, spec);
+      return false;
+    }
     const common = { surfaceId: surfaceId(spec), title: spec.title };
     if (row.kind === "action") {
       let approvedDraft = false;
       if (spec.kind === "card") {
         // Single-use draft guard: ignore replayed taps once acted on.
-        if (spec.draftId && entry.consumedDraft) return;
+        if (spec.draftId && entry.consumedDraft) return false;
         // Accidental-tap arming guard: block non-cancel actions until armDelayMs elapses.
         const cancelling = isCancel(row);
-        if (!cancelling && this.isArming(entry)) return;
-        if (isApprovalCardSurface(spec) && this.callbacks.canAnswer?.() === false) return;
+        if (!cancelling && this.isArming(entry)) return false;
+        if (isApprovalCardSurface(spec) && this.callbacks.canAnswer?.() === false) return false;
         if (spec.draftId) entry.consumedDraft = true;
         approvedDraft = !cancelling && Boolean(spec.draftId || spec.armDelayMs);
       }
@@ -826,7 +914,7 @@ export class AgentSurfaceLayer implements Layer {
     } else if (spec.kind === "checklist") {
       if (row.kind === "item") {
         entry.checked.set(row.id, !entry.checked.get(row.id));
-        return;
+        return true;
       }
       const checked: Array<{ id: string; label: string }> = [];
       const unchecked: Array<{ id: string; label: string }> = [];
@@ -835,6 +923,7 @@ export class AgentSurfaceLayer implements Layer {
       }
       this.emit(entry, { kind: "checklist", ...common, checked, unchecked });
     }
+    return true;
   }
 
   private emit(entry: SurfaceStackEntry, event: AgentSurfaceInteraction): boolean {
@@ -856,11 +945,8 @@ export class AgentSurfaceLayer implements Layer {
   private cardHeaderBadge(entry: SurfaceStackEntry): string {
     if (entry.spec.kind !== "card") return "";
     if (this.isArming(entry)) return ARMING_LABEL;
-    if (entry.expiresAtMs !== null) {
-      const remainingSec = Math.max(0, Math.ceil((entry.expiresAtMs - this.now()) / MS_PER_SECOND));
-      return `${remainingSec}s`;
-    }
-    return "";
+    const secondsLeft = this.secondsLeft(entry);
+    return secondsLeft === null ? "" : `${secondsLeft}s`;
   }
 
   private syncTimers(): void {
