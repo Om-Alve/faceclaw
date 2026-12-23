@@ -1,3 +1,4 @@
+import { SURFACE_DRAWING_ACTIVITY } from "../../assistant/agent-surface";
 import { stripHudMarkdown } from "../../assistant/hud-text";
 import { formatElapsedBadge, formatToolActivityLabel } from "../../assistant/progress-labels";
 import type { AssistantTurnMeta } from "../../assistant/types";
@@ -13,6 +14,8 @@ import { type ListeningContent, listeningViewParts, paintListening } from "./not
 const ELAPSED_TICK_MS = 1000;
 /** A Hermes task that has been silent for this long goes on in the background, off the lens. */
 const HAND_OFF_MS = 5000;
+/** As above once its card has started to arrive, of which nothing can be shown until it is whole. */
+const DRAWING_HAND_OFF_MS = 20_000;
 /** Most contextual quick actions appended below Done / Follow-up so the dialog stays compact. */
 const MAX_QUICK_ACTIONS = 2;
 
@@ -112,6 +115,7 @@ export class AssistantLayer implements Layer {
 
   onToolActivity(label: string): void {
     if (this.phase === "thinking") this.status = formatToolActivityLabel(label);
+    if (label === SURFACE_DRAWING_ACTIVITY) this.startHandOff(DRAWING_HAND_OFF_MS);
     this.actions.requestRender();
   }
 
@@ -352,13 +356,13 @@ export class AssistantLayer implements Layer {
     this.elapsedTicker = null;
   }
 
-  private startHandOff(): void {
+  private startHandOff(afterMs = HAND_OFF_MS): void {
     this.stopHandOff();
     if (!this.backgroundable() || typeof setTimeout !== "function") return;
     this.handOffTimer = setTimeout(() => {
       this.handOffTimer = null;
       if (this.phase === "thinking" && this.backgroundable()) this.background();
-    }, HAND_OFF_MS);
+    }, afterMs);
   }
 
   private stopHandOff(): void {

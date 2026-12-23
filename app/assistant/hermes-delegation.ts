@@ -350,7 +350,7 @@ function backgroundSink(
         isApproval ? HERMES_APPROVAL_CARD_TITLE : HERMES_CARD_TITLE,
         reply.recordText,
         false,
-        isApproval ? `${summary} — Open Activity` : summary,
+        isApproval ? `${summary} — Open Activity` : reply.displayText.trim() || summary,
         reply.surface,
       );
     },

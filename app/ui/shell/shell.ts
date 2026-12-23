@@ -52,6 +52,7 @@ import {
   formatSurfaceInteraction,
   isApprovalCardSurface,
   requestInWords,
+  summarizeAgentSurface,
   type AgentSurfaceDraftMeta,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
@@ -59,6 +60,7 @@ import {
   type AgentSurfaceState,
 } from "../../assistant/agent-surface";
 import { AgentSurfaceLayer } from "./agent-surface-layer";
+import { aboutCard, aboutRequest, RecentAnswer, type AnswerThread, type AssistantRoute } from "./answer-thread";
 import { notificationSummary, SingleNotificationLayer } from "../notifications";
 import {
   anthropicApiKeySetting,
@@ -124,7 +126,7 @@ import {
 import type { GlanceWeather } from "./stereo/glance-view";
 import { wheelIndex } from "./stereo/stereo-wheel";
 import { ShellModalLayer } from "./modal-layer";
-import { answerShownMs, TaskResultLayer, type TaskResult } from "./task-result-layer";
+import { answerShownMs, cardShownMs, TaskResultLayer, type TaskResult } from "./task-result-layer";
 import { taskLine, type TaskLine } from "../../assistant/task-line";
 import { NotificationModalQueue } from "./notification-modal-queue";
 import { NotificationPopupLayer } from "./notification-popup-layer";
@@ -135,6 +137,7 @@ import { ToolDebugMenuLayer } from "./tool-debug-layer";
 import type { InProcessWindow } from "./in-process-window";
 import { BrightnessPickerLayer } from "./brightness-picker-layer";
 import { toolRegistry } from "../../assistant/tool-registry";
+import { isHermesSessionBusy } from "../../assistant/hermes-delegation";
 import { formatDateTime } from "../../assistant/date-format";
 import {
   appViewportRect,
@@ -297,6 +300,8 @@ type VoiceDialogOptions = Pick<VoiceInputLayerOptions, "finishOnClick" | "handsF
   onCancelled?: () => void;
   stillValid?: () => boolean;
   editingDraft?: AgentSurfaceDraftMeta;
+  /** The answer the words are taken to be a follow-up to. */
+  thread?: AnswerThread | null;
 };
 
 export type ShellConfig = {
@@ -391,9 +396,6 @@ export type ShellInputOutcome = { shell: boolean; window: boolean };
  * reply; "error" the message; "closed" fires when the overlay leaves the
  * stack by any path.
  */
-/** Who answers a turn: the configured assistant, or Hermes directly (a tap on a surface Hermes drew). */
-type AssistantRoute = "assistant" | "hermes" | { kind: "hermes"; sessionId: string };
-
 export type AssistantActivityEvent = {
   phase: "thinking" | "streaming" | "done" | "error" | "closed";
   text: string;
@@ -419,9 +421,13 @@ export type AppNotification = {
  * again, so it waits its turn and closes by itself like a phone notification.
  */
 type ResultNotice = { key: string; source: string; text: string; open: () => void; taskId?: string;
+  card: AmbientCard;
   /** Shown with the view to itself rather than as a line. */
-  result?: TaskResult };
+  result?: TaskResult;
+  /** It answers what was asked about the card in view. */
+  goesOn?: boolean };
 
+const QUEUED_MESSAGE = "Sending this after the current reply";
 /** Said over a working assistant, this stops it rather than waiting its turn. */
 const STOP_REQUEST_RE = /^(?:please\s+)?(?:stop|cancel|never\s?mind)(?:\s+(?:that|it))?[.!]*$/i;
 
@@ -610,8 +616,21 @@ class Shell {
   /** Stereo's glance came up at a tap or a head tilt and hasn't been used since (see BRIEF_GLANCE_MS). */
   private briefGlance = false;
   /** Said while the assistant was still working on the last request; sent once it is done. */
-  private queuedSpeech: { conversationId: string; text: string } | null = null;
+  private queuedSpeech: { conversationId: string; text: string; route: AssistantRoute } | null = null;
   private queuedSpeechSubscribed = false;
+  /** Follow-ups to a Hermes thread that is still working in the background, each sent there once it is free. */
+  private waitingFollowUps: { thread: AnswerThread; sessionId: string; text: string }[] = [];
+  private waitingFollowUpsSubscribed = false;
+  /** The answer that was last in view, which the next question may be about. */
+  private readonly recentAnswer = new RecentAnswer();
+  /** What the reply in the assistant overlay belongs to. */
+  private replyThread: AnswerThread | null = null;
+  /** The conversation each open surface was drawn in. */
+  private readonly surfaceConversations = new WeakMap<AgentSurfaceSpec, string>();
+  /** The notice of a finished Hermes task that is open. */
+  private resultInView: { modal: Layer; taskId?: string; close: () => void } | null = null;
+  /** A card that came up by itself and has not been touched: it closes by itself too. */
+  private unattendedCard: { taskId: string; surface: AgentSurfaceSpec; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Phone notifications waiting for the wearer to finish what they are doing. */
   private readonly heldNotifications = new Set<string>();
   private conversations: AssistantConversations | null = null;
@@ -740,20 +759,72 @@ class Shell {
     if (!this.canShowNotifications()) return;
     const { taskId } = card;
     const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
-    // With nothing else in view it gets the view; over an app it is a line.
-    const viewFree = stereoInterface() && (!this.screenOn || this.onGlance());
+    // With nothing else in view it gets the view, as it does over the card it goes on from; over an app it is a line.
+    const goesOn = !!task && this.cardFrom(task.hermesSessionId);
+    const viewFree = goesOn || (stereoInterface() && (!this.screenOn || this.onGlance()));
     if (viewFree && task && needsApproval(task) && this.openBackgroundTaskSurface(task.id)) return;
+    if (viewFree && task?.surface && !needsApproval(task) && !this.assistantSession?.isTurnActive() && (goesOn || !this.surfaceBlocked())) {
+      const wokeScreen = !this.screenOn;
+      if (this.openBackgroundTaskSurface(task.id, !goesOn)) {
+        if (!goesOn) this.leaveUnattended(task.id, task.surface, wokeScreen);
+        return;
+      }
+    }
     this.resultNotices.set(card.id, {
       key: card.id,
       source: card.title,
       text: card.lines.join(" "),
       taskId,
+      card,
+      goesOn,
       open: () => this.openTask(taskId),
       ...(viewFree && task && !needsApproval(task)
         ? { result: { state: task.status === "completed" ? "answer" : "failed", text: task.resultText ?? task.error ?? card.lines.join(" ") } } : {}),
     });
     const wokeScreen = this.screenOn ? false : this.wake("sidebar");
     this.openNotificationModal(card.id, wokeScreen);
+  }
+
+  /** Whether the card in view is from this Hermes session. A passing alert over it doesn't count. */
+  private cardFrom(sessionId: string): boolean {
+    const card = this.agentSurfaceLayer;
+    const source = card && this.stack.isInView(card, this.alertLayer) ? card.showing()?.source : null;
+    return !!sessionId && typeof source === "object" && source?.sessionId === sessionId;
+  }
+
+  /** Close a card nobody asked to open once there was time to read it. The task stays unread, so home keeps its line. */
+  private leaveUnattended(taskId: string, surface: AgentSurfaceSpec, wokeScreen: boolean): void {
+    const card = this.agentSurfaceLayer;
+    if (!card) return;
+    this.dropUnattended();
+    const shownMs = cardShownMs(summarizeAgentSurface(surface));
+    const leave = () => {
+      const unattended = this.unattendedCard;
+      if (!unattended || unattended.surface !== surface) return;
+      if (!this.stack.topMatches((top) => top === card)) {
+        // Something short is over it.
+        unattended.timer = setTimeout(leave, shownMs);
+        return;
+      }
+      this.unattendedCard = null;
+      if (wokeScreen) this.sleepWhenIdle = true;
+      this.stack.remove(card);
+      this.config.requestShellRender();
+    };
+    this.unattendedCard = { taskId, surface, timer: setTimeout(leave, shownMs) };
+  }
+
+  private dropUnattended(): void {
+    if (this.unattendedCard) clearTimeout(this.unattendedCard.timer);
+    this.unattendedCard = null;
+  }
+
+  /** The wearer did something with a card that came up by itself: it is read, and stays until they close it. */
+  private attendCard(): void {
+    const unattended = this.unattendedCard;
+    if (!unattended) return;
+    this.dropUnattended();
+    this.getBackgroundTasks().markRead(unattended.taskId);
   }
 
   /** Stereo's glance is what the lens shows. */
@@ -768,7 +839,7 @@ class Shell {
       this.showAgentSurface(this.confirmSurface(task), "confirmation");
       return;
     }
-    if (task && needsApproval(task) && this.openBackgroundTaskSurface(task.id)) return;
+    if (task?.status === "completed" && task.surface && this.openBackgroundTaskSurface(task.id)) return;
     this.openActivity(taskId);
   }
 
@@ -1139,6 +1210,7 @@ class Shell {
       this.lastInputAtMs = nowMs;
       return false;
     }
+    if (this.unattendedCard) return false;
     // Let a visible popup finish its countdown without extending the idle deadline.
     if (this.timedPopup && this.stack.topMatches((layer) => layer === this.timedPopup)) return false;
     if (nowMs - this.lastInputAtMs < timeoutMs) return false;
@@ -1155,7 +1227,7 @@ class Shell {
   openNotificationModal(notificationKey: string, wokeScreen: boolean): void {
     if (!this.screenOn || !this.canShowNotifications()) return;
     // Apps' own notifications (glucose alerts, say) never wait.
-    if (this.wearerEngaged() && !this.appNotifications.has(notificationKey)) {
+    if (this.wearerEngaged() && !this.appNotifications.has(notificationKey) && !this.resultNotices.get(notificationKey)?.goesOn) {
       this.heldNotifications.add(notificationKey);
       return;
     }
@@ -1202,11 +1274,22 @@ class Shell {
   }
 
   private showHeldNotifications(): void {
-    if (!this.screenOn || this.wearerEngaged() || !this.heldNotifications.size) return;
-    const held = Array.from(this.heldNotifications);
-    this.heldNotifications.clear();
-    for (const key of held) {
-      if (this.isNotificationAvailable(key)) this.openNotificationModal(key, false);
+    if (!this.screenOn || !this.heldNotifications.size) return;
+    const engaged = this.wearerEngaged();
+    for (const key of Array.from(this.heldNotifications)) {
+      const card = this.resultNotices.get(key)?.card;
+      const task = card?.taskId ? this.getBackgroundTasks().get(card.taskId) : null;
+      // What was asked about the card in view is what the wearer waits for.
+      if (engaged && !(task && this.cardFrom(task.hermesSessionId))) continue;
+      this.heldNotifications.delete(key);
+      if (!this.isNotificationAvailable(key)) continue;
+      if (!card) {
+        this.openNotificationModal(key, false);
+        continue;
+      }
+      this.resultNotices.delete(key);
+      // How a result shows depends on what is in view now, if it wasn't read meanwhile.
+      if (!task || task.unread) this.showHermesResult(card);
     }
   }
 
@@ -1306,6 +1389,10 @@ class Shell {
         onRemoved: () => {
           timeout.stop();
           if (this.timedPopup === popup.modal) this.timedPopup = null;
+          if (this.resultInView?.modal === popup.modal) this.resultInView = null;
+          // A line only says that there is an answer.
+          const thread = result?.result ? this.taskThread(result.taskId) : null;
+          if (thread) this.recentAnswer.left(thread);
           this.appNotifications.delete(notificationKey);
           this.notificationModals.removed(popup, this.screenOn);
           this.flushPendingAgentSurface();
@@ -1313,6 +1400,7 @@ class Shell {
       }),
     };
     this.stack.push(popup.modal);
+    if (result) this.resultInView = { modal: popup.modal, taskId: result.taskId, close };
     timeout.restart();
     if (timeout.isRunning()) this.timedPopup = popup.modal;
     return popup;
@@ -1403,6 +1491,7 @@ class Shell {
     }
     const previous = this.lastInput;
     this.lastInput = event;
+    this.attendCard();
     // A visible window may paint a source-dependent indicator (see
     // lastInputEvent); when the source class flips (watch <-> ring/arms),
     // repaint it so the indicator follows the device now in use.
@@ -1431,7 +1520,7 @@ class Shell {
       this.sleepWhenIdle = false;
       const wokeScreen = !this.screenOn && this.wake("sidebar");
       if (action === "voice-input" && !this.activeVoiceLayer && !this.activeKeyboardLayer) {
-        if (this.assistantLayer) {
+        if (this.assistantLayer && !this.threadInView()) {
           // The assistant overlay is up; a wakeword continues that conversation.
           this.startAssistantFollowUp(true);
         } else {
@@ -1556,8 +1645,12 @@ class Shell {
       if (this.stack.topMatches((top) => top === this.activeVoiceLayer)) {
         this.shellPressHeld = true;
         await this.stack.handleInput(event);
-      } else if (!this.overlayUnseen && this.stack.topMatches((top) => top === this.agentSurfaceLayer)) {
+      } else if (this.overlayUnseen) {
+        // Nothing the wearer can see to speak about.
+      } else if (this.agentSurfaceLayer?.editsOnHold() && this.stack.topMatches((top) => top === this.agentSurfaceLayer)) {
         await this.stack.handleInput(event);
+      } else if (this.threadInView()) {
+        this.startLongPressVoiceInput("assistant");
       }
       return { shell: true, window: false };
     }
@@ -1649,13 +1742,14 @@ class Shell {
    * A long press set to voice input (Settings > Gestures): open the voice
    * dialog, listening until what the long press's Listen until says. The
    * transcript is aimed at the app in front when focus is in its window, and
-   * at the assistant from the app switcher.
+   * at the assistant from the app switcher. Over an answer it is a follow-up
+   * to that, whatever the long press is set to.
    */
-  private startLongPressVoiceInput(): void {
+  private startLongPressVoiceInput(target = this.focus === "window" ? this.windowVoiceTarget() : "assistant"): void {
     if (this.voiceDialogPending || this.activeKeyboardLayer) return;
     this.shellPressHeld = true;
     this.shellPressReleasedEarly = false;
-    this.openHeldPressVoiceDialog(longPressListenUntilSetting.get(), this.focus === "window" ? this.windowVoiceTarget() : "assistant");
+    this.openHeldPressVoiceDialog(longPressListenUntilSetting.get(), target);
   }
 
   /**
@@ -2086,7 +2180,9 @@ class Shell {
    */
   private openVoiceDialog(options: VoiceDialogOptions | (() => VoiceDialogOptions)): void {
     if (this.config.voiceInputEnabled === false || this.voiceDialogPending) return;
-    const targets = typeof options === "function" || !options.sendTargets ? this.buildVoiceSendTargets() : options.sendTargets;
+    const own = typeof options === "function" ? undefined : options.sendTargets;
+    const thread = own ? null : this.voiceThread();
+    const targets = own ?? this.buildVoiceSendTargets(thread);
     this.voiceDialogPending = true;
     const cancel = () => {
       this.voiceDialogPending = false;
@@ -2113,7 +2209,7 @@ class Shell {
         this.flushPendingAgentSurface();
         return;
       }
-      this.openVoiceDialogNow({ ...resolved, sendTargets: resolved.sendTargets ?? targets });
+      this.openVoiceDialogNow({ ...resolved, sendTargets: resolved.sendTargets ?? targets, thread });
       this.config.requestShellRender();
     })();
   }
@@ -2124,7 +2220,7 @@ class Shell {
   }
 
   private openVoiceDialogNow(options: VoiceDialogOptions): void {
-    const targets = options.sendTargets ?? this.buildVoiceSendTargets();
+    const targets = options.sendTargets ?? this.buildVoiceSendTargets(options.thread ?? null);
     let defaultIndex = targets.findIndex((target) => target.id === options.defaultTarget);
     if (defaultIndex < 0) defaultIndex = 0;
     // Keep review for edits and dictation, even if the intended window
@@ -2162,6 +2258,8 @@ class Shell {
       heldPress: options.heldPress ?? false,
       releaseEndsCapture: options.releaseEndsCapture,
       autoSend,
+      ...(options.thread && targets[defaultIndex]?.id === "assistant"
+        ? { about: options.thread.about, onNewQuestion: () => this.buildVoiceSendTargets(null) } : {}),
     });
     this.activeVoiceLayer = layer;
     this.editingDraft = options.editingDraft ?? null;
@@ -2177,18 +2275,18 @@ class Shell {
   /**
    * The send destinations offered by the voice dialog: the assistant (when an
    * API key is configured) and/or typing into the foreground window (when it
-   * accepts text). Order fixes the menu row order.
+   * accepts text). Order fixes the menu row order. With a `thread` the words
+   * go on in it, unless they are sent as a new question.
    */
-  private buildVoiceSendTargets(): VoiceSendTarget[] {
+  private buildVoiceSendTargets(thread: AnswerThread | null): VoiceSendTarget[] {
     const origin = this.foregroundWindow();
     const context = origin?.textInputContext;
     const targets: VoiceSendTarget[] = [];
     if (this.isAssistantAvailable()) {
-      targets.push({
-        id: "assistant",
-        label: "Send to Assistant",
-        onSend: (text) => this.say(text),
-      });
+      targets.push(thread
+        ? { id: "assistant", label: "Send follow-up", onSend: (text) => this.followUp(thread, text) }
+        : { id: "assistant", label: "Send to Assistant", onSend: (text) => this.ask(text) });
+      if (thread) targets.push({ id: "new-question", label: "New question", onSend: (text) => this.ask(text) });
     }
     if (origin?.receiveTextInput) {
       targets.push({
@@ -2258,13 +2356,15 @@ class Shell {
     if (this.heldVoiceInput) return true;
     if (this.config.voiceInputEnabled === false || this.voiceDialogPending ||
         this.activeVoiceLayer || this.activeKeyboardLayer ||
-        (!this.stack.isAtBase() && !this.assistantLayer)) return false;
+        (!this.stack.isAtBase() && !this.assistantLayer && !this.threadInView())) return false;
     this.heldVoiceInput = true;
     this.heldVoiceReleased = false;
     if (!this.screenOn) this.wake(this.userWakeFocus());
     if (this.assistantLayer) {
       this.startAssistantFollowUp(false);
       if (!this.activeVoiceLayer) this.resetHeldVoice();
+    } else if (this.threadInView()) {
+      this.openVoiceDialog({ defaultTarget: "assistant" });
     } else {
       this.openVoiceDialog({ defaultTarget: this.windowVoiceTarget() });
     }
@@ -2319,7 +2419,7 @@ class Shell {
           // text then starts a fresh overlay on the same conversation.
           onSend: (text) => {
             if (this.assistantLayer === assistantLayer && !assistantSession.isTurnActive()) {
-              this.runAssistantTurn(assistantSession, assistantLayer, text);
+              this.continueReply(assistantSession, assistantLayer, text);
             } else {
               this.say(text);
             }
@@ -2327,7 +2427,7 @@ class Shell {
         },
       ];
     } else {
-      targets = this.buildVoiceSendTargets();
+      targets = this.buildVoiceSendTargets(this.voiceThread());
       defaultIndex = Math.max(0, targets.findIndex((target) => target.id === "assistant"));
     }
     if (only) {
@@ -2436,6 +2536,7 @@ class Shell {
    * would. Returns whether an overlay was actually open to close.
    */
   closeAssistant(): boolean {
+    if (this.assistantSession?.isTurnActive()) this.replyThread = null;
     this.assistantSession?.cancel();
     return this.closeAssistantLayer();
   }
@@ -2589,6 +2690,8 @@ class Shell {
         this.config.requestShellRender();
       },
       onRemoved: () => {
+        const thread = this.taskThread(layer.openTask()?.id);
+        if (thread) this.recentAnswer.left(thread);
         if (this.activityLayer === layer) this.activityLayer = null;
         this.flushHeldNotifications();
       },
@@ -2687,6 +2790,8 @@ class Shell {
     const pending = task?.status === "awaiting_confirmation";
     if (!store.cancelTask(taskId)) return false;
     this.confirmedFrom.delete(taskId);
+    // What was to follow it goes with it.
+    this.waitingFollowUps = this.waitingFollowUps.filter(({ sessionId }) => sessionId !== task?.hermesSessionId);
     if (pending && task.conversationId) {
       this.getAssistantConversations().findById(task.conversationId)?.session?.recordAssistantNote("Cancelled before sending to Hermes.");
     }
@@ -2712,7 +2817,7 @@ class Shell {
   }
 
   /** Re-open the AgentSurfaceSpec produced by a completed background task, bound to its Hermes session. */
-  openBackgroundTaskSurface(taskId: string): boolean {
+  openBackgroundTaskSurface(taskId: string, unattended = false): boolean {
     const store = this.getBackgroundTasks();
     const task = store.get(taskId);
     if (!task?.surface) return false;
@@ -2720,12 +2825,11 @@ class Shell {
       this.showAlert("Finish or background the current reply first.");
       return false;
     }
-    const convs = this.getAssistantConversations();
-    if (task.conversationId && task.conversationId !== convs.current().id && !convs.select(task.conversationId)) return false;
+    if (!this.resumeConversation(task.conversationId)) return false;
     const source: AgentSurfaceSource = task.hermesSessionId
       ? { kind: "hermes", sessionId: task.hermesSessionId }
       : "hermes";
-    const shown = this.showAgentSurface(task.surface, source);
+    const shown = this.showAgentSurface(task.surface, source, unattended);
     return shown.ok;
   }
 
@@ -2771,11 +2875,158 @@ class Shell {
     };
   }
 
+  /** Go back to a conversation; one that is gone leaves the current one. False while the current one is busy. */
+  private resumeConversation(id: string): boolean {
+    const convs = this.getAssistantConversations();
+    return !id || id === convs.current().id || !convs.findById(id) || convs.select(id);
+  }
+
+  /** What words spoken now are taken to be about: the answer in view, or else the one that just was. */
+  private voiceThread(): AnswerThread | null {
+    return this.threadInView() ?? this.recentAnswer.current();
+  }
+
+  /** The thread of the answer that is what the wearer sees, if it is one. */
+  private threadInView(): AnswerThread | null {
+    const inView = (layer: Layer | null | undefined) => !!layer && this.stack.topMatches((top) => top === layer);
+    if (inView(this.assistantLayer)) return this.replyThread;
+    if (inView(this.agentSurfaceLayer)) return this.surfaceThread(this.agentSurfaceLayer!);
+    if (inView(this.resultInView?.modal)) return this.taskThread(this.resultInView!.taskId);
+    if (inView(this.activityLayer)) return this.taskThread(this.activityLayer!.openTask()?.id);
+    return null;
+  }
+
+  private surfaceThread(layer: AgentSurfaceLayer): AnswerThread | null {
+    const showing = layer.showing();
+    // What Faceclaw itself asks to confirm is no answer.
+    if (!showing || showing.source === "confirmation") return null;
+    return {
+      about: aboutCard(showing.spec.title),
+      conversationId: this.surfaceConversations.get(showing.spec) ?? "",
+      route: showing.source,
+    };
+  }
+
+  private taskThread(taskId: string | undefined): AnswerThread | null {
+    const task = taskId ? this.getBackgroundTasks().get(taskId) : null;
+    if (!task?.hermesSessionId || (task.status !== "completed" && task.status !== "failed")) return null;
+    return {
+      about: task.surface ? aboutCard(task.surface.title) : aboutRequest(task.task),
+      conversationId: task.conversationId,
+      route: { kind: "hermes", sessionId: task.hermesSessionId },
+    };
+  }
+
+  /** The thread a turn's reply belongs to. A conversation held with Hermes itself is one Hermes session. */
+  private turnThread(session: AssistantSession, request: string, route: AssistantRoute): AnswerThread {
+    const conversation = this.getAssistantConversations().current();
+    const sessionId = conversation.model === "hermes" && assistantBackendSetting.get() !== "external" ? session.history?.().hermesSessionId : undefined;
+    return {
+      about: aboutRequest(request),
+      conversationId: conversation.id,
+      route: typeof route !== "object" && sessionId ? { kind: "hermes", sessionId } : route,
+    };
+  }
+
+  /** A request that is no question at all ("open music", a timer) belongs to no thread. */
+  private isLocalCommand(text: string): boolean {
+    return assistantFastPathSetting.get() && matchLocalFastPath(text) !== null;
+  }
+
+  /** Close the notice the wearer spoke over: a card can't open while one is up. */
+  private closeResultInView(): void {
+    const result = this.resultInView;
+    if (!result) return;
+    if (result.taskId) this.getBackgroundTasks().markRead(result.taskId);
+    // Not through its close(), which could put a screen it woke back to sleep.
+    for (const key of this.notificationModals.takeQueued()) this.heldNotifications.add(key);
+    this.stack.remove(result.modal);
+  }
+
+  /** Send a question that has nothing to do with the last answer: it starts a thread of its own. */
+  private ask(text: string): void {
+    this.closeResultInView();
+    const convs = this.getAssistantConversations();
+    if (!convs.current().session?.isTurnActive() && !this.chatVisible() && !this.isLocalCommand(text)) {
+      convs.startFresh();
+      this.recentAnswer.forget();
+    }
+    this.say(text);
+  }
+
+  /** Send a follow-up to the thread its answer came from, or keep it until that thread is free. */
+  private followUp(thread: AnswerThread, text: string): void {
+    text = text.trim();
+    if (!text) return;
+    this.closeResultInView();
+    const convs = this.getAssistantConversations();
+    if (convs.current().session?.isTurnActive()) {
+      this.say(text, thread.route);
+      return;
+    }
+    if (this.isLocalCommand(text)) {
+      this.sendToAssistant(text);
+      return;
+    }
+    if (!this.resumeConversation(thread.conversationId)) return;
+    const sessionId = typeof thread.route === "object" ? thread.route.sessionId : "";
+    if (sessionId && isHermesSessionBusy(sessionId)) {
+      this.waitingFollowUps.push({ thread, sessionId, text });
+      this.subscribeToWaitingFollowUps();
+      this.showAlert(QUEUED_MESSAGE, "Assistant");
+      return;
+    }
+    // Said to Hermes itself, it needs no more confirming than the question did.
+    this.sendToAssistant(text, true, thread.route, convs.current().model === "hermes", undefined, true);
+  }
+
+  /** Follow-ups run in the background once their thread is free, so that they don't cover the answer it just gave. */
+  private subscribeToWaitingFollowUps(): void {
+    if (this.waitingFollowUpsSubscribed) return;
+    this.waitingFollowUpsSubscribed = true;
+    this.getBackgroundTasks().onChanged(() => {
+      if (!this.waitingFollowUps.length) return;
+      // Let what freed the thread be shown first.
+      setTimeout(() => this.sendWaitingFollowUps(), 0);
+    });
+  }
+
+  private sendWaitingFollowUps(): void {
+    const convs = this.getAssistantConversations();
+    const free = this.waitingFollowUps.filter(({ sessionId }) => !isHermesSessionBusy(sessionId));
+    if (!free.length) return;
+    this.waitingFollowUps = this.waitingFollowUps.filter((waiting) => !free.includes(waiting));
+    const bySession = new Map<string, { thread: AnswerThread; texts: string[] }>();
+    for (const { thread, sessionId, text } of free) {
+      const group = bySession.get(sessionId) ?? { thread, texts: [] };
+      group.texts.push(text);
+      bySession.set(sessionId, group);
+    }
+    for (const [sessionId, { thread, texts }] of bySession) {
+      const session = convs.ensureSession(convs.findById(thread.conversationId) ?? convs.current());
+      session?.dispatchHermesTask({ task: texts.join("\n"), background: true, sessionId, source: "hermes-interaction", requireSession: true },
+        this.buildAssistantContext(), {
+          onTextDelta: () => {},
+          onToolActivity: () => {},
+          onTurnDone: () => {},
+          onError: (message) => this.showAlert(message, "Assistant"),
+        });
+    }
+    this.config.requestShellRender();
+  }
+
+  /** Send what continues the reply in the assistant overlay. */
+  private continueReply(session: AssistantSession, layer: AssistantLayer, text: string): void {
+    const thread = this.replyThread;
+    if (thread && thread.route !== "assistant") this.followUp(thread, text);
+    else this.runAssistantTurn(session, layer, text);
+  }
+
   /**
    * Send what the wearer said or typed. While the assistant is still working
    * on the last request it waits its turn, and "stop" stops that request.
    */
-  private say(text: string): void {
+  private say(text: string, route: AssistantRoute = "assistant"): void {
     text = text.trim();
     if (!text) return;
     const session = this.getAssistantConversations().current().session;
@@ -2795,9 +3046,9 @@ class Shell {
     }
     // Several said in a row go together, in order.
     const conversationId = this.getAssistantConversations().current().id;
-    this.queuedSpeech = { conversationId, text: this.queuedSpeech ? `${this.queuedSpeech.text}\n${text}` : text };
+    this.queuedSpeech = { conversationId, text: this.queuedSpeech ? `${this.queuedSpeech.text}\n${text}` : text, route };
     this.subscribeToQueuedSpeech();
-    this.showAlert("Sending this after the current reply", "Assistant");
+    this.showAlert(QUEUED_MESSAGE, "Assistant");
   }
 
   private subscribeToQueuedSpeech(): void {
@@ -2816,7 +3067,7 @@ class Shell {
         const queued = this.queuedSpeech;
         if (!queued || this.assistantSession?.isTurnActive()) return;
         this.queuedSpeech = null;
-        if (conversations.current().id === queued.conversationId) this.sendToAssistant(queued.text);
+        if (conversations.current().id === queued.conversationId) this.sendToAssistant(queued.text, true, queued.route, queued.route !== "assistant", undefined, true);
         else this.showAlert("Conversation changed. Queued request not sent.", "Assistant");
       }, this.assistantLayer ? QUEUED_SPEECH_DELAY_MS : 0);
     });
@@ -2849,6 +3100,7 @@ class Shell {
     route: AssistantRoute = "assistant",
     skipConfirmation = false,
     onFailure?: (message: string) => void,
+    allowRetry = !skipConfirmation,
   ): boolean {
     const refuse = (message: string) => {
       if (onFailure) onFailure(message);
@@ -2890,7 +3142,7 @@ class Shell {
       return true;
     }
     const layer = this.ensureAssistantLayer();
-    this.runAssistantTurn(session, layer, text, route, !skipConfirmation);
+    this.runAssistantTurn(session, layer, text, route, allowRetry);
     this.config.requestShellRender();
     return true;
   }
@@ -2909,11 +3161,16 @@ class Shell {
     if (!layer) {
       const created = new AssistantLayer(this.config.actions, {
         onFollowUp: () => this.startAssistantFollowUp(),
-        onCancel: () => this.assistantSession?.cancel(),
+        onCancel: () => {
+          this.replyThread = null;
+          this.assistantSession?.cancel();
+        },
         // The Hermes run carries on (and reports through Activity + an ambient card),
         // so the overlay has nothing more to show.
         onBackground: () => {
           if (!this.assistantSession?.detachToBackground()) return;
+          // Its answer is still to come, and is what the next question may be about.
+          this.replyThread = null;
           this.closeAssistantLayer();
           // Back on the glance with nothing to do there: it goes dark as any glance does.
           if (this.onGlance()) this.briefGlance = true;
@@ -2925,6 +3182,8 @@ class Shell {
           // doing goes on in the background, and any other turn stops.
           // Closed mid-turn, what was waiting for that turn goes with it.
           if (this.assistantSession?.isTurnActive()) this.queuedSpeech = null;
+          else if (this.replyThread) this.recentAnswer.left(this.replyThread);
+          this.replyThread = null;
           if (!this.assistantSession?.detachToBackground?.()) this.assistantSession?.cancel();
           if (this.assistantLayer === created) this.assistantLayer = null;
           this.flushHeldNotifications();
@@ -3006,6 +3265,7 @@ class Shell {
       onSurface: (drawn, sessionId) => { surface = { spec: drawn, sessionId }; },
       onTurnMeta: (meta) => {
         lastMeta = { ...lastMeta, ...meta };
+        if (meta.hermesSessionId && this.replyThread) this.replyThread.route = { kind: "hermes", sessionId: meta.hermesSessionId };
         layer?.setTurnMeta?.(lastMeta);
       },
       onTurnDone: () => {
@@ -3063,6 +3323,7 @@ class Shell {
   private runAssistantTurn(session: AssistantSession, layer: AssistantLayer | null, text: string,
       route: AssistantRoute = "assistant", allowRetry = true): void {
     if (session.isTurnActive()) return;
+    if (layer) this.replyThread = this.turnThread(session, text, route);
     layer?.startTurn(requestInWords(text));
     this.emitAssistantActivity({ phase: "thinking", text: "" });
     const callbacks = this.createTurnCallbacks(layer, allowRetry ? { text, route } : undefined);
@@ -3087,9 +3348,10 @@ class Shell {
       requireSession?: boolean;
     },
   ): boolean {
+    const route: AssistantRoute = options.sessionId ? { kind: "hermes", sessionId: options.sessionId } : "hermes";
+    if (layer) this.replyThread = this.turnThread(session, options.task, route);
     layer?.startTurn(requestInWords(options.task));
     this.emitAssistantActivity({ phase: "thinking", text: "" });
-    const route: AssistantRoute = options.sessionId ? { kind: "hermes", sessionId: options.sessionId } : "hermes";
     const callbacks = this.createTurnCallbacks(layer, { text: options.task, route, taskId: options.taskId });
     return session.dispatchHermesTask(options, this.buildAssistantContext(), callbacks);
   }
@@ -3097,11 +3359,13 @@ class Shell {
   /**
    * Show an agent surface (ui.show_surface, or a Hermes reply's block),
    * applying its op to whatever surfaces are open. `source` says who drew
-   * it, and so where the user's taps on it go.
+   * it, and so where the user's taps on it go. `unattended`: it comes up by
+   * itself, so its task isn't read yet (see leaveUnattended).
    */
   showAgentSurface(
     surface: AgentSurfaceSpec,
     source: AgentSurfaceSource = "assistant",
+    unattended = false,
   ): { ok: boolean; error?: string } {
     const deadline = approvalDeadline(surface, Date.now());
     if (deadline !== null && Date.now() >= deadline) return { ok: false, error: "Draft expired." };
@@ -3112,6 +3376,7 @@ class Shell {
         return { ok: false, error: `No open surface with id "${targetId}" to patch.` };
       }
     }
+    if (!this.surfaceConversations.has(surface)) this.surfaceConversations.set(surface, this.getAssistantConversations().current().id);
     // A reply must not steal input from a capture dialog or notification.
     if (this.surfaceBlocked()) {
       this.pendingAgentSurfaces.push({ surface, source });
@@ -3137,8 +3402,12 @@ class Shell {
           this.noteUserActivity();
           this.config.requestShellRender();
         },
+        isWorking: (from) => typeof from === "object" && isHermesSessionBusy(from.sessionId),
         onRemoved: () => {
           if (this.agentSurfaceLayer === created) this.agentSurfaceLayer = null;
+          this.dropUnattended();
+          const thread = this.surfaceThread(created);
+          if (thread) this.recentAnswer.left(thread);
           this.flushHeldNotifications();
         },
       });
@@ -3147,7 +3416,7 @@ class Shell {
       this.stack.push(created);
     }
     layer.apply(surface, source);
-    this.backgroundTasks?.markSurfaceRead(surface);
+    if (!unattended) this.backgroundTasks?.markSurfaceRead(surface);
     ++this.surfaceApplySeq;
     this.config.requestShellRender();
     return { ok: true };
@@ -3223,6 +3492,8 @@ class Shell {
     const route: AssistantRoute = typeof source === "object"
       ? source
       : source === "hermes" ? "hermes" : "assistant";
+    const drawn = this.agentSurfaceLayer?.surface?.(event.surfaceId);
+    this.resumeConversation((drawn && this.surfaceConversations.get(drawn)) ?? "");
     // Already reviewed via classifySurfaceTapInteraction or armed approval card; don't re-gate.
     if (!this.sendToAssistant(formatSurfaceInteraction(event), true, route, true)) return false;
     if (alreadyApprovedDraft || (event.kind === "action" && /^(?:cancel|dismiss)$/i.test(event.label.trim()))) {
@@ -3321,7 +3592,7 @@ class Shell {
           label: "Send",
           onSend: (text) => {
             if (session.isTurnActive()) this.say(text);
-            else this.runAssistantTurn(session, layer, text);
+            else this.continueReply(session, layer, text);
           },
         },
       ],

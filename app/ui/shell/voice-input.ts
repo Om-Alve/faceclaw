@@ -67,6 +67,10 @@ export type VoiceInputLayerOptions = {
   releaseEndsCapture?: boolean;
   /** Skip the menu: on capture end, send straight to the default target. */
   autoSend?: boolean;
+  /** The answer the words are a follow-up to, e.g. "About your Delhi flight". */
+  about?: string;
+  /** The wearer asks something else instead; gives where that can be sent. */
+  onNewQuestion?: () => VoiceSendTarget[];
 };
 
 /**
@@ -131,13 +135,15 @@ export class VoiceInputLayer implements Layer {
   private readonly onSilence?: () => void;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly dismiss: () => void;
-  private readonly sendTargets: VoiceSendTarget[];
-  private readonly defaultTargetIndex: number;
+  private sendTargets: VoiceSendTarget[];
+  private defaultTargetIndex: number;
   private readonly finishOnClick: boolean;
   private readonly handsFree: boolean;
   private readonly heldPress: boolean;
   private readonly releaseEndsCapture: boolean;
   private readonly autoSend: boolean;
+  private about: string | undefined;
+  private readonly onNewQuestion?: () => VoiceSendTarget[];
 
   constructor(options: VoiceInputLayerOptions) {
     this.actions = options.actions;
@@ -150,6 +156,8 @@ export class VoiceInputLayer implements Layer {
     this.heldPress = options.heldPress ?? false;
     this.releaseEndsCapture = options.releaseEndsCapture ?? true;
     this.autoSend = options.autoSend ?? false;
+    this.about = options.about;
+    this.onNewQuestion = options.onNewQuestion;
     const defaultIndex = options.defaultTargetIndex ?? 0;
     this.defaultTargetIndex = Math.min(Math.max(0, defaultIndex), Math.max(0, this.sendTargets.length - 1));
     this.menu = createInputDialogMenu(this.menuRows(), this.defaultTargetIndex);
@@ -405,7 +413,11 @@ export class VoiceInputLayer implements Layer {
 
   private headerStatusText(): string {
     if (this.stoppingCapture) return "Finishing transcription...";
-    if (this.capturing && this.listening && this.status === "Listening...") return LISTENING_STATUS;
+    if (this.capturing && this.listening) {
+      // Which transcriber listens matters less than what the words are about.
+      if (this.about) return this.about;
+      if (this.status === "Listening...") return LISTENING_STATUS;
+    }
     return this.status;
   }
 
@@ -413,7 +425,8 @@ export class VoiceInputLayer implements Layer {
     switch (this.phase) {
       case "capturing":
         if (event.type === "double-click") {
-          this.dismiss();
+          if (this.about) this.askNewQuestion();
+          else this.dismiss();
         } else if (this.clickEndsCapture && event.type === "click") {
           this.endCapture();
         }
@@ -438,6 +451,16 @@ export class VoiceInputLayer implements Layer {
         }
         return;
     }
+  }
+
+  /** The words are not about the last answer after all; the microphone stays on. */
+  private askNewQuestion(): void {
+    this.about = undefined;
+    const target = this.sendTargets[this.defaultTargetIndex]?.id;
+    this.sendTargets = this.onNewQuestion?.() ?? this.sendTargets;
+    this.defaultTargetIndex = Math.max(0, this.sendTargets.findIndex((item) => item.id === target));
+    this.menu.setItems(this.menuRows(), this.defaultTargetIndex);
+    this.actions.requestRender();
   }
 
   get acceptsDirectional(): boolean {
@@ -586,13 +609,15 @@ export class VoiceInputLayer implements Layer {
 
   private hintText(): string {
     switch (this.phase) {
-      case "capturing":
+      case "capturing": {
         if (this.heldPress) return HELD_PRESS_HINT;
         // Hands-free, a pause ends it; the click is only a way to skip the wait.
-        if (this.handsFree) return `Pause to ${this.autoSend ? "send" : "finish"}   ${GESTURE_DOUBLE_CLICK} cancel`;
+        const leave = this.about ? "new question" : "cancel";
+        if (this.handsFree) return `Pause to ${this.autoSend ? "send" : "finish"}   ${GESTURE_DOUBLE_CLICK} ${leave}`;
         return this.clickEndsCapture
-          ? gestureHints([[GESTURE_CLICK, "done"], [GESTURE_DOUBLE_CLICK, "cancel"]])
-          : `${GESTURE_DOUBLE_CLICK} cancel`;
+          ? gestureHints([[GESTURE_CLICK, "done"], [GESTURE_DOUBLE_CLICK, leave]])
+          : `${GESTURE_DOUBLE_CLICK} ${leave}`;
+      }
       case "continuing":
         if (!this.capturing) return `${GESTURE_DOUBLE_CLICK} cancel`;
         if (this.continuationHeld) return HELD_PRESS_HINT;

@@ -28,6 +28,8 @@ export type AssistantTurnMeta = {
   quickActions?: FastPathQuickActionHint[];
   backgrounded?: boolean;
   awaitingConfirmationTaskId?: string;
+  /** The Hermes session that answered, where that isn't the conversation's own. */
+  hermesSessionId?: string;
 };
 
 export type AssistantTurnCallbacks = {

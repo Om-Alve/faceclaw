@@ -1,6 +1,7 @@
 import { approvalDeadline } from "../../assistant/background-tasks";
 import { stripHudMarkdown, paginateHudLines } from "../../assistant/hud-text";
 import type { GrayImage, UiFont } from "../../graphics/image";
+import type { Plane } from "../../graphics/plane";
 import { truncateText, wrapText } from "../../graphics/textwrap";
 import { getDefaultSmallFont } from "../../graphics/ui-fonts";
 import {
@@ -9,6 +10,7 @@ import {
   DEFAULT_SURFACE_ID,
   isApprovalCardSurface,
   type AgentSurfaceDraftMeta,
+  type AnswerSurface,
   type AgentSurfaceInteraction,
   type AgentSurfaceSource,
   type AgentSurfaceSpec,
@@ -22,13 +24,16 @@ import type { Layer, LayerActions, LayerContext } from "../layers";
 import { Menu, type MenuDrawArgs } from "../menu-core";
 import { LIST_ROW_TEXT_INSET, lineStep, listRowHeight } from "../metrics";
 import { minWindowHeight, minWindowTop, screenWidth, SHELL_OPAQUE_BLACK } from "./geometry";
+import { answerCardPages, answerCardParts } from "./stereo/answer-card";
+import { composeParts } from "./stereo/stereo-parts";
 
 /**
  * The agent surface overlay: draws the structured surfaces an agent sends
  * (agent-surface.ts) in a solid box inside the shell's window band, and
  * reports what the user does on them. Surfaces stack: "push" opens one over
  * another and double-click steps back to it; "patch" updates one in place,
- * keeping the user's selection, ticks and page.
+ * keeping the user's selection, ticks and page. An answer has the view to
+ * itself in either interface, drawn by stereo/answer-card.ts.
  */
 
 const BOX_MARGIN_X = 24;
@@ -83,6 +88,8 @@ type SurfaceStackEntry = {
   /** Checklist ticks by item id, as the user has left them. */
   checked: Map<string, boolean>;
   pageIndex: number;
+  /** An answer's choices show, in place of its pages. */
+  choosing: boolean;
   /** When what it now says came into view, from which armDelayMs counts. */
   shownAtMs: number;
   /** Wall timestamp when this card auto-cancels, or null when untimed. */
@@ -102,6 +109,8 @@ export type AgentSurfaceLayerCallbacks = {
   canAnswer?: () => boolean;
   /** A guarded draft was used, replaced or expired and must not be reopened from Activity. */
   onRetire?: (surface: AgentSurfaceSpec) => void;
+  /** Whether the agent is still working on something asked about a surface it drew. */
+  isWorking?: (source: AgentSurfaceSource) => boolean;
   /** The last surface closed; the owner removes the layer. */
   onClose: () => void;
   /** The layer left the stack by any path. */
@@ -132,6 +141,7 @@ function rowsFor(spec: AgentSurfaceSpec): SurfaceRow[] {
   const actionRows = (actions: readonly SurfaceAction[] | undefined): SurfaceRow[] =>
     (actions ?? []).map((action) => ({ kind: "action", id: action.id, label: action.label }));
   switch (spec.kind) {
+    case "answer":
     case "card":
     case "metrics":
       return actionRows(spec.actions);
@@ -154,6 +164,8 @@ export class AgentSurfaceLayer implements Layer {
   private armTimer: ReturnType<typeof setTimeout> | null = null;
   /** The entry that was on top at the last change. */
   private lastTop: SurfaceStackEntry | null = null;
+  /** The entry showing, or the last that was. */
+  private lastShown: SurfaceStackEntry | null = null;
   private readonly now: () => number;
 
   constructor(
@@ -185,8 +197,11 @@ export class AgentSurfaceLayer implements Layer {
     } else if (this.entries.length) {
       const top = this.entries[this.entries.length - 1]!;
       const unanswered = isApprovalCardSurface(top.spec) && !top.consumedDraft;
-      if (unanswered && surfaceId(top.spec) !== surfaceId(spec)) {
-        // It still waits for an answer: the new surface goes over it.
+      // Two surfaces left unnamed are not one and the same.
+      const same = surfaceId(top.spec) === surfaceId(spec) && (top.spec.kind !== "answer" || surfaceId(spec) !== DEFAULT_SURFACE_ID);
+      if ((unanswered || top.spec.kind === "answer") && !same) {
+        // An approval still waits for its answer, and an answer is what the
+        // next one was asked about: the new surface goes over it.
         this.entries.push(this.makeEntry(spec, source));
       } else {
         this.entries[this.entries.length - 1] = this.makeEntry(spec, source);
@@ -271,6 +286,18 @@ export class AgentSurfaceLayer implements Layer {
     return this.entries.length ? this.entries[this.entries.length - 1]! : null;
   }
 
+  /** The surface showing, or once all are closed the last that was, and who drew it. */
+  showing(): { spec: AgentSurfaceSpec; source: AgentSurfaceSource } | null {
+    const entry = this.top() ?? this.lastShown;
+    return entry && { spec: entry.spec, source: entry.source };
+  }
+
+  /** Whether a hold is for changing the words of the draft showing. */
+  editsOnHold(): boolean {
+    const top = this.top();
+    return top?.spec.kind === "card" && !!top.spec.voiceEdit && !top.consumedDraft;
+  }
+
   private findEntry(id: string): SurfaceStackEntry | null {
     for (let index = this.entries.length - 1; index >= 0; index--) {
       if (surfaceId(this.entries[index]!.spec) === id) return this.entries[index]!;
@@ -290,6 +317,7 @@ export class AgentSurfaceLayer implements Layer {
       menu: rows.length ? this.createMenu(rows) : null,
       checked,
       pageIndex: 0,
+      choosing: false,
       shownAtMs: nowMs,
       expiresAtMs,
       consumedDraft: false,
@@ -326,6 +354,7 @@ export class AgentSurfaceLayer implements Layer {
     // A tap on its way was meant for what the card said before.
     entry.shownAtMs = this.now();
     entry.spec = spec;
+    if (!entry.menu) entry.choosing = false;
     entry.pageIndex = Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
     entry.source = source;
   }
@@ -355,13 +384,30 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   get clearsView(): boolean {
-    return stereoInterface();
+    return stereoInterface() || this.top()?.spec.kind === "answer";
+  }
+
+  paintParts(): Plane[] | null {
+    const entry = this.top();
+    return entry?.spec.kind === "answer" ? this.answerParts(entry, entry.spec) : null;
+  }
+
+  private answerParts(entry: SurfaceStackEntry, spec: AnswerSurface): Plane[] {
+    return answerCardParts(spec, {
+      page: entry.pageIndex,
+      choice: entry.choosing ? entry.menu?.selectedIndex ?? 0 : null,
+      working: this.callbacks.isWorking?.(entry.source) === true,
+    });
   }
 
   paint(_ctx: LayerContext, paintBelow: () => GrayImage): GrayImage {
     const image = paintBelow();
     const entry = this.top();
     if (!entry) return image;
+    if (entry.spec.kind === "answer") {
+      composeParts(image, this.answerParts(entry, entry.spec));
+      return image;
+    }
     const font = getDefaultSmallFont();
     const box: Rect = {
       x: BOX_MARGIN_X,
@@ -446,6 +492,7 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   private currentPageCount(entry: SurfaceStackEntry): number {
+    if (entry.spec.kind === "answer") return answerCardPages(entry.spec);
     return this.pageLayout(entry, getDefaultSmallFont()).totalPages;
   }
 
@@ -601,6 +648,10 @@ export class AgentSurfaceLayer implements Layer {
       this.checkExpiry();
       return;
     }
+    if (entry.spec.kind === "answer") {
+      this.handleAnswerInput(entry, event);
+      return;
+    }
     if (event.type === "double-click") {
       this.back();
       return;
@@ -650,6 +701,61 @@ export class AgentSurfaceLayer implements Layer {
       case "swipe-left":
         this.back();
         return;
+      default:
+        return;
+    }
+    this.actions.requestRender();
+  }
+
+  /**
+   * An answer: the ring goes through its pages and then its choices, which a
+   * tap goes to directly. On a choice a tap makes it and a double tap goes
+   * back to the pages.
+   */
+  private handleAnswerInput(entry: SurfaceStackEntry, event: InputEvent): void {
+    const { menu } = entry;
+    const lastPage = this.currentPageCount(entry) - 1;
+    const choose = (choosing: boolean) => {
+      entry.choosing = choosing;
+      if (choosing) menu?.select(0);
+    };
+    switch (event.type) {
+      case "scroll-down":
+      case "swipe-down":
+        if (entry.choosing) menu?.select(Math.min(menu.items.length - 1, (menu.selectedIndex ?? 0) + 1));
+        else if (entry.pageIndex < lastPage) entry.pageIndex++;
+        else if (menu) choose(true);
+        break;
+      case "scroll-up":
+      case "swipe-up":
+        if (!entry.choosing) entry.pageIndex = Math.max(0, entry.pageIndex - 1);
+        else if (menu?.selectedIndex) menu.select(menu.selectedIndex - 1);
+        else choose(false);
+        break;
+      case "swipe-left":
+        if (!entry.choosing) entry.pageIndex = Math.min(lastPage, entry.pageIndex + 1);
+        break;
+      case "swipe-right":
+        if (entry.choosing) choose(false);
+        else entry.pageIndex = Math.max(0, entry.pageIndex - 1);
+        break;
+      case "click":
+        if (entry.choosing) {
+          this.activate(entry);
+          choose(false);
+        } else if (menu) {
+          choose(true);
+        } else {
+          entry.pageIndex = Math.min(lastPage, entry.pageIndex + 1);
+        }
+        break;
+      case "double-click":
+        if (!entry.choosing) {
+          this.back();
+          return;
+        }
+        choose(false);
+        break;
       default:
         return;
     }
@@ -762,6 +868,7 @@ export class AgentSurfaceLayer implements Layer {
     // Uncovered by the surface over it closing, a card arms again.
     if (top && top !== this.lastTop) top.shownAtMs = this.now();
     this.lastTop = top;
+    if (top) this.lastShown = top;
     const hasTimed = this.entries.some((entry) => entry.expiresAtMs !== null);
     if (hasTimed && this.expiryTicker === null && typeof setInterval === "function") {
       this.expiryTicker = setInterval(() => {

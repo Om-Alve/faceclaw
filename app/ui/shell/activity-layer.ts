@@ -80,6 +80,11 @@ export class ActivityLayer implements Layer {
     else if (!needsApproval(task)) this.store.markRead(task.id);
   }
 
+  /** The task whose details are open. */
+  openTask(): BackgroundTaskRecord | null {
+    return this.selectedTaskId ? this.store.get(this.selectedTaskId) : null;
+  }
+
   get clearsView(): boolean {
     return stereoInterface();
   }

@@ -9,6 +9,7 @@ module.exports = async function hermes(bundle) {
     const event = (value) => listener.onLine(`data: ${typeof value === "string" ? value : JSON.stringify(value)}`);
     const request = {
       body: JSON.parse(body),
+      session: headers["X-Hermes-Session-Id"],
       cancelled: false,
       text: (content) => event({ choices: [{ index: 0, delta: { content } }] }),
       tool: (tool, status = "running") => event({ tool, status, label: tool, toolCallId: tool }),

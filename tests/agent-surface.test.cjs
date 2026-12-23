@@ -70,7 +70,7 @@ test('the fit gate rejects payloads too big for the display, saying what to chan
 test('the validator rejects invalid shapes with the path at fault', () => {
   const cases = [
     [null, /must be a JSON object/],
-    [{ kind: 'table', title: 'x' }, /kind must be one of card, list, checklist, briefing, metrics/],
+    [{ kind: 'table', title: 'x' }, /kind must be one of answer, card, list, checklist, briefing, metrics/],
     [{ ...CARD, title: '  ' }, /title must be a non-empty string/],
     [{ ...CARD, op: 'merge' }, /op must be one of replace, patch, push/],
     [{ ...CARD, lines: 'one line' }, /lines must be an array/],

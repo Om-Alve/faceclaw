@@ -13,9 +13,14 @@ export type Conversation = {
   reasoning: ReasoningLevel;
   session: AssistantSession | null;
   history?: AssistantSessionHistory;
+  /** Started by a new question on the glasses rather than by hand (startFresh). */
+  auto?: true;
 };
 type SavedConversation = Omit<Conversation, "session">;
 type SavedConversations = { selectedId: string; conversations: SavedConversation[] };
+
+/** Conversations that new questions started, beyond which the oldest of them go. */
+const MAX_AUTO_CONVERSATIONS = 50;
 
 /** Shared selection and history for every assistant entry point. No credentials are saved. */
 export class AssistantConversations {
@@ -70,6 +75,20 @@ export class AssistantConversations {
     const record = this.makeConversation();
     this.records.push(record);
     this.selectedId = record.id;
+    this.changed();
+    return true;
+  }
+  /** Go to an empty conversation with the same assistant, for a question that has nothing to do with the last. */
+  startFresh(): boolean {
+    const current = this.current();
+    if (current.session?.isTurnActive()) return false;
+    if (!(current.session?.transcript ?? current.history?.transcript ?? []).length) return true;
+    const record: Conversation = { ...this.makeConversation(), model: current.model, reasoning: current.reasoning, auto: true };
+    this.records.push(record);
+    this.selectedId = record.id;
+    const auto = this.records.filter((item) => item.auto && !item.session?.isTurnActive());
+    const dropped = new Set(auto.slice(0, Math.max(0, auto.length - MAX_AUTO_CONVERSATIONS)));
+    this.records = this.records.filter((item) => !dropped.has(item));
     this.changed();
     return true;
   }

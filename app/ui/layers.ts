@@ -252,6 +252,12 @@ export class LayerStack {
     return this.layers.length > 1 && predicate(this.layers[this.layers.length - 1]!);
   }
 
+  /** Whether `layer` is what shows, looking past `passing` when that is over it. */
+  isInView(layer: Layer, passing: Layer | null): boolean {
+    const above = this.layers.slice(this.layers.indexOf(layer) + 1);
+    return this.layers.includes(layer) && above.every((other) => other === passing);
+  }
+
   /** Restack an existing overlay without firing its removal/cleanup hooks. */
   bringToFront(layer: Layer): void {
     const index = this.layers.indexOf(layer);
