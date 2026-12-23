@@ -323,7 +323,7 @@ export function menuHeadingItem(label: string): MenuItem {
 }
 
 /** A switch's flip, at Normal menu animation speed. */
-const TOGGLE_ANIMATION_MS = 140;
+const TOGGLE_ANIMATION_MS = 90;
 /** How many toggles' states are remembered for animating; the oldest are forgotten first. */
 const MAX_TOGGLE_STATES = 128;
 

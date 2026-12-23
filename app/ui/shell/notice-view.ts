@@ -57,7 +57,7 @@ export type ListeningContent = {
   wordsMuted?: boolean;
   /** Something to draw at the left of the status, such as the microphone's level. */
   widget?: { width: number; paint: (image: GrayImage, x: number, baseline: number, height: number) => void } | null;
-  /** The voice's level, 0 to 1, for Stereo's circle in place of the widget. */
+  /** The voice's level, 0 to 1, for Stereo's wave in place of the widget. */
   level?: number;
   /** At the right of the status line, e.g. the seconds a turn has taken. */
   badge?: string;

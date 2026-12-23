@@ -1861,6 +1861,11 @@ class Shell {
     return taskLine(this.getBackgroundTasks().list(), Date.now());
   }
 
+  /** Whether windows' icons are in view, so that one that moves is worth a repaint. */
+  showsWindowIcons(): boolean {
+    return this.screenOn && (!stereoInterface() || this.stereoHome()?.view === "running");
+  }
+
   private stereoHome(): StereoHome | null {
     if (!stereoInterface() || this.focus !== "sidebar") return null;
     // The glance would only flash up between "Hey Even" and the voice view.

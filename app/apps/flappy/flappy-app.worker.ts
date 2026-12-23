@@ -92,7 +92,8 @@ const MIN_PIPE_BODY = 30;
 const HITBOX_HALF_W = 9;
 const HITBOX_HALF_H = 7;
 const PHYSICS_DT = 1 / 60;
-const RENDER_TICK_MS = 30;
+/** The glasses' own repaint interval; the link shows fewer still. */
+const RENDER_TICK_MS = 45;
 /** Physics steps per wing frame while flying. */
 const WING_STEPS_PER_FRAME = 6;
 
@@ -804,7 +805,7 @@ function renderAndSubmit(window: FlappyWindow, inputFrameId: number): void {
       return;
     }
     const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
-    const buffer = frameTimings.span(frameId, "to8bpp", () => image.to8bppBuffer());
+    const buffer = image.framePixels();
     frameTimings.span(frameId, "submitSurfaceFrame", () =>
       communicator.submitSurfaceFrame(
         buffer.buffer,

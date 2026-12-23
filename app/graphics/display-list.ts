@@ -71,8 +71,9 @@ export type PlacedDisplayList = { displayList: DisplayList; x: number; y: number
  * push per byte.
  */
 class Writer {
-  private buffer = new Uint8Array(256);
+  private buffer: Uint8Array;
   length = 0;
+  constructor(capacity = 256) { this.buffer = new Uint8Array(capacity); }
   private reserve(count: number): void {
     const needed = this.length + count;
     if (needed <= this.buffer.length) return;
@@ -88,15 +89,22 @@ class Writer {
   i16(n: number): void { this.u16(integer(n, -32768, 32767) & 65535); }
   u32(n: number): void { integer(n, 0, 4294967295); this.u16(n & 65535); this.u16(n >>> 16); }
   raw(bytes: ArrayLike<number>): void { this.reserve(bytes.length); this.buffer.set(bytes, this.length); this.length += bytes.length; }
+  setU32(at: number, n: number): void { for (let i = 0; i < 4; i++) this.buffer[at + i] = (n >>> (8 * i)) & 255; }
   /** The written bytes, in a buffer of their own. */
   bytes(): Uint8Array { return this.buffer.slice(0, this.length); }
-  /** A view of the written bytes; valid until the next write. */
-  view(): Uint8Array { return this.buffer.subarray(0, this.length); }
 }
+
+/** Bytes set aside for a list's calls, which most lists fit in. */
+const CALLS_CAPACITY = 4096;
 
 /** Length-delimited bridge envelope; call operands use fixed widths except extended x/y. */
 export function encodeDisplayList(placed: PlacedDisplayList, now = Date.now()): Uint8Array {
-  const { displayList: list } = placed, out = new Writer();
+  const { displayList: list } = placed;
+  // Room for the pictures from the start: growing to them would copy them again each time it doubled.
+  const out = new Writer(CALLS_CAPACITY + list.resources.reduce((sum, image) => sum + image.pixels.length, 0));
+  out.u8(DISPLAY_LIST_RECORD);
+  const lengthAt = out.length;
+  out.u32(0);
   integer(placed.width, 1, 640); integer(placed.height, 1, 480);
   out.i16(placed.x); out.i16(placed.y); out.u16(placed.width); out.u16(placed.height); out.i8(placed.depth);
   out.u32(list.timeline?.token ?? 0);
@@ -141,9 +149,10 @@ export function encodeDisplayList(placed: PlacedDisplayList, now = Date.now()): 
       }
     }
   }
-  if (out.length > 4 * 1024 * 1024) throw new Error('Display list exceeds bridge limit');
-  const header = new Writer(); header.u8(DISPLAY_LIST_RECORD); header.u32(out.length); header.raw(out.view());
-  return header.bytes();
+  const bodyLength = out.length - lengthAt - 4;
+  if (bodyLength > 4 * 1024 * 1024) throw new Error('Display list exceeds bridge limit');
+  out.setU32(lengthAt, bodyLength);
+  return out.bytes();
 }
 
 /** Replay-record sizes by tag, as in glyph-wire's frame draw buffer. */

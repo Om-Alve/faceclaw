@@ -274,6 +274,7 @@ async function showBoard(screen, boardSize, windowTop, { reset = true } = {}) {
   const display = {
     configureSurface: async (id, config) => { calls.push(['configure', id, config.x, config.y, config.width, config.height]); },
     setSurfaceVisible: async () => {}, setSurfaceDepth: async () => {}, setScreenBlanked: async () => {},
+    isSurfaceCurrent: () => false,
     submitSurfaceFrame: async (id, buffer, rect) => { calls.push(['frame', id, rect.width, rect.height, buffer.length]); },
   };
   const { GlanceHost } = load('app/g2/glance-host.ts', {

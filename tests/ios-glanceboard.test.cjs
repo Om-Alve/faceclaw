@@ -90,6 +90,7 @@ function fixture() {
     async setSurfaceDepth(id, depth) { this.depths.push([id, depth]); }
     async setUnderlayDim() { this.changed(); }
     async setScreenBlanked(blanked) { this.blanked = blanked; this.changed(); }
+    isSurfaceCurrent() { return false; }
     async submitSurfaceFrame(id, pixels, rect) {
       const surface = this.surfaces.get(id);
       if (!surface) throw new Error(`Unknown surface: ${id}`);

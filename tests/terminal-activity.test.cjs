@@ -142,7 +142,7 @@ test('cursor replaces only the prompt; marker and frame persist across cached bl
 });
 
 test('host applies activity only to its own open windows and cleans up on close', async () => {
-  let paints = 0;
+  let paints = 0, iconsInView = true;
   const worker = { postMessage() {} };
   const shellWindows = new Map();
   const { WorkerAppHost } = load('app/ui/shell/worker-window.ts', {
@@ -152,7 +152,7 @@ test('host applies activity only to its own open windows and cleans up on close'
     './geometry': { appViewport: () => ({ width: 576, height: 260 }) },
     '../../native/frame-timings': {},
     './worker-state': {},
-    './shell': { shell: { registerWindow: w => shellWindows.set(w.windowId, w) } },
+    './shell': { shell: { registerWindow: w => shellWindows.set(w.windowId, w), showsWindowIcons: () => iconsInView } },
   });
   const host = new WorkerAppHost({ appId: 'terminal', worker, configureSurface: async () => {}, requestShellRender() { paints++; }, removeSurface() {} });
   const spec = { windowId: 'a', title: 'A', icon: 'terminal', iconGlyph: '1' };
@@ -164,6 +164,8 @@ test('host applies activity only to its own open windows and cleans up on close'
   send('a', 'on'); assert.equal(window.drawIcon(), 'on'); assert.equal(paints, count + 1);
   count = paints; send('a', 'on'); assert.equal(paints, count);
   send('a', 'off'); assert.equal(window.drawIcon(), 'off');
+  iconsInView = false; count = paints; send('a', 'on'); assert.equal(window.drawIcon(), 'on');
+  assert.equal(paints, count, 'an icon out of view is not repainted'); iconsInView = true;
   send('a', 'idle'); assert.equal(window.drawIcon(), 'idle');
   send('a', 'on'); window.close(); count = paints;
   send('a', 'off'); assert.equal(paints, count);

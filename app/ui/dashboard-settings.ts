@@ -17,6 +17,7 @@ import {
   assistantModelProvider,
   type AssistantModel,
 } from "~/assistant/models";
+import { deviceRegion } from "../native/device-region";
 import { isLocalModelReady } from "../native/local-llm";
 import { shouldShowNotificationOnGlasses } from "../native/notification-sources";
 import { normalizeWhisperServerUrl } from "../native/whisper-server-stt";
@@ -363,11 +364,18 @@ export const timeFormatSetting = new ConfigSettingEnum<TimeFormat>({
   description: "Whether the top-bar clock and other times of day, such as Navigate's arrival time, show 24-hour or 12-hour time.",
 });
 
+/** Where weather is given in Fahrenheit: the US and its territories, and the countries that follow it. */
+const FAHRENHEIT_REGIONS = new Set(["US", "AS", "GU", "MP", "PR", "UM", "VI", "BS", "BZ", "FM", "KY", "LR", "MH", "PW"]);
+
 export const temperatureUnitSetting = new ConfigSettingEnum<TemperatureUnit>({
   id: "temperatureUnit",
   label: "Temperature unit",
   storageKey: "display.temperatureUnit",
   defaultValue: "fahrenheit",
+  dynamicDefault: () => {
+    const region = deviceRegion();
+    return !region ? undefined : FAHRENHEIT_REGIONS.has(region) ? "fahrenheit" : "celsius";
+  },
   values: ["fahrenheit", "celsius"],
   formatValue: (value) => value === "celsius" ? "Celsius" : "Fahrenheit",
   description: "Whether the Weather app, its top-bar indicator, and the Glanceboard's system card show temperatures in Fahrenheit or Celsius.",
@@ -718,7 +726,7 @@ export const autoBrightnessCurveSetting = new ConfigSettingString({
   description: "2–16 lux:percent pairs, separated by commas. Percent is within your minimum–maximum range. Start at 0:0, end at 100%, and increase lux without decreasing percent. Incomplete edits stay in the preview; brightness keeps using the last valid curve.",
 });
 /** The screen on/off fade at Normal speed. */
-const SCREEN_FADE_MS = 280;
+const SCREEN_FADE_MS = 180;
 
 export const menuAnimationSetting = new ConfigSettingEnum<AnimationSpeed>({
   id: "menu-animation",

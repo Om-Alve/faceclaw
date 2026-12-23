@@ -349,30 +349,20 @@ class FaceclawBleCommunicator(context: Context, rightAddress: String?, leftAddre
     /** Set the compositor's output frame size. Call before configuring surfaces. */
     fun configureCompositorScreen(width: Int, height: Int) = core.configureCompositorScreen(width, height)
 
+    private val previewMirror = PreviewMirror()
+
     /**
-     * The current composited screen as a phone-UI preview bitmap, or null
-     * before any surface has been configured. Built from the compositor so
-     * the preview reflects every surface (chrome + whichever app is
-     * foreground), including worker-app frames the TS side never sees.
+     * The current composited screen as a phone-UI preview bitmap: cropped to a screen area
+     * (Settings > Phone display > Preview scaling; black past the screen's edges), or all of it for a
+     * [cropWidth] of 0. `green` renders it green-on-black (Preview color). Null before any surface has
+     * been configured, and with [onlyIfChanged] while it looks as it last did. Built from the
+     * compositor so the preview reflects every surface (chrome + whichever app is foreground),
+     * including worker-app frames the TS side never sees.
      */
-    fun getCompositePreviewBitmap(brightenGamma: Double): android.graphics.Bitmap? {
-        return getCompositePreviewBitmap(brightenGamma, false)
-    }
-
-    /** As above; `green` renders the preview green-on-black (Settings > Phone display > Preview color). */
-    fun getCompositePreviewBitmap(brightenGamma: Double, green: Boolean): android.graphics.Bitmap? {
+    fun getCompositePreviewBitmap(brightenGamma: Double, green: Boolean, cropX: Int, cropY: Int,
+                                  cropWidth: Int, cropHeight: Int, onlyIfChanged: Boolean): android.graphics.Bitmap? {
         val composite = core.previewComposite() ?: return null
-        return PreviewBitmapUtil.fromGray(
-                java.nio.ByteBuffer.wrap(composite.gray), composite.width, composite.height, brightenGamma, green)
-    }
-
-    /** As above, cropped to a screen area (Settings > Phone display > Preview scaling); black past the screen's edges. */
-    fun getCompositePreviewBitmap(brightenGamma: Double, green: Boolean,
-                                  cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int): android.graphics.Bitmap? {
-        val composite = core.previewComposite() ?: return null
-        return PreviewBitmapUtil.fromGray(
-                java.nio.ByteBuffer.wrap(composite.gray), composite.width, composite.height, brightenGamma, green,
-                cropX, cropY, cropWidth, cropHeight)
+        return previewMirror.bitmap(composite, brightenGamma, green, cropX, cropY, cropWidth, cropHeight, onlyIfChanged)
     }
 
     /**

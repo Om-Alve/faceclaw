@@ -166,6 +166,21 @@ export type PlacedFwText = {
  */
 export type DeferredDraw = PlacedGlyph | PlacedImage | PlacedFwText;
 
+/** Lists don't change once drawn, so each is encoded for its hash once per place it is drawn in. */
+const displayListHashes = new WeakMap<DisplayList, Map<string, number>>();
+function displayListHash32(displayList: DisplayList, width: number, height: number, depth: number): number {
+  let hashes = displayListHashes.get(displayList);
+  if (!hashes) displayListHashes.set(displayList, (hashes = new Map()));
+  const key = `${width}x${height}@${depth}`;
+  let hash = hashes.get(key);
+  if (hash === undefined) {
+    // As at the timeline's start, so that time passing doesn't change it.
+    hash = bytesHash32(encodeDisplayList({ displayList, x: 0, y: 0, width, height, depth }, displayList.timeline?.startedAt ?? 0));
+    hashes.set(key, hash);
+  }
+  return hash;
+}
+
 export class GrayImage {
   readonly width: number;
   readonly height: number;
@@ -173,6 +188,14 @@ export class GrayImage {
   private readonly drawList: DeferredDraw[] = [];
   /** See sourceContentHash32; null until this image is hashed as a draw source. */
   private memoizedSourceHash: number | null = null;
+
+  /** A display list's size, as an image of that size with no pixels: the list is drawn, never the image. */
+  private static footprint(width: number, height: number): GrayImage {
+    const image = new GrayImage(0, 0);
+    (image as { width: number }).width = Math.ceil(width);
+    (image as { height: number }).height = Math.ceil(height);
+    return image;
+  }
 
   constructor(width: number, height: number, fill = 0) {
     // A fractional width would put most rows' `y * width + x` between pixels,
@@ -448,7 +471,7 @@ export class GrayImage {
         hash = mixInt(hash, placed.source.height);
         hash = mixInt(hash, placed.source.sourceContentHash32());
         if (placed.presentation) { const p = placed.presentation; for (const value of [p.depth, p.mode === "image" ? 1 : p.mode === "masked-image" ? 2 : 0, Math.round((p.dimUnderneath ?? 1) * 256)]) hash = mixInt(hash, value);
-          if (p.displayList) hash = mixInt(hash, bytesHash32(encodeDisplayList({ displayList: p.displayList, x: 0, y: 0, width: placed.source.width, height: placed.source.height, depth: p.depth }, p.displayList.timeline?.startedAt ?? 0)));
+          if (p.displayList) hash = mixInt(hash, displayListHash32(p.displayList, placed.source.width, placed.source.height, p.depth));
         }
       } else {
         hash = mixInt(hash, 0xf17e);
@@ -495,6 +518,14 @@ export class GrayImage {
    * (today: a 4bpp BMP), so all framing concerns stay on one side of the
    * bridge.
    */
+  /**
+   * The frame's pixels for the display bridge, which copies them itself before
+   * it returns (submitSurfaceFrame). Possibly this image's own: don't write to them.
+   */
+  framePixels(): Uint8Array {
+    return this.withDrawsBaked().pixels;
+  }
+
   to8bppBuffer(): Uint8Array {
     if (!this.drawList.length) {
       // slice() is a memcpy; Uint8Array.from walks the buffer element by element.
@@ -597,7 +628,7 @@ export class GrayImage {
 
   /** Submit a retained list alongside this frame; coordinates are relative to x/y. */
   drawDisplayList(displayList: DisplayList, x: number, y: number, width: number, height: number, depth = 0): void {
-    this.drawList.push({ kind: "image", source: new GrayImage(width, height), x, y,
+    this.drawList.push({ kind: "image", source: GrayImage.footprint(width, height), x, y,
       presentation: { depth, displayList } });
   }
 
@@ -678,7 +709,7 @@ export class GrayImage {
     for (const placed of this.drawList) {
       if (placed.kind === "image" && placed.presentation) {
         const p = placed.presentation;
-        copy.drawList.push({ ...placed, source: placed.source.dimmed(factor), presentation: { ...p, displayList: p.displayList && dimDisplayList(p.displayList, factor) } });
+        copy.drawList.push({ ...placed, source: p.displayList ? placed.source : placed.source.dimmed(factor), presentation: { ...p, displayList: p.displayList && dimDisplayList(p.displayList, factor) } });
       } else if (placed.kind !== "image") {
         copy.drawList.push({ ...placed, value: dimValue(placed.value, scale) });
       }

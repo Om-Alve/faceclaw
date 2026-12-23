@@ -7,7 +7,7 @@ const { MENU_HIGHLIGHT_DURATION_MS } = build('ui/menu-highlight-motion');
 const WIDTH = 576, HEIGHT = 288;
 const LINE_HEIGHT = 21;
 // At Normal menu animation speed (FOLDER_TRANSITION_MS in launcher-app.ts).
-const TRANSITION_MS = 200;
+const TRANSITION_MS = 135;
 const ring = (type) => ({ type });
 const level = (v) => Math.min(15, (v + 8) >> 4);
 
@@ -271,7 +271,7 @@ test('a folder opens as a panel over the top grid, out of its icon, and the last
   for (let y = panel.y; y < panel.y + panel.height; y++) for (let x = panel.x; x < panel.x + panel.width; x++) covered += under[y * WIDTH + x] !== 0 && still[y * WIDTH + x] === 0;
   assert.ok(covered > 100, 'grid pixels hidden by the panel');
   // In between the panel is partly open: neither frame, and it grows.
-  const sizes = [2040, 2080, 2120, 2160].map((at) => {
+  const sizes = [2030, 2055, 2080, 2105].map((at) => {
     const pixels = l.shown(opening, at);
     assert.notDeepEqual(pixels, still);
     return pixels.reduce((count, value, i) => count + (value !== under[i] ? 1 : 0), 0);

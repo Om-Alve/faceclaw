@@ -43,4 +43,27 @@ class PreviewAnimationListenerTest {
         assertTrue(pulled.size >= 2, "one notification per redraw")
         assertContentEquals(settled, pulled.last(), "the last notification's pull is the settled frame")
     }
+
+    // A 2x2 box sliding from column 0 to 6 over 6 s, one column a second (DrawExpression.progress(6000)).
+    private val slowSlide = "0749000000000000000800080000010000000000000000000100080000ff250200000000020000c040019770800197701611010017328001977016103001977030234031000200020000000f1010"
+        .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun anAnimationNobodyWatchesStopsAndGoesOnFromTheTimeAtTheNextPull() {
+        val c = SurfaceCompositor(false)
+        c.configureScreen(8, 8)
+        c.configureSurface("app", 0, 0, 8, 8, 0, 0)
+        val redraws = java.util.concurrent.atomic.AtomicInteger()
+        c.setPreviewAnimationListener { redraws.incrementAndGet() }
+        c.submitSurface("app", ArrayByteReader(ByteArray(64)), 0, 0, 8, 8, "slide", ArrayByteReader(slowSlide))
+        fun column() = assertNotNull(c.previewComposite()).gray.indexOfFirst { it.toInt() != 0 }
+        assertEquals(0, column())
+        Thread.sleep(1_900)
+        val stoppedAt = redraws.get()
+        assertTrue(stoppedAt > 0, "it plays for a while after a pull")
+        Thread.sleep(300)
+        assertEquals(stoppedAt, redraws.get(), "and stops when no other follows")
+        assertTrue(column() >= 2, "the next pull is where the slide is by now")
+        Thread.sleep(200)
+        assertTrue(redraws.get() > stoppedAt, "and it plays again")
+    }
 }

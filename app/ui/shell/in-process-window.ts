@@ -111,14 +111,21 @@ export function createInProcessWindow(options: InProcessWindowOptions): InProces
       console.error(`${options.windowId} render failed: ${error}`);
     });
   };
-  // Handed to app code as a bare callback, so it takes no arguments.
   const requestRender = () => renderInNewFrame(0);
+  /**
+   * What the app asks for repaints with (a clock tick, arriving data), as a
+   * bare callback. Nothing to do while the window is hidden or the display
+   * off: the shell repaints it when it is next seen.
+   */
+  const requestAppRender = () => {
+    if (shell.isWindowVisible(options.windowId)) requestRender();
+  };
   let heightMode = options.heightMode ?? "min";
   setAppImmersive(options.appId, options.immersive ?? false);
   const viewportSize = () => appViewport(heightMode, options.appId);
   const stack = new LayerStack(
     options.baseLayer,
-    { ...options.actions, requestRender },
+    { ...options.actions, requestRender: requestAppRender },
     viewportSize(),
     () => shell.isWindowFocused(options.windowId),
   );
@@ -259,7 +266,7 @@ export function createInProcessWindow(options: InProcessWindowOptions): InProces
   const setImmersive = (immersive: boolean) => {
     if (!closed && setAppImmersive(options.appId, immersive)) resize();
   };
-  return { window, stack, requestRender, setHeightMode, setImmersive };
+  return { window, stack, requestRender: requestAppRender, setHeightMode, setImmersive };
 }
 
 /**

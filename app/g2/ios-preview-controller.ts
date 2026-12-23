@@ -116,6 +116,7 @@ export class IosPreviewController {
     setSurfaceVisible: async (id, visible) => { await this.display?.setSurfaceVisible(id, visible); this.schedulePreviewUpdate() },
     setSurfaceDepth: async (id, depth) => { await this.display?.setSurfaceDepth(id, depth) },
     setScreenBlanked: async blanked => { await this.display?.setScreenBlanked(blanked); this.schedulePreviewUpdate() },
+    isSurfaceCurrent: (id, fingerprint) => this.display?.isSurfaceCurrent(id, fingerprint) ?? false,
     submitSurfaceFrame: async (id, pixels, rect, fingerprint, paintMs, frameId, draws) => {
       await this.display?.submitSurfaceFrame(id, pixels, rect, fingerprint, paintMs, frameId, draws); this.schedulePreviewUpdate()
     },

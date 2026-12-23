@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 class BrightnessPolicy {
     var automatic = true
         private set
-    var fadeMs = 280
+    var fadeMs = 180
         private set
     var target = 40
         private set

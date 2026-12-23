@@ -8,12 +8,12 @@ import type { GrayImage } from "../../../graphics/image";
 import type { Plane } from "../../../graphics/plane";
 import type { MenuDrawArgs } from "../../menu-core";
 import type { InputDialogContent, InputDialogRow } from "../input-dialog";
+import { assistantEmblem } from "./assistant-emblem";
 import { framePx, frameX, stereoFrame } from "./stereo-frame";
 import { paintPart } from "./stereo-parts";
 import { drawBlock, drawLine, fitFont, layoutBlock, stereoFont, STEREO_QUIET, STEREO_SECONDARY, STEREO_TEXT } from "./stereo-text";
 import { truncateText } from "../../../graphics/textwrap";
 import { taskMark } from "./task-marks";
-import { voiceCircleEmblem } from "./voice-circle";
 
 // Design pixels (stereo-frame.ts).
 const LEFT_X = 34;
@@ -88,7 +88,7 @@ export function readingParts<T extends InputDialogRow>(content: InputDialogConte
 
   const leftX = frameX(frame, LEFT_X), leftWidth = framePx(frame, LEFT_WIDTH);
   const emblemRadius = framePx(frame, EMBLEM_RADIUS);
-  const emblem = content.mark ? taskMark(content.mark, emblemRadius) : content.icon ? renderIcon(content.icon, 2 * emblemRadius) : voiceCircleEmblem(emblemRadius);
+  const emblem = content.mark ? taskMark(content.mark, emblemRadius) : content.icon ? renderIcon(content.icon, 2 * emblemRadius) : assistantEmblem(emblemRadius);
   // With pages to turn, the menu's own row counts them.
   const status = [content.status, pages > 1 ? "" : content.headerRight].filter(Boolean).join("  ");
   const statusSize = framePx(frame, STATUS_SIZE);

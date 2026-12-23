@@ -4,8 +4,8 @@ import { MENU_HIGHLIGHT_DURATION_MS, nextAnimationToken } from "./menu-highlight
 
 /** Longest scroll, in pixels, that animates; longer jumps snap. */
 export const MAX_ANIMATED_SCROLL = 96;
-/** At Normal menu animation speed, like MENU_HIGHLIGHT_DURATION_MS. */
-export const MENU_BOUNCE_DURATION_MS = 160;
+/** At Normal menu animation speed, like MENU_HIGHLIGHT_DURATION_MS. The glasses' first repaint falls on the bounce's peak. */
+export const MENU_BOUNCE_DURATION_MS = 120;
 /** Fraction of a bounce spent moving out to the peak; the rest settles back. */
 const BOUNCE_PEAK = 0.35;
 
@@ -18,6 +18,9 @@ export type MenuScrollAnimation = {
   from: number; to: number; peak?: number;
   startedAt: number; token: number; durationMs: number;
 };
+
+/** The glasses redraw an animation this often, so a shorter scroll would only be sent, never seen. */
+const GLASSES_REPAINT_MS = 45;
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -74,7 +77,8 @@ export class MenuScrollMotion {
   /** Record this paint's settled offset; returns the animation in flight, if any. */
   paint(scroll: number, box: Box, now: number): MenuScrollAnimation | undefined {
     const previous = this.previous;
-    const scrollMs = menuAnimationDurationMs(MENU_HIGHLIGHT_DURATION_MS);
+    const normalMs = menuAnimationDurationMs(MENU_HIGHLIGHT_DURATION_MS);
+    const scrollMs = normalMs >= GLASSES_REPAINT_MS ? normalMs : 0;
     const sameBox = !!previous && previous.box.x === box.x && previous.box.y === box.y &&
       previous.box.width === box.width && previous.box.height === box.height;
     if (!previous || !sameBox || previous.scroll !== scroll) {
