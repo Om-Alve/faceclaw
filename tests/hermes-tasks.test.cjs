@@ -32,7 +32,9 @@ async function fresh() {
   const ask = async (text) => { shell.sendToAssistant(text); await wait(300); return hermes.at(-1); };
   const finish = async (request, text) => { request.text(text); request.done(); request.ended = true; await wait(900); };
   const top = () => shell.stack.layers.at(-1).constructor.name;
-  return { shell, store, wait, input, ask, finish, top, fixtures, hermes, atHome: () => shell.stack.isAtBase() && shell.isScreenOn() };
+  // A draft's ring starts on Not yet; Send is the one after it.
+  const send = async () => { await input("scroll-down"); await input("click"); };
+  return { shell, store, wait, input, send, ask, finish, top, fixtures, hermes, atHome: () => shell.stack.isAtBase() && shell.isScreenOn() };
 }
 
 test("Hermes's step lines become progress and never reach the reply", () => {
@@ -116,7 +118,7 @@ test("a tap still opens the apps while nothing waits for the wearer", async () =
 });
 
 test("an approval wakes the lens and is kept until it is answered", async () => {
-  const { shell, store, wait, ask, finish, input, top, hermes } = await fresh();
+  const { shell, store, wait, ask, finish, input, send, top, hermes } = await fresh();
   const request = await ask("Write to Mum");
   await wait(HAND_OFF_MS);
   shell.sleep();
@@ -133,8 +135,9 @@ test("an approval wakes the lens and is kept until it is answered", async () => 
   assert.equal(top(), "AgentSurfaceLayer");
   await input("click", 100);
   assert.equal(hermes.length, sent, "a second tap right after the first doesn't answer it");
+  assert.equal(top(), "AgentSurfaceLayer");
   await wait(1000);
-  await input("click");
+  await send();
   assert.equal(hermes.length, sent + 1);
   assert.equal(store.pendingApprovalCount(), 0);
 });
@@ -149,7 +152,7 @@ test("a card that appears while the assistant is up is also kept", async () => {
 });
 
 test("a second approval goes over an unanswered one, which can be answered after it", async () => {
-  const { shell, wait, input, hermes } = await fresh();
+  const { shell, wait, input, send, hermes } = await fresh();
   const from = { kind: "hermes", sessionId: "s" };
   shell.showAgentSurface(approval("one", { op: "replace" }), from);
   await wait(1000);
@@ -160,6 +163,7 @@ test("a second approval goes over an unanswered one, which can be answered after
   // Closing the second shows the first again, which must not take a tap meant for it.
   await input("double-click", 100);
   assert.equal(shell.agentSurfaceState().top.id, "one");
+  await input("scroll-down", 100);
   await input("click", 100);
   assert.equal(hermes.length, sent);
   await wait(1000);
@@ -195,12 +199,12 @@ test("a notification taken away while it is open doesn't break the view", async 
 });
 
 test("an approval answered while another task is in view sends the answer and keeps that task running", async () => {
-  const { shell, store, wait, ask, input, hermes } = await fresh();
+  const { shell, store, wait, ask, send, hermes } = await fresh();
   const running = await ask("Research something long");
   shell.showAgentSurface(approval("mid"), { kind: "hermes", sessionId: "s" });
   await wait(1000);
   const sent = hermes.length;
-  await input("click");
+  await send();
   assert.equal(hermes.length, sent + 1);
   assert.equal(running.cancelled, false);
   assert.equal(store.list().filter((task) => task.status === "running" && task.task === "Research something long").length, 1);
@@ -319,6 +323,7 @@ test("an armed Hermes draft and phone follow-up both survive a busy bound sessio
   assert.ok(shell.openBackgroundTaskSurface(task.id));
   await wait(1000);
   const count = hermes.length;
+  await input("scroll-down");
   await input("click");
   assert.equal(hermes.length, count);
   assert.ok(task.surface);
@@ -346,4 +351,89 @@ test("rebuilding an edited local confirmation respects its original expiry", asy
   assert.equal(shell.agentSurfaceState().count, 0);
   assert.equal(shell.resolvePendingDelegation(pending.taskId, "background", false), false);
   assert.equal(hermes.length, count);
+});
+
+const message = (extra = {}) => ({
+  ...approval("priya"), title: "WhatsApp to Priya", to: "Priya", via: "WhatsApp", lines: ["Running ten minutes late.", "Start without me."], armDelayMs: 500, voiceEdit: true, ...extra,
+});
+const from = { kind: "hermes", sessionId: "s" };
+const choices = (shell) => shell.agentSurfaceLayer.top().content.choices;
+
+test("a draft shows its choices with its words, and a tap leaves it for later", async () => {
+  const { shell, store, wait, ask, finish, input, top, hermes, atHome } = await fresh();
+  const request = await ask("Tell Priya I'm late");
+  await finish(request, drawn(message()));
+  await wait(1000);
+  assert.equal(top(), "AgentSurfaceLayer");
+  assert.equal(choices(shell).join(), "Not yet,Send,Change the words,Discard");
+  const sent = hermes.length;
+  await input("click");
+  assert.equal(hermes.length, sent);
+  assert.ok(atHome());
+  assert.equal(store.pendingApprovalCount(), 1);
+  assert.equal(shell.taskLine().text, "Approve: WhatsApp to Priya");
+});
+
+test("Change the words listens, and the new version starts at Not yet again", async () => {
+  const { shell, wait, input, top, hermes, fixtures } = await fresh();
+  shell.showAgentSurface(message(), from);
+  await wait(1000);
+  await input("scroll-down");
+  await input("scroll-down");
+  const sent = hermes.length;
+  await input("click");
+  assert.equal(top(), "VoiceInputLayer");
+  fixtures.transcript("Make it twenty");
+  await input("click", 1500);
+  // An edit is read back before it is applied.
+  assert.equal(shell.activeVoiceLayer.sendTargets[0].label, "Apply edit");
+  await input("click", 1500);
+  assert.equal(hermes.length, sent + 1);
+  assert.match(hermes.at(-1).body.messages.at(-1).content, /Make it twenty/);
+  hermes.at(-1).text("Changed.\n" + drawn(message({ op: "patch", draftId: "draft-2", lines: ["Running twenty minutes late."] })));
+  hermes.at(-1).done();
+  hermes.at(-1).ended = true;
+  await wait(900);
+  assert.equal(shell.agentSurfaceLayer.top().spec.draftId, "draft-2");
+  assert.equal(shell.agentSurfaceLayer.top().menu.selectedIndex, 0);
+});
+
+test("Discard tells Hermes so, and closes the draft", async () => {
+  const { shell, wait, input, hermes } = await fresh();
+  shell.showAgentSurface(message(), from);
+  await wait(1000);
+  for (let step = 0; step < 3; step++) await input("scroll-down");
+  const sent = hermes.length;
+  await input("click");
+  assert.equal(hermes.length, sent + 1);
+  assert.match(hermes.at(-1).body.messages.at(-1).content, /Cancel/);
+  assert.equal(shell.agentSurfaceState().count, 0);
+});
+
+test("a long draft is read page by page before it can be sent", async () => {
+  const { shell, wait, input, hermes } = await fresh();
+  shell.showAgentSurface(message({ lines: Array.from({ length: 8 }, () => "This is a rather long line of a rather long message, which goes on.") }), from);
+  await wait(1000);
+  const sent = hermes.length;
+  // A tap goes to the choices, and the first of them only leaves it.
+  await input("scroll-down");
+  assert.equal(shell.agentSurfaceLayer.top().choosing, false);
+  assert.ok(shell.agentSurfaceLayer.top().pageIndex > 0);
+  await input("click");
+  assert.equal(shell.agentSurfaceLayer.top().choosing, true);
+  assert.equal(hermes.length, sent);
+  await input("scroll-down");
+  await input("click");
+  assert.equal(hermes.length, sent + 1);
+});
+
+test("Faceclaw's own question before asking Hermes keeps its rows", async () => {
+  const { shell, wait } = await fresh();
+  const pending = shell.registerPendingConfirmation({ task: "Send it", background: false, reason: "Message",
+    sessionId: "own", conversationId: "", source: "hermes-delegate" });
+  shell.showAgentSurface(pending.surface, "confirmation");
+  await wait(1000);
+  const entry = shell.agentSurfaceLayer.top();
+  assert.equal(entry.content, null);
+  assert.equal(entry.menu.items.map((row) => row.label).join(), "Send now,Send in background,Cancel");
 });

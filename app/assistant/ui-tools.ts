@@ -66,7 +66,8 @@ const SHOW_SURFACE_SCHEMA = {
       maxItems: MAX_ANSWER_PARTS,
       description:
         "answer: what supports it, usually one or two. facts: items {label, value}; rows: items {label, note?, value?, lead?} for things of the same sort; " +
-        "journey: from, to, by?; meter: items {label, amount}, unit?, of?, ofLabel? for how an amount divides up or counts towards a limit.",
+        "journey: from, to, by?; meter: items {label, amount}, unit?, of?, ofLabel? for how an amount divides up or counts towards a limit; " +
+        "steps: items {label}, done (how many are finished), failed? for something on its way through stages.",
       items: {
         type: "object",
         properties: {
@@ -89,6 +90,8 @@ const SHOW_SURFACE_SCHEMA = {
           unit: { type: "string" },
           of: { type: "number" },
           ofLabel: { type: "string" },
+          done: { type: "number", description: "steps: how many are finished; the next one is where it is now." },
+          failed: { type: "boolean", description: "steps: it stopped at the one it is at." },
         },
         required: ["type"],
       },
@@ -99,6 +102,8 @@ const SHOW_SURFACE_SCHEMA = {
     draftId: { type: "string", description: "card: single-use approval token to prevent duplicate taps." },
     armDelayMs: { type: "number", minimum: 0, maximum: MAX_APPROVAL_ARM_MS, description: "card: ignore non-cancel taps for this many ms (e.g. 500)." },
     expiresInSec: { type: "number", minimum: MIN_APPROVAL_EXPIRY_SEC, maximum: MAX_APPROVAL_EXPIRY_SEC, description: "card: auto-cancel countdown in seconds (e.g. 90)." },
+    to: { type: "string", description: "card: who or what an approval draft is for." },
+    via: { type: "string", description: "card: the app an approval draft goes out through." },
     voiceEdit: { type: "boolean", description: "card: allow long-press voice edit on an approval draft." },
     items: {
       type: "array",

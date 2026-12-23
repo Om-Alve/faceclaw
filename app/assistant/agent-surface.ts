@@ -89,6 +89,9 @@ export type CardSurface = SurfaceCommon & {
   draftId?: string;
   /** Long-press on the card opens voice input to edit the draft. */
   voiceEdit?: boolean;
+  /** Who or what a draft is for, and the app it goes out through. */
+  to?: string;
+  via?: string;
 };
 
 /** Identity passed to onExpired / onVoiceEdit callbacks for a timed or editable card. */
@@ -232,6 +235,10 @@ function parseSurface(raw: unknown): AgentSurfaceSpec {
         if (typeof raw.voiceEdit !== "boolean") fail("voiceEdit must be a boolean");
         if (raw.voiceEdit) card.voiceEdit = true;
       }
+      const to = optionalText(raw.to, "to", MAX_LABEL_CHARS);
+      if (to) card.to = to;
+      const via = optionalText(raw.via, "via", MAX_LABEL_CHARS);
+      if (via) card.via = via;
       return card;
     }
     case "list": {

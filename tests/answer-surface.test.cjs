@@ -6,7 +6,7 @@ const { loader } = require("./helpers/load-typescript.cjs");
 
 const load = loader({});
 const { formatAmount, salvageAnswer, MAX_ANSWER_PARTS, MAX_ANSWER_ROWS } = load("app/assistant/answer-surface.ts");
-const { validateAgentSurface, summarizeAgentSurface } = load("app/assistant/agent-surface.ts");
+const { validateAgentSurface, summarizeAgentSurface, isApprovalCardSurface } = load("app/assistant/agent-surface.ts");
 
 function parseAgentSurface(raw) {
   const read = validateAgentSurface(raw);
@@ -80,8 +80,22 @@ test("what can be drawn of a broken card is, and nothing at all of one without a
   assert.equal(salvageAnswer({ kind: "card" }), null);
 });
 
-test("the example Hermes is given is one that is taken", () => {
+test("steps say what is done, where it is, and where it failed", () => {
+  const steps = (extra) => parseAgentSurface(answer({ parts: [{ type: "steps", items: ["Build", { label: "Tests" }, "Live"], ...extra }] }));
+  const words = (extra) => summarizeAgentSurface(steps(extra));
+  assert.ok(words({ done: 1 }).includes("Build (done), Tests (now), Live (to come)"));
+  assert.ok(words({ done: 1, failed: true }).includes("Tests (failed)"));
+  // Nothing can have failed once all of it is done.
+  assert.equal(steps({ done: 9, failed: true }).parts[0].failed, undefined);
+  assert.equal(steps({}).parts[0].done, 0);
+  assert.throws(() => steps({ done: "two" }), /parts\[0\]\.done/);
+  assert.throws(() => steps({ done: 1.5 }), /parts\[0\]\.done/);
+});
+
+test("the examples Hermes is given are ones that are taken", () => {
   const { HERMES_SURFACE_PROMPT } = load("app/prompts.ts");
-  const [, example] = HERMES_SURFACE_PROMPT.match(/Example: (\{.*?\})\. Other kinds/);
-  assert.equal(parseAgentSurface(JSON.parse(example)).kind, "answer");
+  const examples = [...HERMES_SURFACE_PROMPT.matchAll(/Example: (\{.*?\})\.(?= [A-Z])/g)].map(([, json]) => parseAgentSurface(JSON.parse(json)));
+  assert.equal(examples.map(({ kind }) => kind).join(), "answer,card");
+  assert.ok(isApprovalCardSurface(examples[1]));
+  assert.equal(examples[1].to, "Priya");
 });

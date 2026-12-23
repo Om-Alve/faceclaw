@@ -7,8 +7,9 @@
 * In Stereo, Navigate shows the map in a strip at the left with you below its middle, and the next turn and your arrival time at the right
 * In Stereo, the home screen has one line for your Hermes tasks: what the current one is doing, what it came to, or what it needs you to approve. Tap the home screen to open a result or an approval that is waiting. A result that arrives while the display is off wakes it, then lets it turn off again
 * Hermes says what it is doing in plain words, and a task that takes more than a few seconds moves to the background by itself. Turning the display off no longer cancels it
-* Hermes answers with cards made for the glasses: the one thing you want to know in large type, with a journey, facts, a list or a divided amount under it. Scroll for more, tap for what you can do about it. An answer that took a while comes up as its card too, instead of as text
+* Hermes answers with cards made for the glasses: the one thing you want to know in large type, with a journey, facts, a list, a divided amount or the steps something goes through under it. Scroll for more, tap for what you can do about it. An answer that took a while comes up as its card too, instead of as text
 * Hold, or say "Hey Even", over an answer to follow up on it in the same Hermes thread, also up to two minutes after it left the view. Double-tap while speaking to ask something new instead. A question after that starts a new conversation; the newest 50 of those are kept
+* A message, booking or payment Hermes drafts shows who it is for in large type, with its words and choices under it. It starts on "Not yet", which keeps it for later, so a stray tap never sends. "Change the words" lets you say what to change
 * Hermes approvals stay until you answer them, one no longer replaces another, and a tap right after one appears is ignored
 * Fix a view too large to send freezing the display while it still took taps
 * Navigate: Fix the route missing from the map around you on long straight roads
