@@ -3,7 +3,7 @@
 ## 0.9.2 - Future
 
 * New interface, Stereo: no window borders, switcher or status bar. Waking the glasses, or a tap while they are dark, shows the time, weather, notifications and batteries. From there scroll for your running apps, tap for all apps, hold to talk, or double-tap to turn the display off. Choose Settings > Customization > Interface > Classic for the previous one
-* In Stereo, "Hey Even" clears the view and listens behind an eclipse whose corona swells with your voice, with your words under it
+* In Stereo, "Hey Even" clears the view and listens behind a row of bars that rise with your voice, with your words under them
 * In Stereo, Navigate shows the map in a strip at the left with you below its middle, and the next turn and your arrival time at the right
 * In Stereo, the home screen has one line for your Hermes tasks: what the current one is doing, what it came to, or what it needs you to approve. Tap the home screen to open a result or an approval that is waiting. A result that arrives while the display is off wakes it, then lets it turn off again
 * Hermes says what it is doing in plain words, and a task that takes more than a few seconds moves to the background by itself. Turning the display off no longer cancels it
