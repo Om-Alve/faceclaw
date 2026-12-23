@@ -86,20 +86,29 @@ for (const [name, screen] of [['G2', G2], ['RayNeo iO', RAYNEO]]) {
     }
   });
 
-  test(`${name}: the eclipse's loop fits the glasses' memory and stays put while the voice swells over it`, () => {
-    const { load } = stereo(screen);
-    const { voiceCircle } = load('app/ui/shell/stereo/voice-circle.ts');
+  test(`${name}: the voice wave's loop fits the glasses' memory and stays put while the voice rises over it`, () => {
+    const { load, clock } = stereo(screen);
+    const { voiceWave } = load('app/ui/shell/stereo/voice-wave.ts');
     const { scale } = load('app/ui/shell/stereo/stereo-frame.ts').stereoFrame();
-    const quiet = voiceCircle(200, 100, scale, 0), soft = voiceCircle(200, 100, scale, 0.25), loud = voiceCircle(200, 100, scale, 1);
+    const at = (level) => voiceWave(200, 100, scale, level);
+    const quiet = at(0), soft = at(0.25), loud = at(1);
     const list = (part) => part.image.draws.map((draw) => draw.presentation?.displayList).find(Boolean);
     const bytes = list(quiet.resting).resources.map((image) => 5 + Math.ceil(image.width / 2) * image.height);
     assert.ok(bytes.every((size) => size <= MAX_RESOURCE_BYTES), String(bytes));
     assert.ok(bytes.reduce((sum, size) => sum + size, 0) <= RESOURCE_ARENA_BYTES / 2, 'with room left for another view\'s');
-    assert.equal(list(quiet.resting), list(loud.resting), 'the corona is the same list, so it is not sent again');
+    // A list of an expression a bar, sent again for each level, stopped the G2 from answering.
+    assert.equal(list(quiet.resting).calls.length, bytes.length, 'the glasses only step through pictures');
+    assert.equal(list(loud.resting), undefined, 'the glasses don\'t ripple what the voice covers');
+    assert.equal(list(at(0).resting), list(quiet.resting), 'the loop is the same list each time, so it is not sent again');
     assert.deepEqual([...quiet.speaking], [], 'nothing covers it in silence');
-    const light = (circle) => circle.speaking[0].image.pixels.reduce((sum, value) => sum + value, 0);
-    assert.ok(light(loud) > light(soft), 'the corona grows with the voice');
-    assert.ok(loud.speaking[0].image.width > loud.resting.image.width, 'and covers the one at rest');
+    const light = (wave) => wave.speaking[0].image.pixels.reduce((sum, value) => sum + value, 0);
+    assert.ok(light(loud) > light(soft), 'the wave grows with the voice');
+    const { resting, speaking: [cover] } = loud;
+    assert.ok(cover.x === resting.x && cover.image.width === resting.image.width && cover.y < resting.y &&
+      cover.y + cover.image.height > resting.y + resting.image.height, 'and covers the one at rest');
+    const before = [...soft.speaking[0].image.pixels];
+    clock.now += 300;
+    assert.notDeepEqual([...at(0.25).speaking[0].image.pixels], before, 'it ripples under a steady voice too');
   });
 }
 

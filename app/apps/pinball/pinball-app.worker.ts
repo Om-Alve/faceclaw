@@ -1110,7 +1110,7 @@ function renderAndSubmit(window: PinballWindow, inputFrameId: number): void {
       return;
     }
     const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
-    const buffer = frameTimings.span(frameId, "to8bpp", () => image.to8bppBuffer());
+    const buffer = image.framePixels();
     communicator.submitSurfaceFrame(
       buffer.buffer,
       window.surfaceId,

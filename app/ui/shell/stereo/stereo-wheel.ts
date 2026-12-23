@@ -47,8 +47,8 @@ const TEXT_BELOW = 74;
 /** Brightness of the neighbours, first out from the selected item. */
 const NEIGHBOUR_BRIGHTNESS = [0.65, 0.49];
 
-/** A step of the wheel, at Normal menu animation speed. */
-const WHEEL_STEP_MS = 160;
+/** A step of the wheel, at Normal menu animation speed: three of the glasses' repaints. */
+const WHEEL_STEP_MS = 135;
 
 export type WheelRegions = { wheel: ScreenRect; text: ScreenRect };
 

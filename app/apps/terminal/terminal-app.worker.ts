@@ -136,7 +136,8 @@ function viewGrid(): { cols: number; rows: number } {
   };
 }
 const DEVICE_NAME = "Faceclaw G2";
-const RENDER_COALESCE_MS = 33;
+/** The glasses' own repaint interval. */
+const RENDER_COALESCE_MS = 45;
 // Bound allocations for grids announced by another viewer or a tmux pane.
 const MAX_STREAM_DIMENSION = 1024;
 // Auto-reconnect backoff: doubles per failed attempt, resets on success.
@@ -2500,9 +2501,9 @@ function drawScrollIndicator(image: GrayImage, top: number, minTop: number, maxT
   image.fillRect(trackX, thumbY, 3, thumbHeight, 150);
 }
 
-/** Coalesce bursty repaint triggers (terminal output) into ~30fps renders. */
+/** Coalesce bursty repaint triggers (terminal output). A window out of view is repainted when it comes back. */
 function scheduleRender(window: TerminalWindow): void {
-  if (window.renderScheduled) return;
+  if (window.renderScheduled || !window.foreground || !screenOn) return;
   window.renderScheduled = true;
   setTimeout(() => {
     window.renderScheduled = false;
@@ -2533,7 +2534,7 @@ function renderAndSubmit(window: TerminalWindow, inputFrameId: number): void {
       return;
     }
     const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
-    const buffer = frameTimings.span(frameId, "to8bpp", () => image.to8bppBuffer());
+    const buffer = image.framePixels();
     communicator.submitSurfaceFrame(
       buffer.buffer,
       window.surfaceId,

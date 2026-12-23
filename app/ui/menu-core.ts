@@ -12,6 +12,9 @@ const SCROLLBAR_TRACK_VALUE = 30;
 const SCROLLBAR_THUMB_VALUE = 120;
 const SCROLLBAR_WIDTH = 3;
 const SCROLLBAR_MIN_THUMB = 8;
+/** The tallest image a display list may hold (display-list.ts encodeDisplayList). */
+const MAX_SCROLL_STRIP_ROWS = 480;
+
 /** Largest packed scroll strip, in bytes: the firmware's per-resource limit. */
 const MAX_SCROLL_STRIP_BYTES = 65536;
 /** A bounce overshoots by this fraction of the end row's pitch, as if starting to reveal another row. */
@@ -344,6 +347,7 @@ export class Menu<T> {
     const offsets = [scroll.from, scroll.to, scroll.peak ?? scroll.to];
     const top = Math.min(...offsets);
     const bottom = Math.max(...offsets) + box.height;
+    if (bottom - top > MAX_SCROLL_STRIP_ROWS) return null;
     const strip = new GrayImage(box.width, bottom - top, 0);
     for (let index = 0; index < this.itemList.length; index++) {
       const rowTop = layout.tops[index]!;

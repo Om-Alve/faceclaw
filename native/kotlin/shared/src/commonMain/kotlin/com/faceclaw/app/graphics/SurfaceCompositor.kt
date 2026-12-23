@@ -40,6 +40,12 @@ class SurfaceCompositor @JvmOverloads constructor(private val includePreviewInFr
 
         private val NO_DRAWS: Array<ScreenDraw> = emptyArray<ScreenDraw>()
 
+        /**
+         * How long an animated preview goes on after it was last asked for. The phone's mirror asks at
+         * least once a second while it shows (PREVIEW_INTERVAL_MS in dashboard-controller.ts).
+         */
+        private const val PREVIEW_IDLE_MS = 1500L
+
         private fun dimValue(value: Int, dim: Int): Int {
             return maxOf(1, (((value * dim) + 128) shr 8))
         }
@@ -316,6 +322,8 @@ class SurfaceCompositor @JvmOverloads constructor(private val includePreviewInFr
     /** The last composite's scene; reused while its inputs are unchanged (see compositeLocked). */
     private var lastScene: ShellScene? = null
     private var previewKey: String? = null
+    /** When the preview was last asked for: an animation nobody watches stops (see previewScene). */
+    private var previewPulledAtMs = 0L
     @Volatile private var previewAnimationListener: (() -> Unit)? = null
 
     /**
@@ -338,13 +346,24 @@ class SurfaceCompositor @JvmOverloads constructor(private val includePreviewInFr
             animatedPreview = scene.unshifted().animatedPreview(gray, screenWidth, screenHeight,
                 schedule = { delay, action ->
                     scheduleDrawRedraw(delay) {
-                        lock.withLock(action)
-                        previewAnimationListener?.invoke()
+                        val watched = lock.withLock {
+                            val watched = includePreviewInFrames || drawAnimationTimeMs() - previewPulledAtMs <= PREVIEW_IDLE_MS
+                            // The next pull starts it again, from where the animation is by then.
+                            if (watched) action() else stopPreviewLocked()
+                            watched
+                        }
+                        if (watched) previewAnimationListener?.invoke()
                     }
                 })
             previewKey = key
         }
         return animatedPreview!!.pixels
+    }
+
+    private fun stopPreviewLocked() {
+        animatedPreview?.player?.stop()
+        animatedPreview = null
+        previewKey = null
     }
 
     private var screenWidth: Int = 0
@@ -691,6 +710,7 @@ class SurfaceCompositor @JvmOverloads constructor(private val includePreviewInFr
             }
             val seq = nextCompositeSeq
             val changed = changedSinceComposite
+            previewPulledAtMs = drawAnimationTimeMs()
             val result = compositeLocked(includePreview = true)
             nextCompositeSeq = seq
             changedSinceComposite = changed
@@ -717,9 +737,7 @@ class SurfaceCompositor @JvmOverloads constructor(private val includePreviewInFr
         changedSinceComposite = false
         var gray: ByteArray = ByteArray((screenWidth * screenHeight))
         if (blanked) {
-            animatedPreview?.player?.stop()
-            animatedPreview = null
-            previewKey = null
+            stopPreviewLocked()
             return Composite(
                 gray,
                 screenWidth,
@@ -803,9 +821,7 @@ class SurfaceCompositor @JvmOverloads constructor(private val includePreviewInFr
             previewScene(scene, gray, sceneKey)
         } else {
             if (includePreview) {
-                animatedPreview?.player?.stop()
-                animatedPreview = null
-                previewKey = null
+                stopPreviewLocked()
             }
             gray
         }

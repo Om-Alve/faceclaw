@@ -415,7 +415,7 @@ export class WorkerAppHost {
         case "set-icon-activity":
           if (this.openWindows.has(message.windowId) && this.windowIconActivity.get(message.windowId) !== message.activity) {
             this.windowIconActivity.set(message.windowId, message.activity);
-            this.options.requestShellRender();
+            if (shell.showsWindowIcons()) this.options.requestShellRender();
           }
           break;
         case "set-window-gestures":

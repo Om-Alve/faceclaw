@@ -726,7 +726,7 @@ export const autoBrightnessCurveSetting = new ConfigSettingString({
   description: "2–16 lux:percent pairs, separated by commas. Percent is within your minimum–maximum range. Start at 0:0, end at 100%, and increase lux without decreasing percent. Incomplete edits stay in the preview; brightness keeps using the last valid curve.",
 });
 /** The screen on/off fade at Normal speed. */
-const SCREEN_FADE_MS = 280;
+const SCREEN_FADE_MS = 180;
 
 export const menuAnimationSetting = new ConfigSettingEnum<AnimationSpeed>({
   id: "menu-animation",

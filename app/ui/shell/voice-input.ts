@@ -5,6 +5,7 @@ import { refineDictation, type AnthropicStreamHandle } from "../../native/anthro
 import { anthropicApiKeySetting } from "../dashboard-settings";
 import { GESTURE_CLICK, GESTURE_DOUBLE_CLICK, gestureHints, type InputEvent } from "../gestures";
 import { stereoInterface } from "../interface-style";
+import { menuAnimationDurationMs } from "../menu-animation-pref";
 import { Layer, type LayerActions, type LayerContext } from "../layers";
 import { MicLevelMeter } from "../listening-header";
 import { type Menu } from "../menu-core";
@@ -201,7 +202,8 @@ export class VoiceInputLayer implements Layer {
     if (this.micMeter || typeof voiceControlBridge.onMicLevel !== "function") return;
     if (typeof MicLevelMeter !== "function") return;
     const meter = new MicLevelMeter();
-    meter.start(() => this.actions.requestRender(), () => this.capturing && this.listening, voiceControlBridge, stereoInterface());
+    meter.start(() => this.actions.requestRender(), () => this.capturing && this.listening, voiceControlBridge,
+      stereoInterface() && menuAnimationDurationMs(1) > 0);
     this.micMeter = meter;
   }
 

@@ -100,7 +100,7 @@ function terminal({ sessions = ['vim', 'top'], presets = '', bellWake = true } =
     '../graphics/image': image,
     '../../graphics/plane': {
       planesFingerprint: (planes) => JSON.stringify([planes[0].width, planes[0].height, planes[0].texts, planes[0].positions]),
-      flattenPlanesWithDraws: (planes) => ({ image: { ...planes[0], width: planes[0].width, height: planes[0].height, texts: planes[0].texts, to8bppBuffer: () => ({ buffer: planes[0] }) }, draws: [] }),
+      flattenPlanesWithDraws: (planes) => ({ image: { ...planes[0], width: planes[0].width, height: planes[0].height, texts: planes[0].texts, framePixels: () => ({ buffer: planes[0] }) }, draws: [] }),
     },
     '../../graphics/glyph-wire': { prepareFrameDraws: () => null },
     '../../graphics/ui-fonts': {

@@ -100,7 +100,7 @@ class BrightnessPolicyTest {
         val p = BrightnessPolicy()
         for (curve in listOf("", "0:0", "1:0,100:100", "0:0,1:80,2:50,3:100", "0:0,0:100", "0:0,NaN:100", "0:0,1:99")) {
             assertFailsWith<IllegalArgumentException> { p.configure(false, 90, 20, 80, curve, 0) }
-            assertTrue(p.automatic); assertEquals(280, p.fadeMs)
+            assertTrue(p.automatic); assertEquals(180, p.fadeMs)
         }
         p.configure(true, 50, 80, 20, "0:0,100:100", 0)
         p.sample(report(0), 1000); assertEquals(80, p.target)

@@ -73,7 +73,7 @@ const FOLDER_NAME_VALUE = 220;
 const FOLDER_GRID_PAD_X = 6;
 const FOLDER_GRID_PAD_BOTTOM = 6;
 /** A folder opening or closing, at Normal menu animation speed. */
-const FOLDER_TRANSITION_MS = 200;
+const FOLDER_TRANSITION_MS = 135;
 
 type Rect = { x: number; y: number; width: number; height: number };
 

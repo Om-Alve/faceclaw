@@ -2073,7 +2073,7 @@ function renderAndSubmit(win: NavWindow, inputFrameId: number): void {
   // the compass claim tracks foreground/phase/mode.
   reconcileCompass();
   reconcileScreenHold();
-  if (!win.foreground && inputFrameId === 0) return;
+  if ((!win.foreground || !screenOn) && inputFrameId === 0) return;
   const frameId = inputFrameId > 0 ? inputFrameId : frameTimings.startFrame(`render:${win.windowId}`);
   try {
     const paintStartedAtMs = Date.now();
@@ -2092,7 +2092,7 @@ function renderAndSubmit(win: NavWindow, inputFrameId: number): void {
       return;
     }
     const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
-    const buffer = frameTimings.span(frameId, "to8bpp", () => image.to8bppBuffer());
+    const buffer = image.framePixels();
     communicator.submitSurfaceFrame(
       buffer.buffer,
       win.surfaceId,

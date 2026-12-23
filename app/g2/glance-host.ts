@@ -26,7 +26,7 @@ export const GLANCE_SURFACE_Z_ORDER = 900;
 
 /** Surface operations needed by the board, shared by Android and iOS. */
 export type GlanceDisplay = Pick<DisplayTarget,
-  "configureSurface" | "setSurfaceVisible" | "setSurfaceDepth" | "setScreenBlanked" | "submitSurfaceFrame">;
+  "configureSurface" | "setSurfaceVisible" | "setSurfaceDepth" | "setScreenBlanked" | "submitSurfaceFrame" | "isSurfaceCurrent">;
 
 export type GlanceHostOptions = {
   getDisplay: () => GlanceDisplay | null;
@@ -284,26 +284,32 @@ export class GlanceHost {
       const paintMs = Date.now() - paintStartedAtMs;
       const planes: Plane[] = [{ image: frame, x: 0, y: 0 }];
       const fingerprint = frameTimings.span(frameId, "fingerprint", () => planesFingerprint(planes));
-      const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
-      const buffer = frameTimings.span(frameId, "to8bpp", () => image.to8bppBuffer());
-      const preparedDraws = frameTimings.span(frameId, "prepareFrameDraws", () => prepareFrameDraws(draws));
       // The glasses copy the screen shifted per lens while the board covers it.
       const depth = this.options.getProvider()?.depth() ?? 0;
-      if (depth !== this.configuredDepth) {
+      const depthChanged = depth !== this.configuredDepth;
+      if (depthChanged) {
         await display.setSurfaceDepth(GLANCE_SURFACE_ID, depth);
         this.configuredDepth = depth;
       }
-      await frameTimings.spanAsync(frameId, "submit", () =>
-        display.submitSurfaceFrame(
-          GLANCE_SURFACE_ID,
-          buffer,
-          { x: 0, y: 0, width: image.width, height: image.height },
-          fingerprint,
-          paintMs,
-          frameId,
-          preparedDraws,
-        ),
-      );
+      // A widget's tick that changed nothing it shows is not worth sending. A new depth takes a frame to show.
+      if (!depthChanged && display.isSurfaceCurrent(GLANCE_SURFACE_ID, fingerprint)) {
+        frameTimings.finishFrame(frameId, "discarded: surface unchanged");
+      } else {
+        const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
+        const buffer = image.framePixels();
+        const preparedDraws = frameTimings.span(frameId, "prepareFrameDraws", () => prepareFrameDraws(draws));
+        await frameTimings.spanAsync(frameId, "submit", () =>
+          display.submitSurfaceFrame(
+            GLANCE_SURFACE_ID,
+            buffer,
+            { x: 0, y: 0, width: image.width, height: image.height },
+            fingerprint,
+            paintMs,
+            frameId,
+            preparedDraws,
+          ),
+        );
+      }
       if (paintUsedStaleData) {
         // Same contract as the windows: a paint that used cached data (the
         // notification icons) gets one follow-up with fresh data.

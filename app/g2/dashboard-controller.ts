@@ -3021,7 +3021,7 @@ class DashboardController {
       return;
     }
     const { image, draws } = frameTimings.span(frameId, "flatten", () => flattenPlanesWithDraws(planes));
-    const buffer = frameTimings.span(frameId, "to8bpp", () => image.to8bppBuffer());
+    const buffer = image.framePixels();
     const preparedDraws = frameTimings.span(frameId, "prepareFrameDraws", () => prepareFrameDraws(draws));
     await frameTimings.spanAsync(frameId, "submit", () =>
       display.submitSurfaceFrame(
@@ -3331,7 +3331,7 @@ class DashboardController {
       if (!power?.isInteractive()) return;
     }
     const crop = phonePreviewCrop(this.glassesLocked, this.glance.screenRect());
-    const preview = display.getCompositePreview(previewColorSetting.get() === "green", crop);
+    const preview = display.getCompositePreview(previewColorSetting.get() === "green", crop, this.displayPreview !== null);
     if (preview) {
       this.displayPreviewCrop = crop;
       this.setDisplayPreview(preview);

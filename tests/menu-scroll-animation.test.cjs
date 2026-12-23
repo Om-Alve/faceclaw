@@ -208,6 +208,13 @@ test('menu animation speed scales slide, scroll and bounce durations', (t) => {
     const scroll = new MenuScrollMotion();
     scroll.paint(0, BOX, 0);
     scroll.navigate(false);
+    if (speed === 'very-fast') {
+      // Over before the glasses would redraw once, so it isn't worth sending.
+      assert.equal(scroll.paint(20, BOX, 100), undefined);
+      scroll.bounce(8);
+      assert.equal(scroll.paint(20, BOX, 1000), undefined);
+      continue;
+    }
     assert.equal(scroll.paint(20, BOX, 100).durationMs, MENU_HIGHLIGHT_DURATION_MS / factor, speed);
     scroll.bounce(8);
     assert.equal(scroll.paint(20, BOX, 1000).durationMs, MENU_BOUNCE_DURATION_MS / factor, speed);

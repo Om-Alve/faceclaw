@@ -133,26 +133,16 @@ class FaceclawPreviewCompositor(context: Context) {
         }
     }
 
-    /**
-     * The current composited screen as a phone-UI preview bitmap, or null
-     * before any surface has been configured.
-     */
-    fun getCompositePreviewBitmap(brightenGamma: Double, green: Boolean): android.graphics.Bitmap? {
-        val composite = compositor.previewComposite()
-        if (composite == null) {
-            return null
-        }
-        return PreviewBitmapUtil.fromGray(
-                java.nio.ByteBuffer.wrap(composite.gray), composite.width, composite.height, brightenGamma, green)
-    }
+    private val previewMirror = PreviewMirror()
 
-    /** As above, cropped to a screen area (Settings > Phone display > Preview scaling); black past the screen's edges. */
-    fun getCompositePreviewBitmap(brightenGamma: Double, green: Boolean,
-                                  cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int): android.graphics.Bitmap? {
+    /**
+     * The mirror's picture, cropped to a screen area (a [cropWidth] of 0 is the whole screen); null before
+     * any surface has been configured, and with [onlyIfChanged] while it looks as it last did.
+     */
+    fun getCompositePreviewBitmap(brightenGamma: Double, green: Boolean, cropX: Int, cropY: Int,
+                                  cropWidth: Int, cropHeight: Int, onlyIfChanged: Boolean): android.graphics.Bitmap? {
         val composite = compositor.previewComposite() ?: return null
-        return PreviewBitmapUtil.fromGray(
-                java.nio.ByteBuffer.wrap(composite.gray), composite.width, composite.height, brightenGamma, green,
-                cropX, cropY, cropWidth, cropHeight)
+        return previewMirror.bitmap(composite, brightenGamma, green, cropX, cropY, cropWidth, cropHeight, onlyIfChanged)
     }
 
     /** Save the current composite as a 4-bit grayscale PNG; returns the path or "". */

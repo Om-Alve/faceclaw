@@ -27,7 +27,11 @@ class PreviewBitmapUtil private constructor() {
             }
             val bytes = ByteArray(width * height)
             gray.get(bytes)
-            val colors = PreviewPalette.expand(bytes, 0, width * height, brightenGamma, green)
+            return fromGray(bytes, width, height, brightenGamma, green)
+        }
+
+        fun fromGray(gray: ByteArray, width: Int, height: Int, brightenGamma: Double, green: Boolean): Bitmap {
+            val colors = PreviewPalette.expand(gray, 0, width * height, brightenGamma, green)
             return Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888)
         }
 
@@ -42,17 +46,22 @@ class PreviewBitmapUtil private constructor() {
             if (gray == null || width <= 0 || height <= 0 || gray.remaining() < width * height) {
                 throw IllegalArgumentException("invalid gray preview buffer")
             }
+            val bytes = ByteArray(width * height)
+            gray.get(bytes)
+            return fromGray(bytes, width, height, brightenGamma, green, cropX, cropY, cropWidth, cropHeight)
+        }
+
+        fun fromGray(gray: ByteArray, width: Int, height: Int, brightenGamma: Double, green: Boolean,
+                     cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int): Bitmap {
             if (cropWidth <= 0 || cropHeight <= 0) {
                 throw IllegalArgumentException("invalid preview crop")
             }
-            val bytes = ByteArray(width * height)
-            gray.get(bytes)
             val cropped = ByteArray(cropWidth * cropHeight)
             val left = maxOf(cropX, 0)
             val right = minOf(cropX + cropWidth, width)
             if (right > left) {
                 for (y in maxOf(cropY, 0) until minOf(cropY + cropHeight, height)) {
-                    System.arraycopy(bytes, y * width + left, cropped, (y - cropY) * cropWidth + (left - cropX), right - left)
+                    System.arraycopy(gray, y * width + left, cropped, (y - cropY) * cropWidth + (left - cropX), right - left)
                 }
             }
             val colors = PreviewPalette.expand(cropped, 0, cropped.size, brightenGamma, green)

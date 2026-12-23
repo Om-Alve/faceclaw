@@ -617,7 +617,13 @@ function cropPart(image: GrayImage, region: Rect): Plane {
  * wheel's shading and the glasses' image cache go by.
  */
 class WindowIconCache {
-  private readonly icons = new Map<string, { fingerprint: string; image: GrayImage }>();
+  private readonly icons = new Map<string, { windowId: string; fingerprint: string; image: GrayImage }>();
+
+  /** Forget the icons of windows that have closed. */
+  keep(windows: readonly ShellChromeWindow[]): void {
+    const open = new Set(windows.map((window) => window.windowId));
+    for (const [key, { windowId }] of this.icons) if (!open.has(windowId)) this.icons.delete(key);
+  }
 
   icon(window: ShellChromeWindow, size: number): GrayImage {
     const drawn = new GrayImage(size, size, 0);
@@ -627,7 +633,7 @@ class WindowIconCache {
     const cached = this.icons.get(key);
     if (cached?.fingerprint === fingerprint) return cached.image;
     const image = drawn.withDrawsBaked();
-    this.icons.set(key, { fingerprint, image });
+    this.icons.set(key, { windowId: window.windowId, fingerprint, image });
     return image;
   }
 }
@@ -881,12 +887,12 @@ export class ShellChromeLayer implements Layer {
         subtitle: window.attention ? NEW_ACTIVITY_LABEL : undefined,
         icon: (size) => this.wheelIcons.icon(window, size),
       }));
+      this.wheelIcons.keep(home.windows);
       const image = new GrayImage(screenWidth(), screenHeight(), 0);
       this.wheel.paint(image, frame, items, home.index);
       for (const region of [wheel, text]) parts.push(cropPart(image, region));
     }
-    const canvas = new GrayImage(screenWidth(), screenHeight(), 0);
-    drawAmbientCards(canvas, topBarSpan(state).right, parts);
+    drawAmbientCards(null, topBarSpan(state).right, parts);
     return parts;
   }
 
@@ -1452,7 +1458,7 @@ const AMBIENT_MAX_LINES_PER_CARD = 3;
  * clipped. `right` is the top bar's right edge, which the cards align to.
  */
 const ambientKeys = new Map<string, number>();
-function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[]): void {
+function drawAmbientCards(image: GrayImage | null, right: number, parts?: Plane[]): void {
   const cards = activeAmbientCards();
   if (!cards.length) return;
   const font = getDefaultSmallFont();
@@ -1467,19 +1473,21 @@ function drawAmbientCards(image: GrayImage, right: number, parts?: Plane[]): voi
     const height = 2 * AMBIENT_CARD_PADDING_Y + lines.length * lineStep(font);
     const y = bottom - height;
     if (y < bandTop + windowHeaderHeight()) break;
-    const target = parts ? new GrayImage(image.width, image.height, 0) : image;
-    target.fillRect(x, y, AMBIENT_CARD_WIDTH, height, SHELL_OPAQUE_BLACK);
+    // As a part, a card is an image of its own, with its corner at 0, 0.
+    const target = parts || !image ? new GrayImage(AMBIENT_CARD_WIDTH, height, 0) : image;
+    const left = target === image ? x : 0, top = target === image ? y : 0;
+    target.fillRect(left, top, AMBIENT_CARD_WIDTH, height, SHELL_OPAQUE_BLACK);
     for (let index = 0; index < lines.length; index++) {
       target.drawText(
         font,
-        x + AMBIENT_CARD_PADDING_X,
-        y + AMBIENT_CARD_PADDING_Y + index * lineStep(font),
+        left + AMBIENT_CARD_PADDING_X,
+        top + AMBIENT_CARD_PADDING_Y + index * lineStep(font),
         truncateText(font, lines[index]!, textWidth),
         index === 0 ? 220 : 160,
       );
     }
     if (parts) {
-      parts.push(shellCrop(target, x, y, AMBIENT_CARD_WIDTH, height, ambientKey(card.id)));
+      parts.push({ image: target.withDrawsBaked(), x, y, shellKey: ambientKey(card.id) });
     }
     bottom = y - AMBIENT_CARD_GAP;
   }

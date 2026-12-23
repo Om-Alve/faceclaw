@@ -350,10 +350,9 @@ function fillTriangle(image: GrayImage, a: Point, b: Point, c: Point, value: num
   const shade = Math.round(value);
   for (let y = top; y <= bottom; y++) {
     for (let x = left; x <= right; x++) {
-      const point = { x: x + 0.5, y: y + 0.5 };
-      const ab = edge(a, b, point);
-      const bc = edge(b, c, point);
-      const ca = edge(c, a, point);
+      const ab = edge(a, b, x + 0.5, y + 0.5);
+      const bc = edge(b, c, x + 0.5, y + 0.5);
+      const ca = edge(c, a, x + 0.5, y + 0.5);
       // Accept either winding, so callers don't have to order their vertices.
       if ((ab >= 0 && bc >= 0 && ca >= 0) || (ab <= 0 && bc <= 0 && ca <= 0)) {
         image.setPixel(x, y, shade);
@@ -362,7 +361,7 @@ function fillTriangle(image: GrayImage, a: Point, b: Point, c: Point, value: num
   }
 }
 
-/** Twice the signed area of the triangle a-b-p; its sign is p's side of a-b. */
-function edge(a: Point, b: Point, p: Point): number {
-  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+/** Twice the signed area of the triangle from a and b to (x, y); its sign is that point's side of a-b. */
+function edge(a: Point, b: Point, x: number, y: number): number {
+  return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
 }

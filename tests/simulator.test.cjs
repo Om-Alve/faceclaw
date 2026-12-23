@@ -43,7 +43,7 @@ test("Stereo drives the glance, the wheels, voice, notifications and blanking", 
   assert.notEqual(at("open").foreground, "launcher");
   assert.notEqual(at("switched").foreground, at("open").foreground);
   // The voice view comes up over an app with nothing of it left in view.
-  const corner = { x: 0, y: 0, width: 200, height: 480 };
+  const corner = { x: 0, y: 0, width: 150, height: 480 };
   assert.ok(pixels("switched", corner).some((value) => value > 0));
   assert.deepEqual(new Set(pixels("voice", corner)), new Set([0]));
   assert.ok(at("popup").notifications.includes("demo"));

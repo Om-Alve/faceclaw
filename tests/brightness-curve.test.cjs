@@ -37,11 +37,11 @@ test('auto minimum defaults to 20 and preserves a saved preference', () => {
   assert.equal(settingsFixture().getBrightnessPreferences().minimum, 20);
   assert.equal(settingsFixture(new Map([['display.autoBrightnessMin', '25']])).getBrightnessPreferences().minimum, 25);
 });
-test('the screen fade speed scales the 280 ms on/off fade, or makes it instant', () => {
+test('the screen fade speed scales the 180 ms on/off fade, or makes it instant', () => {
   const api = settingsFixture();
-  assert.equal(api.getBrightnessPreferences().fadeMs, 280);
+  assert.equal(api.getBrightnessPreferences().fadeMs, 180);
   const fadeAt = (speed) => { api.screenFadeSetting.set(speed); return api.getBrightnessPreferences().fadeMs; };
-  assert.deepEqual(['very-fast', 'fast', 'normal', 'slow', 'disabled'].map(fadeAt), [56, 140, 280, 560, 0]);
+  assert.deepEqual(['very-fast', 'fast', 'normal', 'slow', 'disabled'].map(fadeAt), [36, 90, 180, 360, 0]);
 });
 test('an unset curve follows the paired glasses; a chosen one stays', () => {
   const store = new Map();

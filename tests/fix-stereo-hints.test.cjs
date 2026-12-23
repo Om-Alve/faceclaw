@@ -108,7 +108,7 @@ function assertPartsValidAndDisjoint(parts, screen, encodeShellScene, { ignoreSp
   }
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
-      // In voice-view, the last part (speaking corona) intentionally covers the first part (resting corona).
+      // In voice-view, the last part (risen wave) intentionally covers the first part (resting wave).
       if (ignoreSpeakingCover && i === 0 && j === boxes.length - 1) continue;
       assert.equal(
         rectsOverlap(boxes[i], boxes[j]),
