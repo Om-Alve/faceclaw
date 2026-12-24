@@ -12,6 +12,7 @@ export type AnswerThread = {
   about: string;
   conversationId: string;
   route: AssistantRoute;
+  step?: { index: number; count: number; label: string };
 };
 
 /** How long after an answer left the view the next question still belongs to it. */

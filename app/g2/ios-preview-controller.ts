@@ -546,7 +546,10 @@ export class IosPreviewController {
     this.syncPresence()
     this.logBluetooth(`Glasses wear state: ${wearing ? 'ON_HEAD' : 'OFF_HEAD'}`)
     if (!wearing && this.phoneLocked && this.lockEnabled) this.setGlassesLocked(true)
-    if (putOn && this.runtimeRunning && !shell.isScreenOn()) shell.wake('sidebar')
+    if (putOn && this.runtimeRunning && !shell.isScreenOn()) {
+      if (this.glassesLocked) shell.wake('sidebar')
+      else shell.wakeForWearer('sidebar')
+    }
   }
   private setGlassesLocked(locked: boolean): void {
     if (locked === this.glassesLocked) return

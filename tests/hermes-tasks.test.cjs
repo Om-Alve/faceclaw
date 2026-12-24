@@ -437,3 +437,121 @@ test("Faceclaw's own question before asking Hermes keeps its rows", async () => 
   assert.equal(entry.content, null);
   assert.equal(entry.menu.items.map((row) => row.label).join(), "Send now,Send in background,Cancel");
 });
+
+const recipe = (extra = {}) => ({
+  kind: "answer", id: "coffee", title: "Descaling", main: { value: "25 minutes" },
+  parts: [{ type: "instructions", items: [{ label: "Empty" }, { label: "Add water" }, { label: "Rinse" }] }], ...extra,
+});
+const supplies = { type: "facts", items: [{ label: "Water", value: "1 litre" }] };
+const step = shell => shell.agentSurfaceLayer?.showing()?.step?.label;
+
+test("steps have pages of their own and a patch can add supplies without losing the step", async () => {
+  const { shell, input, atHome } = await fresh();
+  shell.showAgentSurface(recipe(), from);
+  assert.equal(step(shell), "Empty");
+  await input("click");
+  assert.equal(step(shell), "Add water");
+  shell.showAgentSurface(recipe({ op: "patch", parts: [...recipe().parts, supplies], actions: [{ id: "timer", label: "Set timer" }] }), from);
+  assert.equal(step(shell), "Add water");
+  await input("scroll-up");
+  assert.equal(step(shell), "Empty");
+  await input("scroll-up");
+  assert.equal(step(shell), undefined);
+  await input("scroll-down");
+  assert.equal(step(shell), "Empty");
+  await input("click");
+  await input("click");
+  assert.equal(step(shell), "Rinse");
+  await input("click");
+  assert.equal(shell.agentSurfaceLayer.top().choosing, true);
+  assert.equal(step(shell), undefined);
+  await input("double-click");
+  assert.equal(step(shell), "Rinse");
+  await input("double-click");
+  assert.ok(atHome());
+});
+
+test("only a wearer wake resumes instructions, until dismissed, replaced or an hour old", async () => {
+  const { shell, input, atHome } = await fresh();
+  shell.showAgentSurface(recipe(), from);
+  await input("scroll-down");
+  const now = Date.now();
+  shell.lastInputAtMs = now - 60 * 60_000;
+  assert.ok(shell.applyScreenTimeout(now));
+  shell.wake("sidebar");
+  assert.ok(atHome());
+  shell.sleep();
+  await input("click");
+  assert.equal(step(shell), "Add water");
+  assert.equal(shell.agentSurfaceLayer.showing().source, from);
+  await input("double-click");
+  shell.sleep();
+  await input("click");
+  assert.ok(atHome());
+  shell.showAgentSurface(recipe(), from);
+  shell.sleep(Date.now() - 60 * 60_000);
+  await input("click");
+  assert.ok(atHome());
+  shell.showAgentSurface(recipe(), from);
+  shell.sleep();
+  shell.showAgentSurface(recipe({ parts: [supplies] }), from);
+  shell.sleep();
+  await input("click");
+  assert.ok(atHome());
+});
+
+for (const left of [false, true]) {
+  test("Hermes gets the step and the wearer sees only the question " + (left ? "after leaving" : "on the step"), async () => {
+    const { shell, wait, input, finish, ask, fixtures, hermes, store } = await fresh();
+    const first = await ask("How do I descale it?");
+    await finish(first, "It takes 25 minutes.\n" + drawn(recipe()));
+    await input("click");
+    assert.equal(step(shell), "Add water");
+    if (left) {
+      await input("double-click");
+      await wait(60_000);
+    } else {
+      shell.sleep();
+      await input("click");
+    }
+    await input("wakeword");
+    assert.equal(shell.activeVoiceLayer.headerStatusText(), "About Descaling");
+    const question = "How long for this one?";
+    fixtures.transcript(question);
+    await wait(1500);
+    const next = hermes.at(-1);
+    assert.equal(next.session, first.session);
+    assert.match(next.body.messages.at(-1).content, /On step 2 of 3, "Add water": How long for this one\?/);
+    assert.equal(shell.getAssistantConversations().current().session.transcript.at(-2).text, question);
+    assert.equal(shell.replyThread.about, 'About “' + question + '”');
+    await wait(HAND_OFF_MS);
+    assert.ok(store.list().some(task => task.summary === question));
+    await finish(next, "About a minute.");
+  });
+}
+
+test("a voice or approval wake leaves the saved step for the next ordinary wake", async () => {
+  const { shell, input, top } = await fresh();
+  shell.showAgentSurface(recipe(), from);
+  await input("click");
+  shell.sleep();
+  await input("wakeword");
+  assert.equal(top(), "VoiceInputLayer");
+  assert.equal(shell.agentSurfaceState().count, 0);
+  shell.sleep();
+  shell.showAgentSurface(approval("wake"), from);
+  assert.equal(shell.agentSurfaceState().count, 1);
+  shell.sleep();
+  shell.applyDisplayWake({ type: "display-wake" });
+  assert.equal(step(shell), "Add water");
+});
+
+test("only the question itself decides whether to ask first, and is what the wearer is asked about", () => {
+  const load = loader({});
+  const { formatStepQuestion, requestInWords } = load("app/assistant/agent-surface.ts");
+  const { buildDelegationConfirmSurface } = load("app/assistant/delegation-guard.ts");
+  const said = (question) => formatStepQuestion({ index: 0, count: 2, label: 'Pay "now"' }, question);
+  assert.equal(requestInWords(`${said("How long?")}\n${said("And then?")}`), "How long?\nAnd then?");
+  const { lines } = buildDelegationConfirmSurface({ taskId: "t", task: said("Send it to Priya") });
+  assert.equal(lines[0], "Send it to Priya");
+});

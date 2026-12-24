@@ -820,7 +820,7 @@ class DashboardController {
     if (this.phase !== "connected" || !this.communicator || shell.isScreenOn()) return;
     // wake() -> onScreenStateChanged(true) dismisses a showing Glanceboard,
     // runs the EvenHub wake barrier and repaints the shell.
-    if (shell.wake("sidebar")) this.appendLog("screen woken: glasses put on");
+    if (this.glassesLocked ? shell.wake("sidebar") : shell.wakeForWearer("sidebar")) this.appendLog("screen woken: glasses put on");
   }
 
   /**

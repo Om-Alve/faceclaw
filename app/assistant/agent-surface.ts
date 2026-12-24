@@ -545,9 +545,23 @@ export function formatSurfaceEdit(title: string, draftId: string | undefined, ed
   return `${SURFACE_MESSAGE_MARK} Edit draft "${title}"${draftId ? ` (draft ${draftId})` : ""}: ${edit}`;
 }
 
+/** What the wearer asks over a step of some instructions, with which step that is. */
+export function formatStepQuestion(step: { index: number; count: number; label: string }, question: string): string {
+  return `${SURFACE_MESSAGE_MARK} On step ${step.index + 1} of ${step.count}, ${JSON.stringify(step.label)}: ${question}`;
+}
+
+/** What formatStepQuestion puts before a question, on each line, as several queued together are one message. */
+const STEP_CONTEXT = new RegExp(`^${SURFACE_MESSAGE_MARK.replace(/[[\]]/g, "\\$&")} On step \\d+ of \\d+, "(?:[^"\\\\]|\\\\.)*": `, "gm");
+
+/** The wearer's own words, without the step they were said over. */
+export function withoutStepContext(text: string): string {
+  return text.replace(STEP_CONTEXT, "");
+}
+
 /** What was asked, as the wearer reads it: a message about a surface becomes the choice and the surface it was made on. */
 export function requestInWords(text: string): string {
-  if (!text.startsWith(SURFACE_MESSAGE_MARK)) return text;
+  const question = withoutStepContext(text);
+  if (question !== text || !text.startsWith(SURFACE_MESSAGE_MARK)) return question;
   const message = text.slice(SURFACE_MESSAGE_MARK.length).trim();
   const edit = /^Edit draft "(.*?)"(?: \(draft [^)]*\))?: ([\s\S]*)$/.exec(message);
   if (edit) return `${edit[1]}: ${edit[2]}`;
