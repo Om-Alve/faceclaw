@@ -2,7 +2,7 @@
 
 Five ways for Hermes to show an answer on the lens. `page.html` is a working prototype of all five (scroll, tap, back).
 `examples.html` shows option 1 answering ten different questions.
-Status: the wearer chose option 1, Composed cards. Built in the app: main answer, facts, rows, journey, meter, steps, drafts, choices, follow-ups, and cards for slow answers (app/assistant/answer-surface.ts, app/ui/shell/stereo/answer-card.ts, app/ui/shell/answer-thread.ts). Not built: bars, trends, instructions. Not seen on real glasses. All data is made up.
+Status: the wearer chose option 1, Composed cards. Built in the app: main answer, facts, rows, journey, meter, steps, bars, trends, instructions, drafts, choices, follow-ups, and cards for slow answers (app/assistant/answer-surface.ts, app/ui/shell/stereo/answer-card.ts, app/ui/shell/answer-thread.ts). Bars, trends and instructions have not been seen on real glasses. All data is made up.
 `node build.mjs` rebuilds the page. `node build.mjs --sheet` also writes `sheet.html`: every reachable state, with a check for text that overlaps or runs off.
 
 ## Why answers came out as text

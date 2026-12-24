@@ -6,7 +6,7 @@
  * which is under the words where they leave room.
  * The design is Composed cards in design/hermes-cards.
  */
-import { formatAmount, type AnswerMain, type AnswerPart, type AnswerRow, type FactsPart, type JourneyEnd, type JourneyMode, type JourneyPart, type MeterPart, type StepsPart } from "../../../assistant/answer-surface";
+import { formatAmount, type AnswerMain, type AnswerPart, type AnswerRow, type BarsPart, type Instruction, type TrendPart, type FactsPart, type JourneyEnd, type JourneyMode, type JourneyPart, type MeterPart, type StepsPart } from "../../../assistant/answer-surface";
 import { stripHudMarkdown } from "../../../assistant/hud-text";
 import { renderIcon, type IconName } from "../../../graphics/icons";
 import type { GrayImage } from "../../../graphics/image";
@@ -137,6 +137,47 @@ const TOGETHER_CHOICE_STEP = 38;
 const TOGETHER_LAST_CHOICE = 432;
 /** From a choice's baseline up to its top. */
 const CHOICE_ASCENT = 26;
+
+const BAR_SIZE = 28;
+const BAR_GAP = 20;
+/** Least of the width the bars have beside their labels; with less they go under them. */
+const BAR_MIN_SHARE = 0.36;
+const BAR_HEIGHT = 16;
+const BAR_BASELINE = 24;
+const BAR_ROW = 32;
+/** From one row to the next, or as much less as it takes to fit them all. */
+const BAR_SPACING = 62;
+const BAR_UNDER_GAP = 8;
+
+/** More values than this are a line. */
+const MAX_COLUMNS = 12;
+/** Values closer together than this share of the highest look the same as columns, so they are a line too. */
+const MIN_COLUMN_SPREAD = 0.12;
+const TREND_HEIGHT = 230;
+const TREND_LABEL_ROOM = 40;
+const TREND_LABEL_GAP = 12;
+const TREND_LABEL_DESCENT = 8;
+/** Above and under a line, for its highest and lowest value. */
+const TREND_EXTREME_ROOM = 38;
+const TREND_LINE_WIDTH = 3;
+const TREND_DOT = 6;
+const TREND_COLUMN_WIDTH = 48;
+const TREND_COLUMN_SHARE = 0.55;
+const TREND_CORNER = 6;
+const USUAL_WIDTH_SHARE = 0.32;
+const USUAL_GAP = 20;
+/** From the word to the amount under it. */
+const USUAL_STEP = 30;
+const USUAL_STROKE = 2;
+
+const INSTRUCTION_MIN_SIZE = 16;
+const INSTRUCTION_HEADING_SIZES = [...MAIN_WRAPPED_SIZES, 26, 24, 22, 20, 18, INSTRUCTION_MIN_SIZE];
+const INSTRUCTION_LEADING = 1.12;
+/** The highest a step's words start, and where they do when there is room. */
+const INSTRUCTION_TOP = 184;
+const INSTRUCTION_PREFERRED_TOP = 240;
+/** A step's words: as a draft's, and smaller for what would otherwise be cut. */
+const INSTRUCTION_SIZES = [...TEXT_SIZES, { size: 26, step: 32 }, { size: 24, step: 29 }, { size: 22, step: 26 }, { size: 20, step: 24 }, { size: 18, step: 21 }];
 
 const CHOICE_SIZE = 26;
 const CHOICE_STEP = 44;
@@ -392,6 +433,123 @@ function meterSection(part: MeterPart, card: CardFrame): Section {
   return { gap: 0, blocks: [{ height: METER_PART_HEIGHT, paint }] };
 }
 
+function barsSection(part: BarsPart, card: CardFrame): Section {
+  const items = part.items.map(({ label, amount }) => ({ label: stripHudMarkdown(label).replace(/\s+/g, " "), amount, value: formatAmount(amount, part.unit) }));
+  const full = Math.max(...items.map(({ amount }) => amount));
+  const width = card.right - card.left, gap = card.px(BAR_GAP);
+  const valueWidth = Math.min(width * ROW_VALUE_SHARE, Math.max(...items.map(({ value }) => measure(card, value, BAR_SIZE))));
+  const available = width - valueWidth - gap;
+  const labelLimit = Math.floor(available - gap - width * BAR_MIN_SHARE);
+  const widest = (size: number) => Math.max(...items.map(({ label }) => measure(card, label, size)));
+  const stacked = widest(LEAST_SIZE) > labelLimit;
+  const labelWidth = stacked ? available : Math.min(labelLimit, widest(BAR_SIZE));
+  const barX = stacked ? card.left : card.left + labelWidth + gap;
+  const barWidth = stacked ? width : available - labelWidth - gap;
+  const spacing = Math.min(BAR_SPACING, Math.floor((BODY_BOTTOM - FIRST_BODY_TOP - BAR_ROW) / Math.max(1, items.length - 1)));
+  return {
+    gap: stacked ? ROW_GAP : spacing - BAR_ROW,
+    blocks: items.map(({ label, amount, value }, index) => {
+      const ink = index ? STEREO_SECONDARY : STEREO_TEXT;
+      const lines = stacked && measure(card, label, LEAST_SIZE) > labelWidth
+        ? wrapText(stereoFont(card.px(LEAST_SIZE)), label, labelWidth) : [label];
+      const textHeight = BAR_ROW * lines.length;
+      return {
+        height: textHeight + (stacked ? BAR_UNDER_GAP + BAR_HEIGHT : 0),
+        paint: (image, top) => {
+          lines.forEach((line, i) => drawText(card, image, line, card.left, card.y(top + BAR_BASELINE + i * BAR_ROW),
+            lines.length > 1 ? LEAST_SIZE : BAR_SIZE, labelWidth, ink));
+          drawText(card, image, value, card.right, card.y(top + BAR_BASELINE), BAR_SIZE, valueWidth, ink, "right");
+          if (!amount) return;
+          const y = card.y(top + (stacked ? textHeight + BAR_UNDER_GAP : (BAR_ROW - BAR_HEIGHT) / 2));
+          const length = Math.max(1, Math.round(barWidth * (amount / full))), height = card.px(BAR_HEIGHT);
+          image.fillRoundedRect(barX, y, length, height, index ? STEREO_QUIET : STEREO_TEXT, Math.min(length, height) / 2);
+        },
+      };
+    }),
+  };
+}
+
+type Point = { x: number; y: number };
+
+/** Shade by distance to the nearest point on the segment, including its round ends. */
+function strokeSegment(image: GrayImage, a: Point, b: Point, width: number): void {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const reach = width / 2 + 0.5;
+  for (let x = Math.floor(a.x - reach); x <= b.x + reach; x++) {
+    for (let y = Math.floor(Math.min(a.y, b.y) - reach); y <= Math.max(a.y, b.y) + reach; y++) {
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared));
+      const coverage = Math.min(1, reach - Math.hypot(x - a.x - t * dx, y - a.y - t * dy));
+      if (coverage > 0) image.setPixel(x, y, Math.max(image.getPixel(x, y), Math.round(STEREO_SECONDARY * coverage)));
+    }
+  }
+}
+
+function trendSection({ values, labels, unit, usual }: TrendPart, card: CardFrame): Section {
+  const high = Math.max(...values), low = Math.min(...values);
+  const columns = values.length <= MAX_COLUMNS && low >= 0 && (usual ?? 0) >= 0 && high > 0 && high - low >= high * MIN_COLUMN_SPREAD;
+  const min = columns ? 0 : Math.min(low, usual ?? low), max = Math.max(high, usual ?? high);
+  const reference = usual === undefined ? "" : formatAmount(usual, unit);
+  const gutter = reference ? Math.min(Math.floor((card.right - card.left) * USUAL_WIDTH_SHARE),
+    Math.max(measure(card, reference, LABEL_SIZE), measure(card, "Usual", LABEL_SIZE))) : 0;
+  const right = card.right - (gutter ? gutter + card.px(USUAL_GAP) : 0);
+  const width = right - card.left, last = values.length - 1;
+  const inset = columns ? width / values.length / 2 : card.px(TREND_DOT);
+  const xAt = (fraction: number) => Math.round(card.left + inset + fraction * (width - 2 * inset));
+  const gap = card.px(TREND_LABEL_GAP);
+  const name = (text: string, x: number, limit = width) => {
+    const size = Math.min(measure(card, text, LABEL_SIZE), limit);
+    return { text, size, left: Math.max(card.left, Math.min(right - size, Math.round(x - size / 2))) };
+  };
+  const names = (labels ?? []).map((label, i, all) => name(stripHudMarkdown(label).replace(/\s+/g, " "), xAt(i / (all.length - 1)), Math.floor((width - gap) / 2)));
+  // As many as fit, evenly spaced, the latest first. A line also names its start.
+  const every = (step: number) => names.filter((_, i) => (names.length - 1 - i) % step === 0).reverse();
+  const fits = (step: number) => (columns || (names.length - 1) % step === 0) &&
+    every(step).every(({ left }, i, shown) => !shown[i + 1] || shown[i + 1]!.left + shown[i + 1]!.size + gap <= left);
+  let step = 1;
+  while (step < names.length - 1 && !fits(step)) step++;
+  const shownNames = every(step);
+  const paint = (image: GrayImage, top: number) => {
+    const bottom = top + TREND_HEIGHT - (names.length ? TREND_LABEL_ROOM : 0);
+    const pad = columns ? 0 : TREND_EXTREME_ROOM;
+    const yAt = (value: number) => card.y(bottom - pad - (bottom - top - 2 * pad) * (max === min ? 0.5 : (value - min) / (max - min)));
+    const points = values.map((value, i) => ({ x: xAt(i / last), y: yAt(value) }));
+    if (columns) {
+      const w = Math.round(Math.min(card.px(TREND_COLUMN_WIDTH), width / values.length * TREND_COLUMN_SHARE));
+      points.forEach(({ x, y }, i) => {
+        if (!values[i]) return;
+        const height = Math.max(1, card.y(bottom) - y);
+        image.fillRoundedRect(x - Math.round(w / 2), card.y(bottom) - height, w, height, i === last ? STEREO_TEXT : FAINT,
+          Math.min(card.px(TREND_CORNER), w / 2, height / 2));
+      });
+    }
+    if (usual !== undefined) {
+      const y = yAt(usual);
+      image.fillRect(card.left, y, width, card.px(USUAL_STROKE), STEREO_QUIET);
+      const middle = Math.max(card.y(top + USUAL_STEP), Math.min(card.y(bottom - USUAL_STEP), y));
+      const baseline = middle - card.px(TREND_LABEL_DESCENT);
+      drawText(card, image, "Usual", right + card.px(USUAL_GAP), baseline, LABEL_SIZE, gutter, STEREO_QUIET);
+      drawText(card, image, reference, right + card.px(USUAL_GAP), baseline + card.px(USUAL_STEP), LABEL_SIZE, gutter, STEREO_SECONDARY);
+    }
+    if (!columns) {
+      for (let i = 1; i <= last; i++) strokeSegment(image, points[i - 1]!, points[i]!, card.px(TREND_LINE_WIDTH));
+      fillDisc(image, points[last]!.x, points[last]!.y, card.px(TREND_DOT), STEREO_TEXT);
+      const extreme = (value: number, above: boolean) => {
+        const { x } = points[values.indexOf(value)]!;
+        const y = yAt(above ? max : min);
+        const label = name(formatAmount(value, unit), x);
+        const baseline = above ? y - card.px(TREND_EXTREME_ROOM - LABEL_BASELINE) : y + card.px(TREND_EXTREME_ROOM - TREND_LABEL_DESCENT);
+        drawText(card, image, label.text, label.left, baseline, LABEL_SIZE, width, STEREO_SECONDARY);
+      };
+      extreme(high, true);
+      if (low !== high) extreme(low, false);
+    }
+    shownNames.forEach(({ text, left, size }, i) => drawText(card, image, text, left, card.y(top + TREND_HEIGHT - TREND_LABEL_DESCENT), LABEL_SIZE, size,
+      i === 0 ? STEREO_TEXT : STEREO_SECONDARY));
+  };
+  return { gap: 0, blocks: [{ height: TREND_HEIGHT, paint }] };
+}
+
 function stepsSection(part: StepsPart, card: CardFrame): Section {
   const names = part.items.map(stripHudMarkdown);
   const here = card.px(STEP_HERE_RADIUS), lineWidth = Math.max(1, card.px(STEP_LINE_WIDTH)), lineGap = card.px(STEP_LINE_GAP);
@@ -479,8 +637,12 @@ function togetherFirstChoice(count: number): number {
   return TOGETHER_LAST_CHOICE - (count - 1) * TOGETHER_CHOICE_STEP;
 }
 
-function sectionOf(part: AnswerPart | TextPart, card: CardFrame): Section {
+type SupportingPart = Exclude<AnswerPart, { type: "instructions" }> | TextPart;
+
+function sectionOf(part: SupportingPart, card: CardFrame): Section {
   switch (part.type) {
+    case "bars": return barsSection(part, card);
+    case "trend": return trendSection(part, card);
     case "steps": return stepsSection(part, card);
     case "text": return textSection(part, card);
     case "facts": return factsSection(part, card);
@@ -495,7 +657,7 @@ function sectionHeight({ gap, blocks }: Section): number {
 }
 
 /** The parts on as many pages as they take, each page's in the middle of its room. */
-function layoutPages(parts: readonly (AnswerPart | TextPart)[], card: CardFrame): Page[] {
+function layoutPages(parts: readonly SupportingPart[], card: CardFrame): Page[] {
   const pages: PlacedSection[][] = [[]];
   let y = FIRST_BODY_TOP;
   const turn = () => { pages.push([]); y = REPEAT_BODY_TOP; };
@@ -538,7 +700,7 @@ function sideWidth(side: AnswerMain | undefined, card: CardFrame): number {
 }
 
 /** The main answer at the top of the first page and over the choices. */
-function mainParts(main: AnswerMain, side: AnswerMain | undefined, card: CardFrame): Plane[] {
+function mainParts(main: AnswerMain, side: AnswerMain | undefined, card: CardFrame, instruction = false): Plane[] {
   const value = stripHudMarkdown(main.value), note = stripHudMarkdown(main.note ?? "");
   const beside = sideWidth(side, card);
   const width = card.right - card.left - (beside ? beside + card.px(SIDE_GAP) : 0);
@@ -546,6 +708,17 @@ function mainParts(main: AnswerMain, side: AnswerMain | undefined, card: CardFra
   const parts = paintPart(area(card.left + card.px(MAIN_INDENT), width - card.px(MAIN_INDENT)), (image) => {
     if (measure(card, value, MAIN_MIN_SIZE) <= width) {
       drawText(card, image, value, card.left + card.px(MAIN_INDENT), card.y(MAIN_BASELINE), MAIN_SIZE, width - card.px(MAIN_INDENT), STEREO_TEXT, "left", MAIN_MIN_SIZE);
+    } else if (instruction) {
+      const room = card.y(NOTE_BASELINE - NOTE_SIZE) - card.y(MAIN_WRAPPED_TOP);
+      for (const size of INSTRUCTION_HEADING_SIZES) {
+        const font = stereoFont(card.px(size));
+        const lines = wrapText(font, value, width);
+        const spacing = card.px(size * INSTRUCTION_LEADING);
+        if (spacing * lines.length > room && size !== INSTRUCTION_MIN_SIZE) continue;
+        const first = card.y(MAIN_WRAPPED_TOP) + Math.floor((room - spacing * lines.length) / 2);
+        lines.forEach((line, i) => drawText(card, image, line, card.left, first + i * spacing + card.px(size), size, width, STEREO_TEXT));
+        break;
+      }
     } else {
       const block = layoutBlock(value, MAIN_WRAPPED_SIZES.map(card.px), width, MAIN_WRAPPED_LINES);
       drawBlock(image, block, card.left, card.y(MAIN_WRAPPED_TOP), STEREO_TEXT);
@@ -594,8 +767,9 @@ function edgeParts(pages: number, hasChoices: boolean, view: AnswerCardView, car
   const x = card.x(STOPS_X), reach = card.px(WORKING_RADIUS) + 1;
   const parts: Plane[] = [];
   if (stops > 1) {
-    const first = STOPS_MIDDLE - ((stops - 1) * STOPS_STEP) / 2;
-    const stopY = (index: number) => card.y(first + index * STOPS_STEP);
+    const spacing = Math.min(STOPS_STEP, (WORKING_Y - WORKING_RADIUS - STOPS_MIDDLE) * 2 / stops);
+    const first = STOPS_MIDDLE - ((stops - 1) * spacing) / 2;
+    const stopY = (index: number) => card.y(first + index * spacing);
     parts.push(...paintPart({ x: x - reach, y: stopY(0) - reach, width: 2 * reach, height: stopY(stops - 1) - stopY(0) + 2 * reach }, (image) => {
       for (let index = 0; index < stops; index++) {
         const value = index === here ? STEREO_TEXT : FAINT, radius = Math.max(1, card.px(index === here ? STOP_HERE_RADIUS : STOP_RADIUS));
@@ -612,19 +786,35 @@ function edgeParts(pages: number, hasChoices: boolean, view: AnswerCardView, car
 }
 
 /** The last card laid out and drawn: the shell asks again for every change of anything over or under it. */
-let last: { content: CardContent; frame: string; together: boolean; pages: Page[]; view: string; parts: Plane[] } | null = null;
+let last: { content: CardContent; frame: string; together: boolean; pages: Page[]; steps: Instruction[]; view: string; parts: Plane[] } | null = null;
 
 function laidOut(content: CardContent, card: CardFrame): NonNullable<typeof last> {
   const frame = [card.width, card.height, card.y(TOP), card.y(BOTTOM)].join();
   if (last?.content !== content || last.frame !== frame) {
     const together = togetherPage(content, card);
-    last = { content, frame, together: !!together, pages: together ? [together] : layoutPages(content.parts, card), view: "", parts: [] };
+    const steps = content.parts.flatMap((part) => part.type === "instructions" ? part.items : []);
+    const support = content.parts.filter((part): part is SupportingPart => part.type !== "instructions");
+    const pages = together ? [together] : support.length || !steps.length ? layoutPages(support, card) : [];
+    last = { content, frame, together: !!together, pages, steps, view: "", parts: [] };
   }
   return last;
 }
 
 export function answerCardPages(content: CardContent): number {
-  return laidOut(content, cardFrame()).pages.length;
+  const { pages, steps } = laidOut(content, cardFrame());
+  return pages.length + steps.length;
+}
+
+export function instructionAt(content: CardContent, page: number) {
+  const { pages, steps } = laidOut(content, cardFrame());
+  const index = page - pages.length;
+  const step = steps[index];
+  return step && { index, label: step.label, count: steps.length };
+}
+
+export function instructionPage(content: CardContent, index: number): number | null {
+  const { pages, steps } = laidOut(content, cardFrame());
+  return steps.length ? pages.length + Math.min(index, steps.length - 1) : null;
 }
 
 /** Whether the choices show along with everything else, rather than after it. */
@@ -632,21 +822,38 @@ export function answerCardIsWhole(content: CardContent): boolean {
   return laidOut(content, cardFrame()).together;
 }
 
+function instructionParts(step: Instruction, index: number, count: number, card: CardFrame): Plane[] {
+  const main = { value: step.label.replace(/\s+/g, " "), note: `Step ${index + 1} of ${count}` };
+  const parts = mainParts(main, undefined, card, true);
+  if (!step.note) return parts;
+  const width = card.right - card.left;
+  const note = stripHudMarkdown(step.note).replace(/\s+/g, " ");
+  const wrapped = INSTRUCTION_SIZES.map(({ size, step: spacing }) => ({ size, spacing, lines: wrapText(stereoFont(card.px(size)), note, width, { breakLongWords: true }) }));
+  const { size, spacing, lines } = wrapped.find((text) => text.lines.length * text.spacing <= BOTTOM - INSTRUCTION_TOP) ?? wrapped[wrapped.length - 1]!;
+  const top = Math.min(INSTRUCTION_PREFERRED_TOP, BOTTOM - lines.length * spacing);
+  return [...parts, ...paintPart({ x: card.left, y: card.y(top), width, height: card.y(BOTTOM) - card.y(top) }, (image) => {
+    lines.forEach((line, i) => drawText(card, image, line, card.left, card.y(top + (i + TEXT_BASELINE) * spacing), size, width, STEREO_TEXT));
+  })];
+}
+
 export function answerCardParts(content: CardContent, view: AnswerCardView): Plane[] {
   const card = cardFrame();
   const layout = laidOut(content, card);
-  const { pages, together } = layout;
+  const { pages, steps, together } = layout;
   const key = JSON.stringify(view);
   if (layout.view === key) return layout.parts;
-  const page = Math.min(view.page, pages.length - 1);
+  const count = pages.length + steps.length;
+  const page = Math.min(view.page, count - 1);
+  const index = page - pages.length;
+  const step = view.choice === null ? steps[index] : undefined;
   const pageParts = () => (pages[page] ?? []).flatMap((section) => paintPart(
     { x: card.left, y: card.y(section.top), width: card.right - card.left, height: card.y(section.top + section.height) - card.y(section.top) },
     (image) => section.placed.forEach(({ block, top }) => block.paint(image, top))));
   const parts = [
-    ...(page > 0 && view.choice === null ? repeatParts(content.main, card) : mainParts(content.main, view.side ?? content.side, card)),
+    ...(step ? instructionParts(step, index, steps.length, card) : page > 0 && view.choice === null ? repeatParts(content.main, card) : mainParts(content.main, view.side ?? content.side, card)),
     ...(together || view.choice === null ? pageParts() : []),
     ...(view.choice !== null ? choiceParts(content.choices, view.choice, view.locked ?? [], together, card) : []),
-    ...edgeParts(pages.length, content.choices.length > 0 && !together, view, card),
+    ...edgeParts(count, content.choices.length > 0 && !together, view, card),
   ];
   layout.view = key;
   layout.parts = parts;

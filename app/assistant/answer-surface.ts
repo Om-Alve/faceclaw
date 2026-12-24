@@ -20,9 +20,15 @@ export const MAX_METER_ITEMS = 4;
 export const MAX_ANSWER_STEPS = 8;
 /** Most amounts a main answer adds up. */
 const MAX_SUM_TERMS = 40;
+export const MAX_BAR_ITEMS = 6;
+export const MAX_TREND_VALUES = 48;
+export const MIN_TREND_VALUES = 2;
+export const MAX_INSTRUCTIONS = 12;
+export const MAX_INSTRUCTION_NOTE = 200;
+const MINUTES_PER_HOUR = 60;
 const MAX_UNIT_CHARS = 8;
 
-export const ANSWER_PART_TYPES = ["facts", "rows", "journey", "meter", "steps"] as const;
+export const ANSWER_PART_TYPES = ["facts", "rows", "journey", "meter", "steps", "bars", "trend", "instructions"] as const;
 export type AnswerPartType = (typeof ANSWER_PART_TYPES)[number];
 export const JOURNEY_MODES = ["plane", "train", "bus", "car", "walk"] as const;
 export type JourneyMode = (typeof JOURNEY_MODES)[number];
@@ -51,7 +57,11 @@ export type StepsPart = {
   /** It stopped at the step it is at. */
   failed?: true;
 };
-export type AnswerPart = FactsPart | RowsPart | JourneyPart | MeterPart | StepsPart;
+export type BarsPart = { type: "bars"; items: MeterItem[]; unit?: string };
+export type TrendPart = { type: "trend"; values: number[]; labels?: string[]; usual?: number; unit?: string };
+export type Instruction = { label: string; note?: string };
+export type InstructionsPart = { type: "instructions"; items: Instruction[] };
+export type AnswerPart = BarsPart | TrendPart | InstructionsPart | FactsPart | RowsPart | JourneyPart | MeterPart | StepsPart;
 
 /** Something to read large, and what goes with it. */
 export type AnswerMain = { value: string; note?: string };
@@ -75,11 +85,18 @@ function groupDigits(digits: string, upperGroup: number): string {
 
 /** An amount in words the wearer reads: 9800 and "₹" are "₹9,800", 12 and "km" are "12 km". */
 export function formatAmount(amount: number, unit = ""): string {
+  const sign = amount < 0 ? "-" : "";
+  if (unit === "h") {
+    const total = Math.round(Math.abs(amount) * MINUTES_PER_HOUR);
+    const hours = Math.floor(total / MINUTES_PER_HOUR), minutes = total % MINUTES_PER_HOUR;
+    return sign + (hours ? `${hours}h${minutes ? ` ${minutes}m` : ""}` : `${minutes}m`);
+  }
   const scale = 10 ** DECIMALS;
   const rounded = Math.round(Math.abs(amount) * scale) / scale;
-  const [whole = "0", fraction = ""] = (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(DECIMALS)).split(".");
+  const [whole = "0", decimals = ""] = (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(DECIMALS)).split(".");
+  // Money has two decimals or none; a measure only those that say something.
+  const fraction = unit && !CURRENCY_SIGN.test(unit) ? decimals.replace(/0$/, "") : decimals;
   const number = groupDigits(whole, unit === RUPEE_SIGN ? LAKH_GROUP_DIGITS : GROUP_DIGITS) + (fraction && `.${fraction}`);
-  const sign = amount < 0 ? "-" : "";
   if (CURRENCY_SIGN.test(unit)) return sign + unit + number;
   if (unit === "%") return `${sign}${number}%`;
   return unit ? `${sign}${number} ${unit}` : sign + number;
@@ -139,8 +156,35 @@ function parsePart(value: unknown, path: string): AnswerPart {
       if ((JOURNEY_MODES as readonly unknown[]).includes(value.by)) journey.by = value.by as JourneyMode;
       return journey;
     }
+    case "instructions":
+      return { type: "instructions", items: requireArray(value.items, `${path}.items`, 1, MAX_INSTRUCTIONS, "Combine related steps")
+        .map((entry, index) => {
+          const at = `${path}.items[${index}]`;
+          if (!isRecord(entry)) fail(`${at} must be an object with label`);
+          const item: Instruction = { label: requireText(entry.label, `${at}.label`, MAX_LABEL_CHARS) };
+          const note = optionalText(entry.note, `${at}.note`, MAX_INSTRUCTION_NOTE);
+          if (note) item.note = note;
+          return item;
+        }) };
+    case "trend": {
+      const values = requireArray(value.values, `${path}.values`, MIN_TREND_VALUES, MAX_TREND_VALUES, "Keep the latest readings")
+        .map((entry, index) => finiteNumber(entry, `${path}.values[${index}]`));
+      const trend: TrendPart = { type: "trend", values };
+      if (value.usual != null) trend.usual = finiteNumber(value.usual, `${path}.usual`);
+      const unit = optionalText(value.unit, `${path}.unit`, MAX_UNIT_CHARS);
+      if (unit) trend.unit = unit;
+      if (value.labels != null) {
+        if (!Array.isArray(value.labels)) fail(`${path}.labels must be an array`);
+        if (value.labels.length >= MIN_TREND_VALUES && value.labels.length <= values.length) {
+          trend.labels = value.labels.map((label, index) => requireText(label, `${path}.labels[${index}]`, MAX_LABEL_CHARS));
+        }
+      }
+      return trend;
+    }
+    case "bars":
     case "meter": {
-      const items = requireArray(value.items, `${path}.items`, 1, MAX_METER_ITEMS, "Add the smallest ones together")
+      const bars = value.type === "bars";
+      const items = requireArray(value.items, `${path}.items`, 1, bars ? MAX_BAR_ITEMS : MAX_METER_ITEMS, "Add the smallest ones together")
         .map((entry, index): MeterItem => {
           const at = `${path}.items[${index}]`;
           if (!isRecord(entry)) fail(`${at} must be an object with label and amount`);
@@ -148,6 +192,8 @@ function parsePart(value: unknown, path: string): AnswerPart {
           if (item.amount < 0) fail(`${at}.amount must not be negative`);
           return item;
         });
+      const unit = optionalText(value.unit, `${path}.unit`, MAX_UNIT_CHARS);
+      if (bars) return { type: "bars", items, ...(unit && { unit }) };
       const meter: MeterPart = { type: "meter", items };
       if (value.of !== undefined && value.of !== null) {
         meter.of = finiteNumber(value.of, `${path}.of`);
@@ -156,7 +202,6 @@ function parsePart(value: unknown, path: string): AnswerPart {
       if (!meter.of && !items.some((item) => item.amount > 0)) fail(`${path} needs an amount above 0, or "of"`);
       const ofLabel = optionalText(value.ofLabel, `${path}.ofLabel`, MAX_LABEL_CHARS);
       if (ofLabel) meter.ofLabel = ofLabel;
-      const unit = optionalText(value.unit, `${path}.unit`, MAX_UNIT_CHARS);
       if (unit) meter.unit = unit;
       return meter;
     }
@@ -185,13 +230,26 @@ export function parseAnswerBody(raw: Raw): AnswerBody {
   return body;
 }
 
-const MOST_ITEMS: Partial<Record<string, number>> = { facts: MAX_ANSWER_FACTS, rows: MAX_ANSWER_ROWS, meter: MAX_METER_ITEMS, steps: MAX_ANSWER_STEPS };
+const MOST_ITEMS: Partial<Record<string, number>> = { bars: MAX_BAR_ITEMS, instructions: MAX_INSTRUCTIONS, facts: MAX_ANSWER_FACTS, rows: MAX_ANSWER_ROWS, meter: MAX_METER_ITEMS, steps: MAX_ANSWER_STEPS };
 
 /** `value` with every text in it short enough to be taken. */
-function clipTexts(value: unknown): unknown {
-  if (typeof value === "string") return value.length > MAX_LABEL_CHARS ? `${value.slice(0, MAX_LABEL_CHARS - 1).trimEnd()}…` : value;
-  if (Array.isArray(value)) return value.map(clipTexts);
-  return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clipTexts(entry)])) : value;
+function clipTexts(value: unknown, limit = MAX_LABEL_CHARS, instructions = false): unknown {
+  if (typeof value === "string") return value.length > limit ? `${value.slice(0, limit - 1).trimEnd()}…` : value;
+  if (Array.isArray(value)) return value.map((entry) => clipTexts(entry, limit, instructions));
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
+    const max = key === "unit" ? MAX_UNIT_CHARS : instructions && key === "note" ? MAX_INSTRUCTION_NOTE : MAX_LABEL_CHARS;
+    return [key, clipTexts(entry, max, value.type === "instructions" && key === "items")];
+  }));
+}
+
+function trimPart(part: unknown): unknown {
+  if (!isRecord(part)) return part;
+  if (part.type === "trend" && Array.isArray(part.values) && part.values.length > MAX_TREND_VALUES) {
+    const labels = Array.isArray(part.labels) && part.labels.length === part.values.length ? part.labels.slice(-MAX_TREND_VALUES) : undefined;
+    return { ...part, values: part.values.slice(-MAX_TREND_VALUES), labels };
+  }
+  return Array.isArray(part.items) ? { ...part, items: part.items.slice(0, MOST_ITEMS[String(part.type)]) } : part;
 }
 
 function isSound(read: () => unknown): boolean {
@@ -216,7 +274,7 @@ export function salvageAnswer(sent: unknown): Raw | null {
   if (!isSound(() => requireText(raw.title, "title", MAX_LABEL_CHARS))) saved.title = readable(raw.main, "main").value;
   if (!isSound(() => readable(raw.side, "side"))) delete saved.side;
   saved.parts = (Array.isArray(raw.parts) ? raw.parts : [])
-    .map((part: unknown) => isRecord(part) && Array.isArray(part.items) ? { ...part, items: part.items.slice(0, MOST_ITEMS[String(part.type)]) } : part)
+    .map(trimPart)
     .filter((part) => isSound(() => parsePart(part, "part")))
     .slice(0, MAX_ANSWER_PARTS);
   // A choice without an id is known by what it says.
@@ -235,9 +293,18 @@ function summarizePart(part: AnswerPart): string {
       return part.items.map((row) => [row.lead, row.label, row.value, row.note && `(${row.note})`].filter(Boolean).join(" ")).join(", ");
     case "journey":
       return [part.from, part.to].map((end) => [end.place, end.time].filter(Boolean).join(" ")).join(" to ");
+    case "instructions":
+      return part.items.map(({ label, note }, index) => `${index + 1}. ${label}${note ? `: ${note}` : ""}`).join(", ");
+    case "trend": {
+      const amount = (n: number) => formatAmount(n, part.unit);
+      const values = part.values;
+      return [`first ${amount(values[0]!)}`, `latest ${amount(values[values.length - 1]!)}`, `highest ${amount(Math.max(...values))}`,
+        `lowest ${amount(Math.min(...values))}`, part.usual !== undefined && `usual ${amount(part.usual)}`].filter(Boolean).join(", ");
+    }
+    case "bars":
     case "meter": {
       const amounts = part.items.map((item) => `${item.label} ${formatAmount(item.amount, part.unit)}`).join(", ");
-      return part.of ? `${amounts} of ${formatAmount(part.of, part.unit)}` : amounts;
+      return part.type === "meter" && part.of ? `${amounts} of ${formatAmount(part.of, part.unit)}` : amounts;
     }
     case "steps":
       return part.items.map((step, index) => `${step} (${index < part.done ? "done" : index > part.done ? "to come" : part.failed ? "failed" : "now"})`).join(", ");

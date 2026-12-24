@@ -9,7 +9,7 @@ import {
 } from "../prompts";
 import { formatToolActivityLabel } from "./progress-labels";
 import { assistantBridge } from "./bridge-client";
-import { SurfaceStreamFilter, surfaceTranscriptText, type AgentSurfaceSpec } from "./agent-surface";
+import { withoutStepContext, SurfaceStreamFilter, surfaceTranscriptText, type AgentSurfaceSpec } from "./agent-surface";
 import type { BackgroundTaskSource, BackgroundTaskStore } from "./background-tasks";
 import { DirectAssistantBackend } from "./direct-backend";
 import {
@@ -205,7 +205,7 @@ export class AssistantSession {
     this.backgroundAvailable = false;
     const generation = ++this.turnGeneration;
     const reply: AssistantTranscriptEntry = { role: "assistant", text: "" };
-    this.transcript.push({ role: "user", text }, reply);
+    this.transcript.push({ role: "user", text: withoutStepContext(text) }, reply);
     this.status = "Thinking...";
     // Install a sentinel before calling providers: some failures are synchronous.
     this.turnHandle = { cancel: () => {} };

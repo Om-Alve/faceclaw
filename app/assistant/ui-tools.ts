@@ -14,7 +14,8 @@ import {
   type AgentSurfaceSpec,
   type AgentSurfaceState,
 } from "./agent-surface";
-import { ANSWER_PART_TYPES, JOURNEY_MODES, MAX_ANSWER_PARTS, MAX_ANSWER_ROWS } from "./answer-surface";
+import { ANSWER_PART_TYPES, JOURNEY_MODES, MAX_ANSWER_PARTS, MAX_ANSWER_ROWS, MAX_BAR_ITEMS, MAX_INSTRUCTIONS, MAX_INSTRUCTION_NOTE, MAX_TREND_VALUES, MIN_TREND_VALUES } from "./answer-surface";
+import { MAX_LABEL_CHARS } from "./surface-fields";
 import type { ToolRegistry, ToolResult } from "./tool-registry";
 import { isInQuietHours } from "./twilight-client";
 
@@ -67,6 +68,8 @@ const SHOW_SURFACE_SCHEMA = {
       description:
         "answer: what supports it, usually one or two. facts: items {label, value}; rows: items {label, note?, value?, lead?} for things of the same sort; " +
         "journey: from, to, by?; meter: items {label, amount}, unit?, of?, ofLabel? for how an amount divides up or counts towards a limit; " +
+        `bars: compare up to ${MAX_BAR_ITEMS} items {label, amount}, unit?, focus first. trend: values over time, oldest first, unit?, usual? and evenly spaced labels? including both ends. Use unit h for decimal hours. ` +
+        `instructions: up to ${MAX_INSTRUCTIONS} items {label, note?} for how to do something, one page each. Put time or step count in main and supplies in rows first. ` +
         "steps: items {label}, done (how many are finished), failed? for something on its way through stages.",
       items: {
         type: "object",
@@ -78,12 +81,16 @@ const SHOW_SURFACE_SCHEMA = {
             items: {
               type: "object",
               properties: {
-                label: { type: "string" }, value: { type: "string" }, note: { type: "string" },
-                lead: { type: "string", description: "Before the label, such as a time." }, amount: { type: "number" },
+                label: { type: "string", maxLength: MAX_LABEL_CHARS }, value: { type: "string" },
+                note: { type: "string", maxLength: MAX_INSTRUCTION_NOTE, description: `Up to ${MAX_INSTRUCTION_NOTE} characters for instructions, ${MAX_LABEL_CHARS} for rows.` },
+                lead: { type: "string", description: "Before the label, such as a time." }, amount: { type: "number", minimum: 0 },
               },
               required: ["label"],
             },
           },
+          values: { type: "array", items: { type: "number" }, minItems: MIN_TREND_VALUES, maxItems: MAX_TREND_VALUES },
+          labels: { type: "array", items: { type: "string", maxLength: MAX_LABEL_CHARS }, minItems: MIN_TREND_VALUES, maxItems: MAX_TREND_VALUES },
+          usual: { type: "number" },
           from: JOURNEY_END_SCHEMA,
           to: JOURNEY_END_SCHEMA,
           by: { type: "string", enum: [...JOURNEY_MODES] },
@@ -151,7 +158,7 @@ export function registerUiTools(registry: ToolRegistry, host: AgentSurfaceHost):
     {
       name: "ui.show_surface",
       description:
-        "Draw a structured interface on the glasses when it beats a sentence: an answer (one main thing with facts, rows, a journey or a meter under it), a card (with buttons or a trend), " +
+        "Draw a structured interface on the glasses when it beats a sentence: an answer (one main thing with facts, rows, a journey, meter, steps, bars, trend or instructions under it), a card (with buttons or a trend), " +
         "a list of options, a checklist, a paged briefing, or a metrics board. What the user picks comes back as their next message.",
       inputSchema: SHOW_SURFACE_SCHEMA,
       proactive: true,

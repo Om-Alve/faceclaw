@@ -24,7 +24,7 @@ import type { Layer, LayerActions, LayerContext } from "../layers";
 import { Menu, type MenuDrawArgs } from "../menu-core";
 import { LIST_ROW_TEXT_INSET, lineStep, listRowHeight } from "../metrics";
 import { minWindowHeight, minWindowTop, screenWidth, SHELL_OPAQUE_BLACK } from "./geometry";
-import { answerCardIsWhole, answerCardPages, answerCardParts, type CardContent } from "./stereo/answer-card";
+import { answerCardIsWhole, answerCardPages, answerCardParts, instructionAt, instructionPage, type CardContent } from "./stereo/answer-card";
 import { composeParts } from "./stereo/stereo-parts";
 
 /**
@@ -344,9 +344,16 @@ export class AgentSurfaceLayer implements Layer {
   }
 
   /** The surface showing, or once all are closed the last that was, and who drew it. */
-  showing(): { spec: AgentSurfaceSpec; source: AgentSurfaceSource } | null {
+  showing() {
     const entry = this.top() ?? this.lastShown;
-    return entry && { spec: entry.spec, source: entry.source };
+    if (!entry) return null;
+    const step = entry.spec.kind === "answer" && entry.content && !entry.choosing ? instructionAt(entry.content, entry.pageIndex) : undefined;
+    return { spec: entry.spec, source: entry.source, page: entry.pageIndex, step };
+  }
+
+  resumePage(page: number): void {
+    const entry = this.top();
+    if (entry) entry.pageIndex = Math.min(page, this.currentPageCount(entry) - 1);
   }
 
   /** Whether a hold is for changing the words of the draft showing. */
@@ -413,10 +420,12 @@ export class AgentSurfaceLayer implements Layer {
     }
     // A tap on its way was meant for what the card said before.
     entry.shownAtMs = this.now();
+    const step = entry.spec.kind === "answer" && entry.content ? instructionAt(entry.content, entry.pageIndex) : undefined;
     entry.spec = spec;
     entry.content = contentFor(spec, source, rows);
     if (!entry.menu) entry.choosing = false;
-    entry.pageIndex = Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
+    const page = step && entry.content ? instructionPage(entry.content, step.index) : null;
+    entry.pageIndex = page ?? Math.min(this.currentPageCount(entry) - 1, entry.pageIndex);
     entry.source = source;
   }
 
@@ -820,6 +829,8 @@ export class AgentSurfaceLayer implements Layer {
         if (choosing) {
           if (!this.activate(entry)) return;
           choose(false);
+        } else if (entry.spec.kind === "answer" && entry.pageIndex < lastPage && instructionAt(entry.content!, entry.pageIndex)) {
+          entry.pageIndex++;
         } else if (menu) {
           choose(true);
         } else {

@@ -52,6 +52,8 @@ import {
   formatSurfaceInteraction,
   isApprovalCardSurface,
   requestInWords,
+  formatStepQuestion,
+  withoutStepContext,
   summarizeAgentSurface,
   type AgentSurfaceDraftMeta,
   type AgentSurfaceInteraction,
@@ -485,6 +487,8 @@ const HELD_NOTIFICATION_DELAY_MS = 500;
 const QUEUED_SPEECH_DELAY_MS = 3000;
 /** Stereo's glance goes dark again this long after a tap or a head tilt brought it up, unless it is used. */
 const BRIEF_GLANCE_MS = 8000;
+/** How long after the screen went off over instructions a wake still goes back to them. */
+const INSTRUCTION_RESUME_MS = 60 * 60_000;
 
 /**
  * A brief text popup on the shell surface (the assistant's show_alert tool and
@@ -621,6 +625,8 @@ class Shell {
   /** Follow-ups to a Hermes thread that is still working in the background, each sent there once it is free. */
   private waitingFollowUps: { thread: AnswerThread; sessionId: string; text: string }[] = [];
   private waitingFollowUpsSubscribed = false;
+  /** The instructions in view when the screen went off, and the page they were at. */
+  private savedInstructions: { spec: AgentSurfaceSpec; source: AgentSurfaceSource; page: number; expires: number } | null = null;
   /** The answer that was last in view, which the next question may be about. */
   private readonly recentAnswer = new RecentAnswer();
   /** What the reply in the assistant overlay belongs to. */
@@ -824,6 +830,7 @@ class Shell {
     const unattended = this.unattendedCard;
     if (!unattended) return;
     this.dropUnattended();
+    if (unattended.surface.kind === "answer") this.savedInstructions = null;
     this.getBackgroundTasks().markRead(unattended.taskId);
   }
 
@@ -1121,6 +1128,20 @@ class Shell {
     target?.setInputFocus?.(true);
   }
 
+  /** Only an ordinary wake by the wearer picks up instructions left on the lens. */
+  wakeForWearer(focus: FocusKind, nowMs = Date.now()): boolean {
+    if (!this.wake(focus, nowMs)) return false;
+    const saved = this.savedInstructions;
+    if (saved && this.stack.isAtBase() && !this.surfaceBlocked()) {
+      this.savedInstructions = null;
+      if (nowMs < saved.expires) {
+        this.showAgentSurface(saved.spec, saved.source);
+        this.agentSurfaceLayer?.resumePage(saved.page);
+      }
+    }
+    return true;
+  }
+
   /** Turn the screen on (if off) and set focus. Returns whether it was off. */
   wake(focus: FocusKind, nowMs = Date.now()): boolean {
     this.lastInputAtMs = nowMs;
@@ -1151,8 +1172,13 @@ class Shell {
    * Turn the screen off, closing any shell overlays. Sidebar selection is
    * kept, except that one on a status bar item goes back to its window.
    */
-  sleep(): void {
+  sleep(nowMs = Date.now()): void {
     if (!this.screenOn) return;
+    const layer = this.agentSurfaceLayer;
+    const showing = layer && !this.unattendedCard && this.stack.topMatches((top) => top === layer) ? layer.showing() : null;
+    if (showing?.spec.kind === "answer" && showing.spec.parts.some((part) => part.type === "instructions")) {
+      this.savedInstructions = { spec: showing.spec, source: showing.source, page: showing.page, expires: nowMs + INSTRUCTION_RESUME_MS };
+    }
     this.returnFromStatusItem();
     this.cancelContextMenuFallback();
     this.shellPressHeld = false;
@@ -1214,7 +1240,7 @@ class Shell {
     // Let a visible popup finish its countdown without extending the idle deadline.
     if (this.timedPopup && this.stack.topMatches((layer) => layer === this.timedPopup)) return false;
     if (nowMs - this.lastInputAtMs < timeoutMs) return false;
-    this.sleep();
+    this.sleep(nowMs);
     return true;
   }
 
@@ -1703,7 +1729,7 @@ class Shell {
    */
   private wakeByGesture(gesture: WakeGesture): boolean {
     const destination = wakeGestureDestination(gesture);
-    if (destination === "glanceboard") return stereoInterface() && this.wake("sidebar");
+    if (destination === "glanceboard") return stereoInterface() && this.wakeForWearer("sidebar");
     this.shellPressHeld = wakeGestureIsHeld(gesture);
     this.shellPressReleasedEarly = false;
     if (destination === "voice") {
@@ -1712,15 +1738,15 @@ class Shell {
       this.wake("sidebar");
       this.openHeldPressVoiceDialog(wakeListenUntil(gesture), "assistant");
     } else {
-      this.wake(this.wakeFocusFor(destination));
+      this.wakeForWearer(this.wakeFocusFor(destination));
     }
     return true;
   }
 
   /** Stereo's glance for a moment, as a tap or a head tilt brings it up. */
   private wakeToGlance(): boolean {
-    const woke = this.wake("sidebar");
-    this.briefGlance = true;
+    const woke = this.wakeForWearer("sidebar");
+    this.briefGlance = this.stack.isAtBase();
     return woke;
   }
 
@@ -1735,7 +1761,7 @@ class Shell {
     if (this.screenOn) return false;
     if (event.type === "display-wake" && event.doubleTap && this.wakeByGesture("double-tap")) return true;
     if (stereoInterface()) return this.wakeToGlance();
-    return this.wake(this.userWakeFocus());
+    return this.wakeForWearer(this.userWakeFocus());
   }
 
   /**
@@ -2904,6 +2930,7 @@ class Shell {
       about: aboutCard(showing.spec.title),
       conversationId: this.surfaceConversations.get(showing.spec) ?? "",
       route: showing.source,
+      step: showing.step,
     };
   }
 
@@ -2961,7 +2988,7 @@ class Shell {
     this.closeResultInView();
     const convs = this.getAssistantConversations();
     if (convs.current().session?.isTurnActive()) {
-      this.say(text, thread.route);
+      this.say(thread.step && !STOP_REQUEST_RE.test(text) ? formatStepQuestion(thread.step, text) : text, thread.route);
       return;
     }
     if (this.isLocalCommand(text)) {
@@ -2969,6 +2996,7 @@ class Shell {
       return;
     }
     if (!this.resumeConversation(thread.conversationId)) return;
+    if (thread.step) text = formatStepQuestion(thread.step, text);
     const sessionId = typeof thread.route === "object" ? thread.route.sessionId : "";
     if (sessionId && isHermesSessionBusy(sessionId)) {
       this.waitingFollowUps.push({ thread, sessionId, text });
@@ -3122,7 +3150,7 @@ class Shell {
       if (error) return refuse(error);
     }
     if (!skipConfirmation && route !== "assistant" && assistantConfirmDelegationSetting.get()) {
-      const classification = classifyHermesDelegation(text);
+      const classification = classifyHermesDelegation(withoutStepContext(text));
       if (classification.consequential) {
         const pending = this.registerPendingConfirmation({
           task: text, background: false, reason: classification.reason ?? "Review request",
@@ -3415,6 +3443,7 @@ class Shell {
       this.agentSurfaceLayer = created;
       this.stack.push(created);
     }
+    if (surface.kind === "answer" && !unattended) this.savedInstructions = null;
     layer.apply(surface, source);
     if (!unattended) this.backgroundTasks?.markSurfaceRead(surface);
     ++this.surfaceApplySeq;

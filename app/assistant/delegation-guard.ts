@@ -1,6 +1,7 @@
 import {
   APPROVAL_ARM_DELAY_MS,
   APPROVAL_EXPIRY_SEC,
+  withoutStepContext,
   type AgentSurfaceInteraction,
   type CardSurface,
 } from "./agent-surface";
@@ -145,7 +146,7 @@ export function buildDelegationConfirmSurface(options: {
   reason?: string;
   defaultBackground?: boolean;
 }): CardSurface {
-  const previewLines = stripHudMarkdown(options.preview ?? options.task).split("\n");
+  const previewLines = stripHudMarkdown(options.preview ?? withoutStepContext(options.task)).split("\n");
   const lines = [
     ...previewLines,
     ...(options.reason ? [`Reason: ${options.reason}`] : []),
